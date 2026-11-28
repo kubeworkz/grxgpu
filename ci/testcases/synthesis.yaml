@@ -4,11 +4,18 @@ category: synthesis
 defaults:
   xlen: [32, 64]
   tier: nightly
+# The flow is synth + techmap + STA over a design replicated per core, so at the
+# device-default 8x16 the yosys step outlives any sane per-command budget (an
+# hour in, it was still mapping). Both cases synthesize the makefile's
+# CONFIGS_4c — one cluster, four cores, L2: same hierarchy, caches and extension
+# RTL, a thirty-second of the replicated logic. PREFIX separates their netlists
+# because project.v depends on CONFIGS but the makefile has no prerequisite that
+# would rebuild it when only the configs change.
 tests:
   - id: base
     via: script
-    run: "make -C hw/syn/yosys"
+    run: "make -C hw/syn/yosys NUM_CORES=4 PREFIX=build-base"
   - id: tcu-sparse-amo-rvc
     via: script
     configs: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_AMO_ENABLE -DVX_CFG_EXT_RVC_ENABLE"
-    run: "make -C hw/syn/yosys"
+    run: "make -C hw/syn/yosys NUM_CORES=4 PREFIX=build-tcu-sparse-amo-rvc"
