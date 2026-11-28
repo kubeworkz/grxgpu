@@ -350,10 +350,19 @@ jobs:
     # contention:
     #   360m — multi-hour categories (vm/regression/config1/config2/dxa, and
     #          cache since gen-10); 2h was never enough even at xlen=32.
-    #   240m — middle band (opencl/rvc/vulkan): gen-9 shards measured 31-143m
-    #          at xlen=64, plus headroom for pool contention.
+    #   240m — middle band (opencl/rvc/vulkan, plus synthesis, whose two yosys
+    #          cases each run past an hour and leave a 180m cell no headroom for
+    #          their model builds): gen-9 shards measured 31-143m at xlen=64.
     #   180m — everything else; modest raise over the old flat cap.
-    timeout-minutes: ${{ contains(fromJSON('["vm","regression","config1","config2","dxa","cache"]'), matrix.category) && 360 || contains(fromJSON('["opencl","rvc","vulkan"]'), matrix.category) && 240 || 180 }}
+    timeout-minutes: ${{ contains(fromJSON('["vm","regression","config1","config2","dxa","cache"]'), matrix.category) && 360 || contains(fromJSON('["opencl","rvc","vulkan","synthesis"]'), matrix.category) && 240 || 180 }}
+    # Per-command budget. A flat 3600s sat inside the suite's runtime
+    # distribution: 23 cases hit it exactly while ten others passed between 30
+    # and 60 minutes, and the slowest case that completes is 4858s
+    # (config1:diverge-23 on main, which runs the same suite with no per-command
+    # cap at all). The heavy categories get 5400s so only a genuine hang is cut;
+    # the cell timeout above stays the real ceiling.
+    env:
+      VX_CI_COMMAND_TIMEOUT: ${{ contains(fromJSON('["vm","regression","config1","config2","dxa","cache"]'), matrix.category) && 5400 || 3600 }}
     steps:
       # Self-hosted runners share one workspace across jobs and workflows; a
       # previous recursive checkout can leave submodule gitlinks whose gitdirs
