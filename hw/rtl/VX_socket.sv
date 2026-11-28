@@ -512,8 +512,13 @@ module VX_socket import VX_gpu_pkg::*;
         );
     end
 
+    wire busy_now = dcr_bus_if.req_valid | (|per_core_busy);
     wire busy_r;
-    `BUFFER_EX(busy_r, dcr_bus_if.req_valid | (|per_core_busy), 1'b1, 1, (`VX_CFG_SOCKET_SIZE > 1));
-    assign busy = busy_r | dcr_bus_if.req_valid;
+    `BUFFER_EX(busy_r, busy_now, 1'b1, 1, (`VX_CFG_SOCKET_SIZE > 1));
+    // The register only widens the pulse for edge-sensitive hosts; OR-ing the
+    // live level back in keeps the rise combinational. Delaying the rise
+    // glitches busy low for a cycle while a CTA is already in flight, which a
+    // level-sensitive idle wait reads as premature completion.
+    assign busy = busy_r | busy_now;
 
 endmodule
