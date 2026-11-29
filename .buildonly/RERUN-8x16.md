@@ -203,8 +203,8 @@ make -C tests/regression/demo -j16        # all: demo kernel.vxbin kernel.dump (
 LD_LIBRARY_PATH=/home/ubuntu/vx/model:/home/ubuntu/vx/build/sw/runtime:$LD_LIBRARY_PATH \
 VORTEX_DRIVER=rtlsim \
   ./tests/regression/demo/demo -n1 \
-  > /home/ubuntu/vx/logs/demo-8x16-clusterfix.log 2>&1
-echo "demo rc=$?" | tee -a /home/ubuntu/vx/logs/demo-8x16-clusterfix.log
+  > /home/ubuntu/vx/logs/run.log 2>&1
+echo "demo rc=$?" | tee -a /home/ubuntu/vx/logs/run.log
 ```
 
 - Three separate lookups happen, and only the first is a plain link dependency:
@@ -241,45 +241,166 @@ echo "demo rc=$?" | tee -a /home/ubuntu/vx/logs/demo-8x16-clusterfix.log
 - Expected shape of a good run, from the record: exit 0, `PASSED!`, 21504 retired
   = 128 × 168, all clusters 0–7 × sockets 0–15 present in the trace, ~717 s wall,
   several hundred thousand trace lines.
-- Capture the provenance alongside it:
-  `cp $DATA/model/manifest.txt $DATA/model/SHA256SUMS $DATA/model/rtlsim_config.stamp $DATA/logs/`
-  and `uname -a > $DATA/logs/host.txt; nproc >> $DATA/logs/host.txt;
-  verilator --version >> $DATA/logs/host.txt; gcc --version | head -1 >> $DATA/logs/host.txt`.
+- Provenance, the derived counts and the hashes the filing block needs are all
+  produced in *Derive the filing artifacts* below, from `run.log` itself.
+
+### Derive the filing artifacts
+
+The record's filing block expects `run.log`, `rtl-compile.log`,
+`trace-summary.txt`, `trace.sha256` and `host.txt` beside it. The first two are
+host logs (`run.log` is the demo run above, `hier-build.log` becomes
+`rtl-compile.log`); the rest are derived here so a reviewer can re-derive every
+count in the record instead of trusting one.
+
+The RTL trace goes into the demo's stdout — `TRACE` is `$write`
+([`hw/rtl/VX_platform.vh:123-127`](../hw/rtl/VX_platform.vh)) — so the trace is
+inside `run.log`, not a second file. Trace lines are the ones that begin with a
+cycle number.
+
+```bash
+cd /home/ubuntu/vx/logs
+R=run.log
+n() { grep -cE "$1" "$R" || true; }   # ERE; grep -c exits 1 on zero matches
+```
+
+**host.txt** — one item per line, so the record's `Host`, `Compiler`,
+`Verilator` and `Model` rows can be filled without guessing:
+
+```bash
+{
+  uname -a
+  echo "cores: $(nproc)"
+  awk '/MemTotal/{printf "ram: %.1f GiB\n", $2/1048576}' /proc/meminfo
+  echo "gcc: $(gcc --version | head -1)"
+  echo "verilator: $(verilator --version)"
+  echo "model: $(sha256sum /home/ubuntu/vx/model/librtlsim.so)"
+  echo "driver: $(sha256sum /home/ubuntu/vx/model/libvortex-rtlsim.so)"
+  echo "stamp: $(sha256sum /home/ubuntu/vx/model/rtlsim_config.stamp)"
+} > host.txt
+```
+
+**trace-summary.txt** — every count the record's counter table needs, each
+labelled with the command that produced it:
+
+```bash
+{
+  echo "# derived from $R by .buildonly/RERUN-8x16.md stage 4"
+  echo "log:        $(sha256sum "$R")"
+  echo "log bytes:  $(stat -c%s "$R")"
+  echo "log lines:  $(wc -l < "$R")"
+  echo "demo rc:    $(grep -o 'demo rc=[0-9]*' "$R" | tail -1 | cut -d= -f2)"
+  echo "PASSED! lines: $(n '^PASSED!$')"
+  echo "trace lines: $(n '^[0-9]+: ')"
+  echo "last cycle: $(awk -F: '/^[0-9]+: /{if ($1+0>m) m=$1+0} END{print m+0}' "$R")"
+  echo "icache fill-req: $(n 'icache.* fill-req: ')"
+  echo "icache fill-rsp: $(n 'icache.* fill-rsp: ')"
+  echo "dcache fill-req: $(n 'dcache.* fill-req: ')"
+  echo "dcache fill-rsp: $(n 'dcache.* fill-rsp: ')"
+  echo "invalid fill:    $(n ' invalid fill: ')"
+  echo "verilator errors: $(n '%Error')"
+  echo "clusters present: $(grep -oE 'cluster[0-9]+' "$R" | sort -u | wc -l)"
+  echo "sockets present:  $(grep -oE 'socket[0-9]+' "$R" | sort -u | wc -l)"
+  echo "cluster-socket pairs: $(grep -oE 'cluster[0-9]+-socket[0-9]+' "$R" | sort -u | wc -l)"
+  echo "# pairing of fill-req to fill-rsp, per bank and MSHR slot, in file order"
+  awk '
+    / fill-req: / || / fill-rsp: / {
+      t = $0
+      ev = (index(t, " fill-rsp: ") > 0) ? "rsp" : "req"
+      b = t; sub(/^[0-9]+: /, "", b); sub(/ fill-r..: .*/, "", b)
+      match(t, /mshr_id=[0-9]+/);      id = substr(t, RSTART+8, RLENGTH-8)
+      match(t, /addr=0x[0-9a-fA-F]+/); a  = substr(t, RSTART+5, RLENGTH-5)
+      k = b "|" id
+      if (ev == "req") { if (k in req) ndup++; req[k] = a; nreq++; next }
+      nrsp++
+      if (k in req) { nmatch++; if (req[k] != a) nmis++; delete req[k] } else nfree++
+    }
+    END {
+      printf "req=%d rsp=%d matched=%d rsp_without_req=%d addr_mismatch=%d dup_req=%d req_unanswered=%d\n",
+             nreq, nrsp, nmatch, nfree, nmis, ndup, nreq-nmatch
+    }
+  ' "$R"
+} > trace-summary.txt
+```
+
+The pairing keys on bank instance plus MSHR slot id, because a slot id names the
+outstanding fill that must answer it; the address is compared only as a
+diagnostic. **A `matched=0` means the key is wrong, not that the run failed** —
+check that `bank` extracted empty (`cluster0-socket0-dcache-bank0` is the shape)
+before reading anything into it.
+
+**trace.sha256** — the trace-only extraction, hashed without being filed, so a
+reviewer who extracts the same lines from `run.log` can prove they match:
+
+```bash
+grep -E '^[0-9]+: ' "$R" > trace.tmp
+printf '%s  trace-lines-from-run.log  %s bytes  %s lines\n' \
+  "$(sha256sum trace.tmp | cut -d' ' -f1)" \
+  "$(stat -c%s trace.tmp)" "$(wc -l < trace.tmp)" > trace.sha256
+rm -f trace.tmp
+```
+
+Sanity gate before copying anything off the host: `trace-summary.txt` should
+report exit 0 in `run.log`, `invalid fill: 0`, `verilator errors: 0`,
+`clusters present: 8`, `sockets present: 16`, `cluster-socket pairs: 128`, and a
+`icache fill-req` figure within a few of 516. Values that differ are a finding to
+report as one — not something to re-run until the numbers match.
 
 ---
 
 ## 5. Copy, hash, file
 
-Copy these off the host into a `logs/` subdirectory beside the record — the
-record already names the first one:
+Copy these off the host; the filed names are the ones the record's filing block
+links, so the copy is also the rename:
 
-```
-docs/evidence/g100-8x16-facade-2026-11-25/logs/demo-8x16-clusterfix.log      # demo stdout + RTL trace
-docs/evidence/g100-8x16-facade-2026-11-25/logs/rtl-8x16-compile-j16.log      # model compile (script: hier-build.log)
-docs/evidence/g100-8x16-facade-2026-11-25/logs/generate.log
-docs/evidence/g100-8x16-facade-2026-11-25/logs/runtime.log
-docs/evidence/g100-8x16-facade-2026-11-25/logs/orchestrator.log
-docs/evidence/g100-8x16-facade-2026-11-25/logs/giant-memory.tsv
-docs/evidence/g100-8x16-facade-2026-11-25/logs/manifest.txt
-docs/evidence/g100-8x16-facade-2026-11-25/logs/rtlsim_config.stamp
-docs/evidence/g100-8x16-facade-2026-11-25/logs/host.txt
-docs/evidence/g100-8x16-facade-2026-11-25/logs/repo-rev.txt                 # vortex-repo.tar.gz.REV + tarball sha256
+| Host | Filed as |
+|---|---|
+| `$DATA/logs/run.log` | `run.log` — demo stdout, RTL trace included |
+| `$DATA/logs/hier-build.log` | `rtl-compile.log` — model compile |
+| `$DATA/logs/trace-summary.txt` | `trace-summary.txt` — derived in stage 4 |
+| `$DATA/logs/trace.sha256` | `trace.sha256` — derived in stage 4 |
+| `$DATA/logs/host.txt` | `host.txt` — derived in stage 4 |
+| `$DATA/logs/generate.log` | `generate.log` |
+| `$DATA/logs/runtime.log` | `runtime.log` |
+| `$DATA/logs/orchestrator.log` | `orchestrator.log` |
+| `$DATA/logs/giant-memory.tsv` | `giant-memory.tsv` |
+| `$DATA/model/manifest.txt` | `manifest.txt` |
+| `$DATA/model/rtlsim_config.stamp` | `rtlsim_config.stamp` |
+| `$DATA/logs/repo-rev.txt` | `repo-rev.txt` — `vortex-repo.tar.gz.REV` plus the tarball's sha256 |
+
+```bash
+D=/home/ubuntu/vx/logs
+E=docs/evidence/g100-8x16-facade-2026-11-25
+cp "$D/run.log" "$D/trace-summary.txt" "$D/trace.sha256" "$D/host.txt" \
+   "$D/generate.log" "$D/runtime.log" "$D/orchestrator.log" \
+   "$D/giant-memory.tsv" "$D/repo-rev.txt" "$E/"
+cp "$D/hier-build.log" "$E/rtl-compile.log"
+cp /home/ubuntu/vx/model/manifest.txt /home/ubuntu/vx/model/rtlsim_config.stamp "$E/"
 ```
 
-Hash them — the G3 filing rules add the directory's `SHA256SUMS` with the first
-filed log and update it with each new one:
+Hash and check — the G3 filing rules add the directory's `SHA256SUMS` with the
+first filed log and update it with each new one. `record.md` is hashed after its
+rows are final, so fill them before this step and re-run it if you touch them
+afterwards:
 
 ```bash
 cd docs/evidence/g100-8x16-facade-2026-11-25
-sha256sum logs/* > SHA256SUMS
-sha256sum -c SHA256SUMS
+rm -f SHA256SUMS                  # otherwise the previous run's copy hashes itself
+sha256sum -- * > SHA256SUMS
+sha256sum -c SHA256SUMS           # every line must report OK
+! grep -q '@SHA256@' SHA256SUMS record.md   # placeholders left behind fail here
 ```
+
+Nothing with a `@SHA256@` still in it is committable: those entries fail
+`sha256sum -c` for the next reader.
+
+If `run.log` exceeds ~50 MB, `gzip -9` it and file `run.log.gz`; keep
+`trace.sha256` recording the uncompressed hash, byte count and line count, so the
+gz can be verified after `gunzip`.
 
 Then update the record's rows that block it: `Status:` (unfiled → filed, with log
 paths and hashes), `Overlay identity` (from "inferred, not verified" to observed,
 using the base commit in `repo-rev.txt`), `Raw log` (path and hash of
-`logs/demo-8x16-clusterfix.log`), and `Source base` (the commit recorded at tar
-time).
+`run.log`), and `Source base` (the commit recorded at tar time).
 
 The plan row still has to be named by the evidence owner: the record claims no
 row, and the G3 index (`docs/evidence/g100-t0-g3-2026-11-21/README.md` §3) only
