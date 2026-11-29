@@ -646,9 +646,12 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         assign pending_warp_size[i] = 16'(pending_size);
     end
 
+    wire busy_now = (active_warps_n != 0 || ~(&pending_warp_empty));
     wire busy_buf;
-    `BUFFER_EX(busy_buf, (active_warps_n != 0 || ~(&pending_warp_empty)), 1'b1, 1, 1);
-    assign busy = busy_buf || cta_dispatcher_busy;
+    `BUFFER_EX(busy_buf, busy_now, 1'b1, 1, 1);
+    // The register only widens a one-cycle pulse for level-sensitive hosts; OR-ing
+    // the live level back in keeps the rise combinational.
+    assign busy = busy_buf || busy_now || cta_dispatcher_busy;
 
     assign warp_ctl_if.warp_pending_size = pending_warp_size;
 
