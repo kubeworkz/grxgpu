@@ -75,6 +75,13 @@ CONFIG_PROFILE=${CONFIG_PROFILE:-g100-8x16}
 FORCE=${FORCE:-0}
 ARCHIVE_SKIP=${ARCHIVE_SKIP:-1}
 
+# Sizing floors.  The defaults describe the recorded host (120+ GiB RAM, a 400 G
+# data filesystem); a smaller host sets these instead of editing the gates, and
+# the runbook records which values a run actually used.
+DISK_MIN_GB=${DISK_MIN_GB:-400}
+GEN_MIN_AVAIL_MB=${GEN_MIN_AVAIL_MB:-100000}
+DATA_PLAIN_DIR=${DATA_PLAIN_DIR:-0}
+
 GIANT_MIN_MB=${GIANT_MIN_MB:-100}
 GIANT_MIN_AVAIL_MB=${GIANT_MIN_AVAIL_MB:-80000}
 GIANT_ULIMIT_KB=${GIANT_ULIMIT_KB:-100000000}
@@ -153,8 +160,25 @@ performed by this script):
   sudo chown ubuntu:ubuntu /home/ubuntu/vx
   df -h /home/ubuntu/vx
 
+A host with no spare partition can use a plain directory instead, which skips
+the mountpoint check:
+
+  DATA=/home/ubuntu/vx DATA_PLAIN_DIR=1 ./rebuild-8x16.sh preflight
+
 Then re-run this script.
 EOF
+}
+
+# Data root is either a real mount or, on a host with no spare partition, a
+# plain directory under DATA_PLAIN_DIR=1.  Both the preflight and the per-stage
+# guard call this, so the two cannot disagree about what is acceptable.
+require_data() {
+    if [ "$DATA_PLAIN_DIR" = "1" ]; then
+        [ -d "$DATA" ] || die "$DATA does not exist (DATA_PLAIN_DIR=1 needs the directory)"
+    else
+        need_cmd mountpoint
+        mountpoint -q "$DATA" || { mount_help; exit 2; }
+    fi
 }
 
 # ---------------------------------------------------------------------------
@@ -164,18 +188,18 @@ run_preflight() {
     log "preflight: architecture, mount, memory, tools, tarball"
     [ "$(uname -m)" = "aarch64" ] || die "expected aarch64, got $(uname -m)"
 
-    need_cmd mountpoint
-    mountpoint -q "$DATA" || { mount_help; exit 2; }
+    require_data
     local avail_gb
     avail_gb=$(df -BG --output=avail "$DATA" | tail -1 | tr -dc '0-9')
     [ -n "$avail_gb" ] || die "could not read free space for $DATA"
-    [ "$avail_gb" -ge 400 ] || die "$DATA has only ${avail_gb}G free; need at least 400G"
+    [ "$avail_gb" -ge "$DISK_MIN_GB" ] || die "$DATA has only ${avail_gb}G free; need at least ${DISK_MIN_GB}G"
 
     local nproc mem_kb
     nproc=$(nproc)
     mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
     [ "$nproc" -ge 16 ] || log "WARNING: only $nproc CPUs"
-    [ "$mem_kb" -ge $((120 * 1024 * 1024)) ] || log "WARNING: less than 120 GiB RAM"
+    [ "$mem_kb" -ge $((120 * 1024 * 1024)) ] \
+        || log "WARNING: less than 120 GiB RAM; generation waits for ${GEN_MIN_AVAIL_MB}MB available"
 
     local c
     for c in curl tar gzip git perl python3 sha256sum flock setsid timeout ps awk sed find xargs df mountpoint file; do
@@ -189,7 +213,7 @@ run_preflight() {
       && tr -d '\r' < "$(basename "$REPO_TAR_SHA")" | sha256sum -c - ) \
         || die "repo tarball checksum mismatch"
 
-    log "preflight OK: ${avail_gb}G free, ${nproc} CPUs, $((mem_kb / 1024 / 1024)) GiB RAM"
+    log "preflight OK: ${avail_gb}G free (floor ${DISK_MIN_GB}G), ${nproc} CPUs, $((mem_kb / 1024 / 1024)) GiB RAM"
 }
 
 # ---------------------------------------------------------------------------
@@ -633,7 +657,7 @@ run_generate() {
             log "generate: FORCE=1, removing generated model directory $obj"
             rm -rf "$obj"
         fi
-        wait_mem 100000
+        wait_mem "$GEN_MIN_AVAIL_MB"
         make -C "$BUILD/sim/rtlsim" -f Makefile.hier \
             "$obj/Vrtlsim_shim.mk" \
             DESTDIR="$MODEL" THREADS="$VERILATOR_JOBS" \
@@ -816,6 +840,7 @@ run_launch() {
     export DATA TOOLS INCOMING REPO BUILD MODEL LOGS
     export XLEN JOBS VERILATOR_JOBS CONFIG_PROFILE FORCE ARCHIVE_SKIP
     export GIANT_MIN_MB GIANT_MIN_AVAIL_MB GIANT_ULIMIT_KB HIER_MIN_AVAIL_MB
+    export GEN_MIN_AVAIL_MB DISK_MIN_GB DATA_PLAIN_DIR
     export STALL_MIN STALL_ACTION
     if [ -f "$LOGS/orchestrator.pid" ]; then
         local old
@@ -924,7 +949,7 @@ run_all() {
 # 6.8 GiB root filesystem; every non-preflight stage requires the data mount.
 case "$STAGE" in
     preflight|help|-h|--help) ;;
-    *) mountpoint -q "$DATA" || { mount_help; exit 2; } ;;
+    *) require_data ;;
 esac
 
 case "$STAGE" in

@@ -69,16 +69,25 @@ alongside, so the record can name the base commit (preflight dies if the
 `JOBS=16`, `VERILATOR_JOBS=4`, `ARCHIVE_SKIP=1`. Nothing may be inherited: the
 script runs `unset CONFIGS` at startup on purpose.
 
+The size floors are variables, not literals: `DISK_MIN_GB` (default 400),
+`GEN_MIN_AVAIL_MB` (default 100000), `GIANT_MIN_AVAIL_MB` (default 80000) and
+`DATA_PLAIN_DIR=1` to accept a plain directory where the data mount is
+required. The defaults describe the recorded host; a smaller host sets them and
+records the values it used, because the log's `preflight OK` line quotes both
+the measured free space and the floor it was checked against. Lowering
+`GEN_MIN_AVAIL_MB` only changes how long the run waits, not how much Verilator
+needs — see the measurement below.
+
 | # | Stage | What it does | Log |
 |---|---|---|---|
-| 1 | `preflight` | aarch64 check; `/home/ubuntu/vx` must be a mountpoint with ≥400 G free (`die` below that); fewer than 16 CPUs or less than 120 GiB RAM only warn; required tools; tarball SHA-256 check | `$DATA/logs/rebuild.log` |
+| 1 | `preflight` | aarch64 check; `/home/ubuntu/vx` must be a mountpoint with ≥`DISK_MIN_GB` G free (`die` below that; `DATA_PLAIN_DIR=1` accepts a plain directory instead); fewer than 16 CPUs or less than 120 GiB RAM only warn; required tools; tarball SHA-256 check | `$DATA/logs/rebuild.log` |
 | 2 | `toolchain` | micromamba + GCC 16.2 (conda-forge aarch64) into `$DATA/tools`; `env.sh` exposes `gcc`/`g++` privately | `rebuild.log` |
 | 3 | `verilator` | Verilator **5.054** built from the pinned tarball (SHA-256 pinned in the script); symlinked as `$DATA/tools/verilator` | `rebuild.log` |
 | 4 | `stage` | extract tarball to `$DATA/repo`; rename `VX_cluster` → `VX_cluster_impl`, install the facade + flat block from `.buildonly/`; assert the 8×16 TOML; rebuild `third_party` softfloat + ramulator | `$DATA/logs/third_party.log` |
 | 5 | `configure` | `configure --xlen=32 --tooldir=$TOOLS --osversion=ubuntu/focal`; re-resolve config through `ci/gen_config.py` and assert clusters/cores/warps/threads/socket/L2; write `Makefile.hier` (`--hierarchical --hierarchical-threads 1 --output-split 10000`); add `hier_block -module "VX_cluster_flat"` to `verilator.vlt`; patch the runtime driver rule to `-f Makefile.hier THREADS=$(RT_THREADS)` | `$DATA/logs/configure.log`, `$DATA/build/config-used.txt` |
-| 6 | `generate` | Verilator **generation only** (no C++ compile), `wait_mem 100000` MB gate; must produce exactly 8 child model dirs | `$DATA/logs/generate.log`, `generation-counts.txt` |
+| 6 | `generate` | Verilator **generation only** (no C++ compile), `wait_mem $GEN_MIN_AVAIL_MB` gate (default 100000); must produce exactly 8 child model dirs | `$DATA/logs/generate.log`, `generation-counts.txt` |
 | 7 | `launch` | starts `orchestrate` detached (`setsid nohup`), pid in `$DATA/logs/orchestrator.pid` | `$DATA/logs/orchestrator.log` |
-| 7a | `orchestrate` (run by 7) | compiles each giant translation unit **one at a time** under `flock` + `GIANT_MIN_AVAIL_MB=80000` gate + a 100 GB address-space cap (`GIANT_ULIMIT_KB=100000000`), then the rest at `-j$JOBS` (16) | `$DATA/logs/hier-build.log`, `giant-memory.tsv` |
+| 7a | `orchestrate` (run by 7) | compiles each giant translation unit **one at a time** under `flock` + `GIANT_MIN_AVAIL_MB` gate (default 80000) + a 100 GB address-space cap (`GIANT_ULIMIT_KB=100000000`), then the rest at `-j$JOBS` (16) | `$DATA/logs/hier-build.log`, `giant-memory.tsv` |
 | 7b | `runtime` (run by 7) | `make -C $BUILD/sw/runtime/rtlsim -j16 DESTDIR=$MODEL RT_THREADS=$VERILATOR_JOBS` → `libvortex-rtlsim.so` (+ `librtlsim.so` beside it) | `$DATA/logs/runtime.log` |
 | 7c | `manifest` (run by 7) | toolchain, resolved config, hashes, child models, giant RSS | `$DATA/model/manifest.txt`, `$DATA/model/SHA256SUMS` |
 
@@ -100,6 +109,43 @@ Fixed paths: `DATA=/home/ubuntu/vx`, `REPO=$DATA/repo`, `BUILD=$DATA/build`,
 `MODEL=$DATA/model`, `LOGS=$DATA/logs`, `TOOLS=$DATA/tools`,
 `INCOMING=$DATA/incoming`; convenience symlinks `/home/ubuntu/vx-hier8x16-554e`
 and `/home/ubuntu/vx-build-47822b9e`.
+
+### Measured sizing — the generation gate is not headroom
+
+A run attempted on 2026-11-29 on a smaller host with everything else in order —
+aarch64 (Neoverse-N1), 16 CPUs, 30.5 GiB `MemTotal`, no swap, 42 G free against
+a 35 G floor — cleared `preflight`, `toolchain` (conda-forge GCC 16.2.0-7),
+`verilator` (the pinned 5.054 reused, so nothing was built), `stage` and
+`configure`, then died in `generate`:
+
+```
+%Error: Verilator threw signal 9
+make: *** [Makefile.hier:218: .../Vrtlsim_shim.mk] Error 137
+```
+
+`verilator_bin` reached **28.78 GB RSS of 30.5 GiB** and the kernel killed it
+2 m 03 s in, before it had written a single file into `obj_dir`:
+
+| time (UTC) | `MemAvailable` |
+|---|---|
+| 23:29:24 | 19.0 GB |
+| 23:29:44 | 12.1 GB |
+| 23:30:04 | 7.4 GB |
+| 23:30:24 | 0.76 GB |
+
+Hierarchical generation builds the whole 128-core design before it splits, so
+the 100 GB `GEN_MIN_AVAIL_MB` default is an empirical floor rather than padding:
+**do not attempt the run below roughly 112 GiB RAM.** A swapfile does not rescue
+it — the last minute alone consumed ~19 GB while still climbing.
+
+Two host details from that attempt are not obvious from the stage list:
+
+- `git archive` cannot carry a submodule, and stage 4 builds
+  `third_party/softfloat` and `third_party/ramulator`. The tarball has to be a
+  `tar` of a checkout with all five submodules initialized, not `git archive`.
+- `REPO_LINK` and `BUILD_LINK` must be free: `ensure_link` refuses to replace an
+  existing real directory, so a host that already has a
+  `/home/ubuntu/vx-build-47822b9e` directory needs both pointed elsewhere.
 
 ---
 
