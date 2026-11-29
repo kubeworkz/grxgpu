@@ -367,6 +367,16 @@ links, so the copy is also the rename:
 | `$DATA/model/rtlsim_config.stamp` | `rtlsim_config.stamp` |
 | `$DATA/logs/repo-rev.txt` | `repo-rev.txt` — `vortex-repo.tar.gz.REV` plus the tarball's sha256 |
 
+No stage writes `repo-rev.txt`: the base commit and the tarball hash stay in
+`$DATA/incoming`, where stage 1 put them. Assemble the file before copying, or
+the copy below has nothing to take:
+
+```bash
+I=/home/ubuntu/vx/incoming
+{ cat "$I/vortex-repo.tar.gz.REV"
+  sha256sum "$I/vortex-repo.tar.gz"; } > /home/ubuntu/vx/logs/repo-rev.txt
+```
+
 ```bash
 D=/home/ubuntu/vx/logs
 E=docs/evidence/g100-8x16-facade-2026-11-25
