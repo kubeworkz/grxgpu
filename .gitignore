@@ -12,6 +12,7 @@
 /.buildonly/*
 !/.buildonly/*.sv
 !/.buildonly/*.sh
+!/.buildonly/*.md
 # Archived/superseded docs — kept on disk, never tracked
 docs/archives/
 

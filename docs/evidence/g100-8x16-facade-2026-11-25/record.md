@@ -231,25 +231,14 @@ engineering agent, 2026-11-25; not an approval or signature.
 ## Reproduction
 
 **Unverified** — this was not executed in this session. On an aarch64 host with
-at least 400 GiB free and 120 GiB RAM, the stages in
-[`rebuild-8x16.sh`](../../../.buildonly/rebuild-8x16.sh) reproduce the shape of
-the run:
+at least 400 GiB free and 120 GiB RAM, the commands that reproduce the shape of
+this run — the tarball, the stage order, the `RT_THREADS`/`CONFIGS` pairing the
+model and the runtime must share, and where the logs are filed — are in
+[`.buildonly/RERUN-8x16.md`](../../../.buildonly/RERUN-8x16.md), which travels
+inside the tarball it describes.
 
-```text
-/…/.buildonly/rebuild-8x16.sh stage
-/…/.buildonly/rebuild-8x16.sh configure
-/…/.buildonly/rebuild-8x16.sh generate
-/…/.buildonly/rebuild-8x16.sh orchestrate
-make -C build/sw/runtime/rtlsim RT_THREADS=<same value the model was built with> \
-  CONFIGS="-DVX_DBG_DEBUG_LEVEL=3 -DDBG_TRACE_CACHE -DDBG_TRACE_MEM"
-VORTEX_DRIVER=rtlsim ./demo -n1
-```
-
-`RT_THREADS` must equal the Verilation `-j` value baked into the model's
-`rtlsim_config.stamp`; a different value makes the driver regenerate and wipe
-the model directory. The script asserts the 8×16 TOML before building, so a
-different configuration stops it instead of producing a differently-shaped
-model.
+The script asserts the 8×16 TOML before building, so a different configuration
+stops it instead of producing a differently-shaped model.
 
 What a re-run should show, **inferred from the run recorded here and therefore
 to be confirmed rather than assumed**: 516 fill requests, 512 matched

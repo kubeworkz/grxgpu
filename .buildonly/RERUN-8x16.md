@@ -1,0 +1,263 @@
+# G100 8×16 re-run package
+
+Runbook to rebuild the 8×16 hierarchical rtlsim model on the aarch64 build host
+and re-run the traced `demo` that produced the observation in
+`docs/evidence/g100-8x16-facade-2026-11-25/record.md`, so that observation can be
+filed as evidence.
+
+This file sits in `.buildonly/`, so it travels inside the tarball it describes:
+the host needs nothing but the tarball and the stage commands below.
+
+**Nothing in this package has been executed.** It is the command sequence, the
+one pairing rule that can destroy a multi-hour build, and the copy/hash step
+that turns a run into a filed row.
+
+**Target shape** (`g100-8x16`, asserted by the script against the staged TOML):
+8 clusters × 16 cores = 128, `SOCKET_SIZE=1`, 4 warps, 4 threads per warp,
+`L2_ENABLE=false`, `XLEN=32`.
+
+**Source of truth:** `rebuild-8x16.sh` beside this file (944 lines) plus
+`sim/rtlsim/Makefile` (the stamp) — every command below is quoted from those, not
+reconstructed. Stages are run from the directory that holds `.buildonly/`; on the
+host that is `$DATA/repo` once the tarball is extracted, and `SELF` in the script
+resolves to its own real path, so it can be invoked from anywhere.
+
+---
+
+## 1. Tarball, from the repo root
+
+The staged tree has no git metadata, which is what made the earlier record
+unfilable ("the host had no git metadata, so there is no base commit for the
+run"). Close that first:
+
+```bash
+cd /path/to/grxgpu
+git rev-parse HEAD > vortex-repo.tar.gz.REV          # base commit for the record
+git status --porcelain > vortex-repo.tar.gz.STATUS   # must be empty for a citable run
+
+tar -czf vortex-repo.tar.gz \
+    --exclude=./.git --exclude='*/.git' \
+    --exclude=./build --exclude=./build32 --exclude=./build64 \
+    -C . .
+
+sha256sum vortex-repo.tar.gz > vortex-repo.tar.gz.sha256
+```
+
+- `.buildonly/` **must** travel: it holds this runbook, `rebuild-8x16.sh`, the
+  `VX_cluster.sv` facade, `VX_cluster_flat.sv` and the `VX_cluster_impl` overlay.
+  `tar` does not honour `.gitignore`, so it is included as long as it is not
+  excluded — do not add `--exclude=.buildonly`.
+- Copy the revision files alongside so the record can name the base commit:
+  `scp vortex-repo.tar.gz vortex-repo.tar.gz.sha256 vortex-repo.tar.gz.REV vortex-repo.tar.gz.STATUS ubuntu@<host>:/home/ubuntu/vx/incoming/`.
+- **Line endings:** the tree stores RTL as LF, but a Windows working copy can
+  hold CRLF (`git ls-files --eol` shows `w/crlf`). Run
+  `git ls-files --eol | grep -v 'i/lf *w/lf'` before tarring, or tar from the
+  WSL/ext4 checkout. The script's checksum check strips CR only from the
+  `.sha256` file, not from the tree.
+- The tarball must contain the commits the run is meant to validate. A run tarred
+  from an older tree describes older RTL.
+
+---
+
+## 2. Stage order
+
+`CONFIG_PROFILE=g100-8x16` (default; `default` is an alias), `XLEN=32`,
+`JOBS=16`, `VERILATOR_JOBS=4`, `ARCHIVE_SKIP=1`. Nothing may be inherited: the
+script runs `unset CONFIGS` at startup on purpose.
+
+| # | Stage | What it does | Log |
+|---|---|---|---|
+| 1 | `preflight` | aarch64 check; `/home/ubuntu/vx` must be a mountpoint with ≥400 G free; ≥120 GiB RAM; required tools; tarball SHA-256 check | `$DATA/logs/rebuild.log` |
+| 2 | `toolchain` | micromamba + GCC 16.2 (conda-forge aarch64) into `$DATA/tools`; `env.sh` exposes `gcc`/`g++` privately | `rebuild.log` |
+| 3 | `verilator` | Verilator **5.054** built from the pinned tarball (SHA-256 pinned in the script); symlinked as `$DATA/tools/verilator` | `rebuild.log` |
+| 4 | `stage` | extract tarball to `$DATA/repo`; rename `VX_cluster` → `VX_cluster_impl`, install the facade + flat block from `.buildonly/`; assert the 8×16 TOML; rebuild `third_party` softfloat + ramulator | `$DATA/logs/third_party.log` |
+| 5 | `configure` | `configure --xlen=32 --tooldir=$TOOLS --osversion=ubuntu/focal`; re-resolve config through `ci/gen_config.py` and assert clusters/cores/warps/threads/socket/L2; write `Makefile.hier` (`--hierarchical --hierarchical-threads 1 --output-split 10000`); add `hier_block -module "VX_cluster_flat"` to `verilator.vlt`; patch the runtime driver rule to `-f Makefile.hier THREADS=$(RT_THREADS)` | `$DATA/logs/configure.log`, `$DATA/build/config-used.txt` |
+| 6 | `generate` | Verilator **generation only** (no C++ compile), 100 GB RAM gate; must produce exactly 8 child model dirs | `$DATA/logs/generate.log`, `generation-counts.txt` |
+| 7 | `launch` | starts `orchestrate` detached (`setsid nohup`), pid in `$DATA/logs/orchestrator.pid` | `$DATA/logs/orchestrator.log` |
+| 7a | `orchestrate` (run by 7) | compiles each giant translation unit **one at a time** under `flock` + 80 GiB RAM gate + address-space cap, then the rest at `-j16` | `$DATA/logs/hier-build.log`, `giant-memory.tsv` |
+| 7b | `runtime` (run by 7) | `make -C $BUILD/sw/runtime/rtlsim -j16 DESTDIR=$MODEL RT_THREADS=$VERILATOR_JOBS` → `libvortex-rtlsim.so` (+ `librtlsim.so` beside it) | `$DATA/logs/runtime.log` |
+| 7c | `manifest` (run by 7) | toolchain, resolved config, hashes, child models, giant RSS | `$DATA/model/manifest.txt`, `$DATA/model/SHA256SUMS` |
+
+`all` = `preflight → toolchain → verilator → stage → configure → generate →
+launch`, and `launch` fans out to `orchestrate → runtime → manifest`:
+
+```bash
+./.buildonly/rebuild-8x16.sh preflight     # first, on its own: the fastest failure
+./.buildonly/rebuild-8x16.sh all
+tail -f /home/ubuntu/vx/logs/orchestrator.log
+```
+
+Stages are individually resumable and each non-preflight stage re-checks the
+data mount. The privileged step is not in the script: the data partition must
+already be mounted at `/home/ubuntu/vx` (`rebuild-8x16.sh` prints the exact
+`parted`/`mkfs`/`mount` sequence if it is not).
+
+Fixed paths: `DATA=/home/ubuntu/vx`, `REPO=$DATA/repo`, `BUILD=$DATA/build`,
+`MODEL=$DATA/model`, `LOGS=$DATA/logs`, `TOOLS=$DATA/tools`,
+`INCOMING=$DATA/incoming`; convenience symlinks `/home/ubuntu/vx-hier8x16-554e`
+and `/home/ubuntu/vx-build-47822b9e`.
+
+---
+
+## 3. The `RT_THREADS` / `CONFIGS` pairing — the one rule that matters
+
+`sim/rtlsim/Makefile:5` defines `CONFIG_FILE = $(DESTDIR)/rtlsim_config.stamp`,
+and the rule at `:226-228` has a `force` prerequisite, so the stamp is
+**rewritten on every make invocation** with the contents:
+
+```
+$(VL_FLAGS)
+$(CXXFLAGS)
+```
+
+`VL_FLAGS` includes `$(CONFIGS)` (`:143`), `-j $(THREADS)` (`:160`) and
+`-DVX_CFG_XLEN=$(XLEN)`; `sw/runtime/rtlsim/Makefile:16` puts `$(CONFIGS)` into
+`CXXFLAGS` as well. If that text changes, the generated `.mk` is a stale
+prerequisite, Verilator re-runs, and the hierarchical `obj_dir` the orchestrator
+just spent hours populating is replaced.
+
+**So the invariant is: `THREADS` at generation == `RT_THREADS` at every later
+runtime invocation == `VERILATOR_JOBS`, and `CONFIGS` byte-identical at both.**
+The script enforces it twice: the runtime rule is patched to pass
+`THREADS=$(RT_THREADS)` to the same `Makefile.hier` (`:564-586`), and `generate`
+refuses to reuse an existing model whose stamp lacks `-j ${VERILATOR_JOBS}` — it
+dies rather than wiping (`:625-629`).
+
+Defaults: `VERILATOR_JOBS=4` → the stamp carries `-j 4`.
+
+```bash
+# verify before and after the run
+grep -Eo -- '-j [0-9]+' /home/ubuntu/vx/model/rtlsim_config.stamp
+grep -Eo -- '-D(VX_DBG_DEBUG_LEVEL|DBG_TRACE_[A-Z]+)=?[0-9]*' /home/ubuntu/vx/model/rtlsim_config.stamp
+```
+
+### Variant A — plain model (script only)
+
+`CONFIGS` empty on both sides, exactly as `run_runtime` does it
+(`RT_THREADS="$VERILATOR_JOBS"`, `:843`). This validates elaboration and the
+demo, but produces **no fill counters** — it cannot reproduce the recorded
+516/512/4 reconciliation.
+
+### Variant B — traced model (what the record needs)
+
+The recorded run passed
+`CONFIGS="-DVX_DBG_DEBUG_LEVEL=3 -DDBG_TRACE_CACHE -DDBG_TRACE_MEM"`. Because
+`CONFIGS` lands in both `VL_FLAGS` and `CXXFLAGS`, that value must be present for
+**generation and runtime alike**. Two consequences:
+
+- Do **not** use `DEBUG=1`. That is a different knob: it adds
+  `--trace --trace-structs` and `-g -O0` (`sim/rtlsim/Makefile:164-166`), i.e. a
+  VCD build with a different stamp. The recorded run had no VCD; its trace was
+  RTL text output through the `DBG_TRACE_*` defines.
+- The script `unset CONFIGS` at startup, so the traced `generate` and `runtime`
+  must be invoked by hand. Run `preflight → toolchain → verilator → stage →
+  configure` from the script as usual, then:
+
+```bash
+export DATA=/home/ubuntu/vx VERILATOR_JOBS=4 JOBS=16
+export CONFIGS="-DVX_DBG_DEBUG_LEVEL=3 -DDBG_TRACE_CACHE -DDBG_TRACE_MEM"
+source $DATA/tools/env.sh
+
+# generation, same makefile the script uses
+make -C $DATA/build/sim/rtlsim -f Makefile.hier \
+     $DATA/model/librtlsim.so.obj_dir/Vrtlsim_shim.mk \
+     DESTDIR=$DATA/model THREADS=$VERILATOR_JOBS
+
+# giant TUs + remaining model: CONFIGS is not consulted here, the stamp already has it
+$DATA/repo/.buildonly/rebuild-8x16.sh orchestrate   # also runs runtime + manifest internally
+
+# runtime driver, same RT_THREADS and same CONFIGS in the environment
+make -C $DATA/build/sw/runtime/rtlsim -j$JOBS DESTDIR=$DATA/model \
+     RT_THREADS=$VERILATOR_JOBS CONFIGS="$CONFIGS"
+```
+
+To keep the clean model intact, point `MODEL`/`LOGS` at a separate tree
+(`MODEL=$DATA/model-trace`) for the traced build: one model directory can only
+hold one `(THREADS, CONFIGS)` pair.
+
+**Destructive-flag checklist before you start:**
+
+- `ARCHIVE_SKIP=1` (default) **skips** the orchestrate build if
+  `$MODEL/librtlsim.so` already exists — a re-run for evidence needs
+  `ARCHIVE_SKIP=0`, otherwise it re-files old artifacts.
+- `FORCE=1` deletes the generated model directory before generation.
+- Any later make invocation against the same `MODEL` with a different `CONFIGS`
+  or `-j` regenerates and wipes it.
+
+---
+
+## 4. Run the demo
+
+From the generated build tree, not the source tree:
+
+```bash
+cd /home/ubuntu/vx/build
+source /home/ubuntu/vx/tools/env.sh
+make -C tests/regression/demo -j16                 # builds ./demo + kernel.vxbin
+
+LD_LIBRARY_PATH=/home/ubuntu/vx/model:$LD_LIBRARY_PATH \
+VORTEX_DRIVER=rtlsim \
+  ./tests/regression/demo/demo -n1 \
+  > /home/ubuntu/vx/logs/demo-8x16-clusterfix.log 2>&1
+echo "demo rc=$?" | tee -a /home/ubuntu/vx/logs/demo-8x16-clusterfix.log
+```
+
+- `libvortex-rtlsim.so` is `dlopen`ed by name from `$VORTEX_DRIVER`
+  (`sw/runtime/stub/vortex.cpp:57-61`), and it finds `librtlsim.so` as its
+  sibling — so `LD_LIBRARY_PATH` must point at `$DATA/model`, the same `DESTDIR`
+  the runtime was built with.
+- `-n1` matches the recorded run; the app default is `-n64`.
+- Expected shape of a good run, from the record: exit 0, `PASSED!`, 21504 retired
+  = 128 × 168, all clusters 0–7 × sockets 0–15 present in the trace, ~717 s wall,
+  several hundred thousand trace lines.
+- Capture the provenance alongside it:
+  `cp $DATA/model/manifest.txt $DATA/model/SHA256SUMS $DATA/model/rtlsim_config.stamp $DATA/logs/`
+  and `uname -a > $DATA/logs/host.txt; nproc >> $DATA/logs/host.txt;
+  verilator --version >> $DATA/logs/host.txt; gcc --version | head -1 >> $DATA/logs/host.txt`.
+
+---
+
+## 5. Copy, hash, file
+
+Copy these off the host into a `logs/` subdirectory beside the record — the
+record already names the first one:
+
+```
+docs/evidence/g100-8x16-facade-2026-11-25/logs/demo-8x16-clusterfix.log      # demo stdout + RTL trace
+docs/evidence/g100-8x16-facade-2026-11-25/logs/rtl-8x16-compile-j16.log      # model compile (script: hier-build.log)
+docs/evidence/g100-8x16-facade-2026-11-25/logs/generate.log
+docs/evidence/g100-8x16-facade-2026-11-25/logs/runtime.log
+docs/evidence/g100-8x16-facade-2026-11-25/logs/orchestrator.log
+docs/evidence/g100-8x16-facade-2026-11-25/logs/giant-memory.tsv
+docs/evidence/g100-8x16-facade-2026-11-25/logs/manifest.txt
+docs/evidence/g100-8x16-facade-2026-11-25/logs/rtlsim_config.stamp
+docs/evidence/g100-8x16-facade-2026-11-25/logs/host.txt
+docs/evidence/g100-8x16-facade-2026-11-25/logs/repo-rev.txt                 # vortex-repo.tar.gz.REV + tarball sha256
+```
+
+Hash them — the G3 filing rules add the directory's `SHA256SUMS` with the first
+filed log and update it with each new one:
+
+```bash
+cd docs/evidence/g100-8x16-facade-2026-11-25
+sha256sum logs/* > SHA256SUMS
+sha256sum -c SHA256SUMS
+```
+
+Then update the record's rows that block it: `Status:` (unfiled → filed, with log
+paths and hashes), `Overlay identity` (from "inferred, not verified" to observed,
+using the base commit in `repo-rev.txt`), `Raw log` (path and hash of
+`logs/demo-8x16-clusterfix.log`), and `Source base` (the commit recorded at tar
+time).
+
+The plan row still has to be named by the evidence owner: the record claims no
+row, and the G3 index (`docs/evidence/g100-t0-g3-2026-11-21/README.md` §3) only
+moves on an approver's decision. Resolve the shape mismatch when naming it — the
+8×16 production model is 128 cores, while `T-G-5a`/`T-G-5b` are written for
+1 cluster × 16 cores (the T0 die). Tier stays L0/L2: this is `rtlsim`, not `xrt`,
+and not a device result.
+
+**Still open after a clean re-run** — carry them into the record, and do not let a
+green demo imply more: `model_parity` not run; L2/L3 disabled, so the L2 arbiter
+and L2 facade are unexercised; one `demo -n1` only, no OpenCL or `sgemm`; the 4
+unresponded requests at trace end remain a trace-derived classification.
