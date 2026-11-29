@@ -145,8 +145,14 @@ shape, not a performance claim.
 ## Raw log
 
 **Not filed with this record.** The trace and the demo output are on the
-stopped build host under `logs/` (`demo-8x16-clusterfix.log`,
-`rtl-8x16-compile-j16.log`, and the finish-stage output). The host was stopped
+stopped build host, in its `logs/` directory: the demo's stdout with the RTL
+trace in it, and the model-compile log. The names a re-run gives them are the
+ones [`.buildonly/RERUN-8x16.md`](../../../.buildonly/RERUN-8x16.md) uses —
+`$DATA/logs/run.log` for the demo and `$DATA/logs/hier-build.log` for the
+compile — and those are filed flat in this directory as `run.log` and
+`rtl-compile.log`; there is no `logs/` subdirectory here. The first run has
+them on the host as `demo-8x16-clusterfix.log` and
+`rtl-8x16-compile-j16.log`, plus the finish-stage output. The host was stopped
 for cost before they were copied into the repository, its public address
 changed with the stop, and no SHA-256 of any of them is available here.
 
@@ -236,6 +242,11 @@ this run — the tarball, the stage order, the `RT_THREADS`/`CONFIGS` pairing th
 model and the runtime must share, and where the logs are filed — are in
 [`.buildonly/RERUN-8x16.md`](../../../.buildonly/RERUN-8x16.md), which travels
 inside the tarball it describes.
+
+The names there are the filed ones: that runbook writes the demo's stdout to
+`run.log` and the model compile to `hier-build.log`, and files them here as
+`run.log` and `rtl-compile.log`, flat beside `trace-summary.txt`,
+`trace.sha256` and `host.txt`.
 
 The script asserts the 8×16 TOML before building, so a different configuration
 stops it instead of producing a differently-shaped model.
