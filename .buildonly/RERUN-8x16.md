@@ -207,13 +207,31 @@ VORTEX_DRIVER=rtlsim \
 echo "demo rc=$?" | tee -a /home/ubuntu/vx/logs/demo-8x16-clusterfix.log
 ```
 
-- Two libraries are needed at run time. `libvortex-rtlsim.so` is `dlopen`ed by
-  name from `$VORTEX_DRIVER` (`sw/runtime/stub/vortex.cpp:57-61`, default `simx`)
-  and finds `librtlsim.so` as its sibling, so `$DATA/model` must be on
-  `LD_LIBRARY_PATH` — it is the same `DESTDIR` the runtime was built with. The
-  app itself links `-lvortex` from `$(RT_LIB_DIR)` with no `rpath`
-  (`tests/regression/common.mk:109`), and that stub lands in `$BUILD/sw/runtime`,
-  so that directory must be on the path too.
+- Three separate lookups happen, and only the first is a plain link dependency:
+  1. The app carries `DT_NEEDED libvortex.so` (the stub is built with
+     `-Wl,-soname,libvortex.so`, `sw/runtime/stub/Makefile:17`) and has **no
+     rpath of its own** — the link line is only `-L$(RT_LIB_DIR) -lvortex`
+     (`tests/regression/common.mk:109`) — so `$BUILD/sw/runtime` has to be on
+     `LD_LIBRARY_PATH`.
+  2. `libvortex.so` `dlopen`s `libvortex-rtlsim.so` by name
+     (`sw/runtime/stub/vortex.cpp:57-61`, default driver `simx`). The stub's own
+     `-Wl,-rpath,'$ORIGIN'` (`stub/Makefile:20`) points at `$BUILD/sw/runtime`,
+     where this layout has no driver, so `$DATA/model` is what makes that dlopen
+     resolve.
+  3. `libvortex-rtlsim.so` needs no path entry at all for its model: it is linked
+     with `-L$(DESTDIR) -lrtlsim` and `-Wl,-rpath,'$ORIGIN'`
+     (`sw/runtime/rtlsim/Makefile:19-21`), so it loads `librtlsim.so` from its own
+     directory. Both live in `$DATA/model` because the `runtime` stage builds them
+     with `DESTDIR=$MODEL`.
+- `make -C tests/regression/demo` does produce the stub on its first run: the app
+  target depends on `$(RT_LIB_DIR)/libvortex.so` (`tests/regression/common.mk:179`),
+  whose rule at `:162` builds `sw/runtime/stub` into `$(VORTEX_RT_LIB)`, and that
+  defaults to `$(ROOT_DIR)/sw/runtime` = `$BUILD/sw/runtime` (`:8-9`). Nothing
+  else has to be built first.
+- The two failure messages name the missing piece: a loader error for
+  `libvortex.so` means `$BUILD/sw/runtime` is not on the path;
+  `vortex: cannot open backend library 'libvortex-rtlsim.so'`
+  (`stub/vortex.cpp:62-65`) means `$DATA/model` is not.
 - `-n` is a word count, not a grid size: `count = atoi(optarg)`
   (`tests/regression/demo/main.cpp:95-96`). The launch dims come from the
   device's reported cores/warps/threads (`:144-147`, `total_threads` at `:149`,
