@@ -390,7 +390,12 @@ cp /home/ubuntu/vx/model/manifest.txt /home/ubuntu/vx/model/rtlsim_config.stamp 
 
 # The raw log is the one filed name that depends on the run: the filing rule
 # compresses it above ~50 MB. Decide before hashing, so SHA256SUMS lists the
-# name that is actually in the directory.
+# name that is actually in the directory. Check the host log first, then drop
+# both filed names: a re-run into a directory that still holds the other one
+# would file both, and without the check a missing host log would delete the
+# copy already filed there.
+[ -f "$D/run.log" ] || { echo "stage 5: $D/run.log is missing" >&2; exit 1; }
+rm -f "$E/run.log" "$E/run.log.gz"
 if [ "$(stat -c%s "$D/run.log")" -gt 50000000 ]; then
   gzip -9 -c "$D/run.log" > "$E/run.log.gz"
 else
