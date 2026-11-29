@@ -47,8 +47,12 @@ sha256sum vortex-repo.tar.gz > vortex-repo.tar.gz.sha256
   `VX_cluster.sv` facade, `VX_cluster_flat.sv` and the `VX_cluster_impl` overlay.
   `tar` does not honour `.gitignore`, so it is included as long as it is not
   excluded — do not add `--exclude=.buildonly`.
-- Copy the revision files alongside so the record can name the base commit:
-  `scp vortex-repo.tar.gz vortex-repo.tar.gz.sha256 vortex-repo.tar.gz.REV vortex-repo.tar.gz.STATUS ubuntu@<host>:/home/ubuntu/vx/incoming/`.
+- Create the incoming directory on the host and copy the revision files
+alongside, so the record can name the base commit (preflight dies if the
+`.sha256` is missing):
+  `ssh -i ~/Downloads/<build-key>.pem ubuntu@<build-host> 'mkdir -p /home/ubuntu/vx/incoming'`
+  then
+  `scp vortex-repo.tar.gz vortex-repo.tar.gz.sha256 vortex-repo.tar.gz.REV vortex-repo.tar.gz.STATUS ubuntu@<build-host>:/home/ubuntu/vx/incoming/`.
 - **Line endings:** the tree stores RTL as LF, but a Windows working copy can
   hold CRLF (`git ls-files --eol` shows `w/crlf`). Run
   `git ls-files --eol | grep -v 'i/lf *w/lf'` before tarring, or tar from the
@@ -67,14 +71,14 @@ script runs `unset CONFIGS` at startup on purpose.
 
 | # | Stage | What it does | Log |
 |---|---|---|---|
-| 1 | `preflight` | aarch64 check; `/home/ubuntu/vx` must be a mountpoint with ≥400 G free; ≥120 GiB RAM; required tools; tarball SHA-256 check | `$DATA/logs/rebuild.log` |
+| 1 | `preflight` | aarch64 check; `/home/ubuntu/vx` must be a mountpoint with ≥400 G free (`die` below that); fewer than 16 CPUs or less than 120 GiB RAM only warn; required tools; tarball SHA-256 check | `$DATA/logs/rebuild.log` |
 | 2 | `toolchain` | micromamba + GCC 16.2 (conda-forge aarch64) into `$DATA/tools`; `env.sh` exposes `gcc`/`g++` privately | `rebuild.log` |
 | 3 | `verilator` | Verilator **5.054** built from the pinned tarball (SHA-256 pinned in the script); symlinked as `$DATA/tools/verilator` | `rebuild.log` |
 | 4 | `stage` | extract tarball to `$DATA/repo`; rename `VX_cluster` → `VX_cluster_impl`, install the facade + flat block from `.buildonly/`; assert the 8×16 TOML; rebuild `third_party` softfloat + ramulator | `$DATA/logs/third_party.log` |
 | 5 | `configure` | `configure --xlen=32 --tooldir=$TOOLS --osversion=ubuntu/focal`; re-resolve config through `ci/gen_config.py` and assert clusters/cores/warps/threads/socket/L2; write `Makefile.hier` (`--hierarchical --hierarchical-threads 1 --output-split 10000`); add `hier_block -module "VX_cluster_flat"` to `verilator.vlt`; patch the runtime driver rule to `-f Makefile.hier THREADS=$(RT_THREADS)` | `$DATA/logs/configure.log`, `$DATA/build/config-used.txt` |
-| 6 | `generate` | Verilator **generation only** (no C++ compile), 100 GB RAM gate; must produce exactly 8 child model dirs | `$DATA/logs/generate.log`, `generation-counts.txt` |
+| 6 | `generate` | Verilator **generation only** (no C++ compile), `wait_mem 100000` MB gate; must produce exactly 8 child model dirs | `$DATA/logs/generate.log`, `generation-counts.txt` |
 | 7 | `launch` | starts `orchestrate` detached (`setsid nohup`), pid in `$DATA/logs/orchestrator.pid` | `$DATA/logs/orchestrator.log` |
-| 7a | `orchestrate` (run by 7) | compiles each giant translation unit **one at a time** under `flock` + 80 GiB RAM gate + address-space cap, then the rest at `-j16` | `$DATA/logs/hier-build.log`, `giant-memory.tsv` |
+| 7a | `orchestrate` (run by 7) | compiles each giant translation unit **one at a time** under `flock` + `GIANT_MIN_AVAIL_MB=80000` gate + a 100 GB address-space cap (`GIANT_ULIMIT_KB=100000000`), then the rest at `-j$JOBS` (16) | `$DATA/logs/hier-build.log`, `giant-memory.tsv` |
 | 7b | `runtime` (run by 7) | `make -C $BUILD/sw/runtime/rtlsim -j16 DESTDIR=$MODEL RT_THREADS=$VERILATOR_JOBS` → `libvortex-rtlsim.so` (+ `librtlsim.so` beside it) | `$DATA/logs/runtime.log` |
 | 7c | `manifest` (run by 7) | toolchain, resolved config, hashes, child models, giant RSS | `$DATA/model/manifest.txt`, `$DATA/model/SHA256SUMS` |
 
@@ -102,8 +106,8 @@ and `/home/ubuntu/vx-build-47822b9e`.
 ## 3. The `RT_THREADS` / `CONFIGS` pairing — the one rule that matters
 
 `sim/rtlsim/Makefile:5` defines `CONFIG_FILE = $(DESTDIR)/rtlsim_config.stamp`,
-and the rule at `:226-228` has a `force` prerequisite, so the stamp is
-**rewritten on every make invocation** with the contents:
+and the rule at `:226` has a `force` prerequisite, so the stamp is **rewritten
+on every make invocation** with the contents:
 
 ```
 $(VL_FLAGS)
@@ -111,10 +115,11 @@ $(CXXFLAGS)
 ```
 
 `VL_FLAGS` includes `$(CONFIGS)` (`:143`), `-j $(THREADS)` (`:160`) and
-`-DVX_CFG_XLEN=$(XLEN)`; `sw/runtime/rtlsim/Makefile:16` puts `$(CONFIGS)` into
-`CXXFLAGS` as well. If that text changes, the generated `.mk` is a stale
-prerequisite, Verilator re-runs, and the hierarchical `obj_dir` the orchestrator
-just spent hours populating is replaced.
+`-DVX_CFG_XLEN=$(XLEN)` (`:142`); `sw/runtime/rtlsim/Makefile:16` puts
+`$(CONFIGS)` into `CXXFLAGS` as well. The stamp is compared after it is written
+(`:228-230`) and, when the text differs, the rule deletes both model directories
+(`:231`) — so a changed `-j` or `CONFIGS` discards the hierarchical `obj_dir` the
+orchestrator just spent hours populating.
 
 **So the invariant is: `THREADS` at generation == `RT_THREADS` at every later
 runtime invocation == `VERILATOR_JOBS`, and `CONFIGS` byte-identical at both.**
@@ -193,20 +198,28 @@ From the generated build tree, not the source tree:
 ```bash
 cd /home/ubuntu/vx/build
 source /home/ubuntu/vx/tools/env.sh
-make -C tests/regression/demo -j16                 # builds ./demo + kernel.vxbin
+make -C tests/regression/demo -j16        # all: demo kernel.vxbin kernel.dump (common.mk:136)
 
-LD_LIBRARY_PATH=/home/ubuntu/vx/model:$LD_LIBRARY_PATH \
+LD_LIBRARY_PATH=/home/ubuntu/vx/model:/home/ubuntu/vx/build/sw/runtime:$LD_LIBRARY_PATH \
 VORTEX_DRIVER=rtlsim \
   ./tests/regression/demo/demo -n1 \
   > /home/ubuntu/vx/logs/demo-8x16-clusterfix.log 2>&1
 echo "demo rc=$?" | tee -a /home/ubuntu/vx/logs/demo-8x16-clusterfix.log
 ```
 
-- `libvortex-rtlsim.so` is `dlopen`ed by name from `$VORTEX_DRIVER`
-  (`sw/runtime/stub/vortex.cpp:57-61`), and it finds `librtlsim.so` as its
-  sibling — so `LD_LIBRARY_PATH` must point at `$DATA/model`, the same `DESTDIR`
-  the runtime was built with.
-- `-n1` matches the recorded run; the app default is `-n64`.
+- Two libraries are needed at run time. `libvortex-rtlsim.so` is `dlopen`ed by
+  name from `$VORTEX_DRIVER` (`sw/runtime/stub/vortex.cpp:57-61`, default `simx`)
+  and finds `librtlsim.so` as its sibling, so `$DATA/model` must be on
+  `LD_LIBRARY_PATH` — it is the same `DESTDIR` the runtime was built with. The
+  app itself links `-lvortex` from `$(RT_LIB_DIR)` with no `rpath`
+  (`tests/regression/common.mk:109`), and that stub lands in `$BUILD/sw/runtime`,
+  so that directory must be on the path too.
+- `-n` is a word count, not a grid size: `count = atoi(optarg)`
+  (`tests/regression/demo/main.cpp:95-96`). The launch dims come from the
+  device's reported cores/warps/threads (`:144-147`, `total_threads` at `:149`,
+  `dim_x` at `:157`), so `-n1` still covers the whole 8×16 grid with one word per
+  thread. That matches the recorded run; the app default is `-n64`
+  (`tests/regression/demo/Makefile`).
 - Expected shape of a good run, from the record: exit 0, `PASSED!`, 21504 retired
   = 128 × 168, all clusters 0–7 × sockets 0–15 present in the trace, ~717 s wall,
   several hundred thousand trace lines.
