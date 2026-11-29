@@ -246,11 +246,13 @@ echo "demo rc=$?" | tee -a /home/ubuntu/vx/logs/run.log
 
 ### Derive the filing artifacts
 
-The record's filing block expects `run.log`, `rtl-compile.log`,
-`trace-summary.txt`, `trace.sha256` and `host.txt` beside it. The first two are
-host logs (`run.log` is the demo run above, `hier-build.log` becomes
-`rtl-compile.log`); the rest are derived here so a reviewer can re-derive every
-count in the record instead of trusting one.
+The record's filing block expects the raw log, `rtl-compile.log`,
+`trace-summary.txt`, `trace.sha256` and `host.txt` beside it. Two are host logs:
+the demo run above, which the host always writes as `$DATA/logs/run.log`, and
+`hier-build.log`, which becomes `rtl-compile.log`. The raw log is filed under
+`run.log`, or under `run.log.gz` when stage 5 compresses it — the filing rule
+compresses a large log. The rest are derived here so a reviewer can re-derive
+every count in the record instead of trusting one.
 
 The RTL trace goes into the demo's stdout — `TRACE` is `$write`
 ([`hw/rtl/VX_platform.vh:123-127`](../hw/rtl/VX_platform.vh)) — so the trace is
@@ -354,7 +356,7 @@ links, so the copy is also the rename:
 
 | Host | Filed as |
 |---|---|
-| `$DATA/logs/run.log` | `run.log` — demo stdout, RTL trace included |
+| `$DATA/logs/run.log` | `run.log` — demo stdout, RTL trace included; the branch below files `run.log.gz` instead when the log is large |
 | `$DATA/logs/hier-build.log` | `rtl-compile.log` — model compile |
 | `$DATA/logs/trace-summary.txt` | `trace-summary.txt` — derived in stage 4 |
 | `$DATA/logs/trace.sha256` | `trace.sha256` — derived in stage 4 |
@@ -380,11 +382,20 @@ I=/home/ubuntu/vx/incoming
 ```bash
 D=/home/ubuntu/vx/logs
 E=docs/evidence/g100-8x16-facade-2026-11-25
-cp "$D/run.log" "$D/trace-summary.txt" "$D/trace.sha256" "$D/host.txt" \
+cp "$D/trace-summary.txt" "$D/trace.sha256" "$D/host.txt" \
    "$D/generate.log" "$D/runtime.log" "$D/orchestrator.log" \
    "$D/giant-memory.tsv" "$D/repo-rev.txt" "$E/"
 cp "$D/hier-build.log" "$E/rtl-compile.log"
 cp /home/ubuntu/vx/model/manifest.txt /home/ubuntu/vx/model/rtlsim_config.stamp "$E/"
+
+# The raw log is the one filed name that depends on the run: the filing rule
+# compresses it above ~50 MB. Decide before hashing, so SHA256SUMS lists the
+# name that is actually in the directory.
+if [ "$(stat -c%s "$D/run.log")" -gt 50000000 ]; then
+  gzip -9 -c "$D/run.log" > "$E/run.log.gz"
+else
+  cp "$D/run.log" "$E/run.log"
+fi
 ```
 
 Hash and check — the G3 filing rules add the directory's `SHA256SUMS` with the
@@ -397,20 +408,28 @@ cd docs/evidence/g100-8x16-facade-2026-11-25
 rm -f SHA256SUMS                  # otherwise the previous run's copy hashes itself
 sha256sum -- * > SHA256SUMS
 sha256sum -c SHA256SUMS           # every line must report OK
-! grep -q '@SHA256@' SHA256SUMS record.md   # placeholders left behind fail here
+! grep -qE '@(SHA256|RUNLOG)@' SHA256SUMS record.md   # left-behind placeholders fail here
 ```
 
 Nothing with a `@SHA256@` still in it is committable: those entries fail
 `sha256sum -c` for the next reader.
 
-If `run.log` exceeds ~50 MB, `gzip -9` it and file `run.log.gz`; keep
-`trace.sha256` recording the uncompressed hash, byte count and line count, so the
-gz can be verified after `gunzip`.
+The size branch leaves exactly one raw-log file, so `SHA256SUMS` has the same
+13 entries either way and `sha256sum -c` proves whichever one is there. The
+host-side name never changes: the demo always writes `$DATA/logs/run.log`, and
+`trace-summary.txt` and `trace.sha256` name it because they were derived from it
+before the copy — `gzip -c` leaves the host copy in place. When the log is filed
+as `run.log.gz`, the gz is what gets hashed and what `@BYTES@` measures in the
+record's `Raw log` row, `trace.sha256` still records the SHA-256, byte count and
+line count of the trace extracted from the uncompressed log, so the gz can be
+checked after `gunzip`, and the `Trace` row points at `run.log.gz`.
 
 Then update the record's rows that block it: `Status:` (unfiled → filed, with log
 paths and hashes), `Overlay identity` (from "inferred, not verified" to observed,
-using the base commit in `repo-rev.txt`), `Raw log` (path and hash of
-`run.log`), and `Source base` (the commit recorded at tar time).
+using the base commit in `repo-rev.txt`), `Raw log` (path and hash of the filed name, `run.log` or `run.log.gz`), and
+`Source base` (the commit recorded at tar time). The `@RUNLOG@` token in the
+record block is that filed name, so the link, the byte count, the hash and the
+`Trace` row all agree with the directory.
 
 The plan row still has to be named by the evidence owner: the record claims no
 row, and the G3 index (`docs/evidence/g100-t0-g3-2026-11-21/README.md` §3) only
