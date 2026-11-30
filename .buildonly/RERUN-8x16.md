@@ -418,7 +418,7 @@ links, so the copy is also the rename:
 | `$DATA/logs/orchestrator.log` | `orchestrator.log` |
 | `$DATA/logs/giant-memory.tsv` | `giant-memory.tsv` — only if a giant TU was compiled |
 | `$DATA/model/manifest.txt` | `manifest.txt` |
-| `$DATA/model/rtlsim_config.stamp` | `rtlsim_config.stamp` |
+| `$DATA/model/rtlsim_config.stamp` | `rtlsim_config.stamp.txt` — the `.txt` keeps it out of the `*.stamp` ignore rule |
 | `$DATA/logs/repo-rev.txt` | `repo-rev.txt` — `vortex-repo.tar.gz.REV` plus the tarball's sha256 |
 
 No stage writes `repo-rev.txt`: the base commit and the tarball hash stay in
@@ -445,7 +445,9 @@ cp "$D/trace-summary.txt" "$D/trace.sha256" "$D/host.txt" \
    "$D/repo-rev.txt" "$E/"
 if [ -f "$D/giant-memory.tsv" ]; then cp "$D/giant-memory.tsv" "$E/"; fi
 cp "$D/hier-build.log" "$E/rtl-compile.log"
-cp /home/ubuntu/vx/model/manifest.txt /home/ubuntu/vx/model/rtlsim_config.stamp "$E/"
+M=${MODEL:-/home/ubuntu/vx/model}
+cp "$M/manifest.txt" "$M/rtlsim_config.stamp" "$E/"
+mv "$E/rtlsim_config.stamp" "$E/rtlsim_config.stamp.txt"
 
 # The raw log is the one filed name that depends on the run: the filing rule
 # compresses it above ~50 MB. Decide before hashing, so SHA256SUMS lists the

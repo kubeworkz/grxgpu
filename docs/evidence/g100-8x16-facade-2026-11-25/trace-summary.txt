@@ -1,0 +1,19 @@
+# derived from run.log by .buildonly/RERUN-8x16.md stage 4
+log:        13bbc90e6e94dbdaf447307162f22ef3aa8bb625a415f68c18eb4be524888377  run.log
+log bytes:  54896607
+log lines:  467094
+demo rc:    0
+PASSED! lines: 1
+trace lines: 467072
+last cycle: 71765
+icache fill-req: 516
+icache fill-rsp: 531
+dcache fill-req: 1284
+dcache fill-rsp: 1321
+invalid fill:    0
+verilator errors: 0
+clusters present: 8
+sockets present:  16
+cluster-socket pairs: 128
+# pairing of fill-req to fill-rsp, per bank and MSHR slot, in file order
+req=1800 rsp=1852 matched=1792 rsp_without_req=60 addr_mismatch=0 dup_req=2 req_unanswered=8
