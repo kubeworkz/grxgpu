@@ -42,9 +42,16 @@ already elaborated clean:
 | Socket size | 1 | 16 sockets of one core each; the cluster's per-socket KMU fan-out is already a 1:16 broadcast |
 | Warps × threads | 4 × 4 | one CTA per core at `BLOCK_X = 16` fills one warp-set per core |
 | TCU / DXA | on / on | DXA's `gmem` ports already join the cluster's L2 arbiter; idle DXA needs no bench support |
-| L2 / L3 | off / off | the cluster's L2 wrapper runs `PASSTHRU (!VX_CFG_L2_ENABLED)`, so the cluster's memory master ports are L1 miss traffic, and there are `L2_MEM_PORTS = min(L2_NUM_REQS, 2) = 2` of them (platform has two memory banks) |
-| D-cache write policy | write-through | `VX_CFG_DCACHE_WRITEBACK = int(dcache_is_llc and single_core)`; at 16 cores `single_core` is false, so stores leave the core for memory. This is the only reason an SBA read can see a core's result word at all |
+| L2 / L3 | off / off | the cluster's L2 wrapper runs `PASSTHRU (!VX_CFG_L2_ENABLED)`, so the cluster's memory master ports are L1 miss traffic, and there are two of them (`L2_MEM_PORTS = 2` at elaboration) |
+| D-cache write policy | write-through | `VX_CFG_DCACHE_WRITEBACK = int(dcache_is_llc and single_core)`; at 16 cores `single_core` is false, so stores leave the core for memory (`DCACHE_WRITEBACK = 0` at elaboration). This is the only reason an SBA read can see a core's result word at all |
 | XLEN | 32 | `VX_dm_sba` addresses with 32 bits and the test SRAM is 32-bit addressed; the existing `hw-t0` lane is already pinned to `xlen: [32]` |
+
+The two derived values in that table — the pair of cluster memory ports and
+the write-through d-cache — are read off an elaboration of this shape; the
+run and its counts are filed at
+[T-G-5b-shape](../evidence/g100-t0-g3-2026-11-21/runs/T-G-5b-shape/record.md).
+Sixteen sockets, two ports and one d-cache per socket are also what the
+elaborated instance tree shows, not only what the toml computes.
 
 Two facts about the frozen shape matter later. First, the L1s exist inside
 `VX_socket` (icache and dcache per socket), so the SBA sits on the memory side
