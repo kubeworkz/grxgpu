@@ -414,8 +414,12 @@ jobs:
           name: junit-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}${{ matrix.shards && format('-shard{0}of{1}', matrix.shard, matrix.shards) || '' }}
           path: junit-*.xml
 
+  # The gate needs no toolchain, and it must not queue for the self-hosted
+  # runner: a cancelled matrix leaves this job as the run's only
+  # non-terminal one, and on that label it waits behind the fleet's own
+  # queue while the run stays "queued" with no conclusion.
   complete:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     needs: [plan, setup, build, tests, checks]
     if: always()
     steps:
