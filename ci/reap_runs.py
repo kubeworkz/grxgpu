@@ -1,15 +1,16 @@
-"""Cancel this branch's older non-terminal runs of this workflow.
+"""Cancel this branch's older non-terminal runs of the named workflows.
 
-The ci-<ref> concurrency group cancels a run that is still pending, but a run
-whose jobs have already materialised and are waiting for a runner survives both
-the group's cancel and a plain cancel request. It keeps its queue slots behind
-a long nightly until somebody force-cancels it, so the run that supersedes it
-does the force here: hosted, because clearing work that waits for the
-self-hosted runner cannot itself queue for that runner.
+The ci-<ref> and synth-gate-<ref> concurrency groups cancel a run that is still
+pending, but a run whose jobs have already materialised and are waiting for a
+runner survives both the group's cancel and a plain cancel request. It keeps
+its queue slots behind a long nightly until somebody force-cancels it -- a
+Synth Gate job waits half an hour for the runner a CI cell waits for -- so the
+run that supersedes it does the force from a hosted runner, since clearing work
+that waits for the self-hosted runner cannot itself queue for that runner.
 
-Runs at this commit are left alone. The push and the pull_request run of one
-commit are separate pieces of work -- see the pr-coverage job -- so cancelling
-either for the other would drop that coverage.
+Runs at this commit are left alone, in either workflow. The push and the
+pull_request run of one commit are separate pieces of work -- see the
+pr-coverage job -- so cancelling either for the other would drop that coverage.
 
 Requests are reported, never assumed: a run that does not reach `completed` is
 named in a warning, and an API failure warns and lets this run continue, since
@@ -119,8 +120,8 @@ def await_completion(client, runs, seconds, sleep, log):
 
 def main(argv=None, client=None, sleep=time.sleep, log=quiet):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--workflow", default="ci.yml",
-                        help="workflow file whose runs are reaped")
+    parser.add_argument("--workflow", action="append", default=None,
+                        help="workflow file to reap, repeatable; default ci.yml")
     parser.add_argument("--branch", default=os.environ.get("GITHUB_HEAD_REF")
                         or os.environ.get("GITHUB_REF_NAME", ""))
     parser.add_argument("--run-id", type=int,
@@ -133,20 +134,26 @@ def main(argv=None, client=None, sleep=time.sleep, log=quiet):
         client = Client(os.environ.get("GITHUB_API_URL", "https://api.github.com"),
                         os.environ["GITHUB_REPOSITORY"],
                         os.environ["GITHUB_TOKEN"])
+    workflows = args.workflow or ["ci.yml"]
     try:
         own = client.run(args.run_id)
-        stale = superseded(client.runs(args.workflow, args.branch), own)
+        stale = []
+        for workflow in workflows:
+            stale += superseded(client.runs(workflow, args.branch), own)
     except (OSError, ValueError) as err:
         warn("could not read the runs of %s on %s: %s"
-             % (args.workflow, args.branch, err))
+             % (", ".join(workflows), args.branch, err))
         return 0
+    stale.sort(key=lambda run: (run["created_at"], run["id"]))
     if not stale:
-        log("no superseded run of %s on %s" % (args.workflow, args.branch))
+        log("no superseded run of %s on %s"
+            % (", ".join(workflows), args.branch))
         return 0
 
     for run in stale:
-        log("cancelling %d (%s %s, created %s)"
-            % (run["id"], run["event"], run["head_sha"][:9], run["created_at"]))
+        log("cancelling %d (%s %s %s, created %s)"
+            % (run["id"], run.get("name", "?"), run["event"],
+               run["head_sha"][:9], run["created_at"]))
         try:
             client.cancel(run["id"])
         except (OSError, ValueError) as err:

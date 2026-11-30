@@ -83,7 +83,9 @@ jobs:
           ) || true
           echo "number=$PR" >> "$GITHUB_OUTPUT"
   # ---------------------------------------------------------------------------
-  # reap — cancel this branch's superseded runs of this workflow.
+  # reap — cancel this branch's superseded runs of this workflow and of
+  # Synth Gate. Both queue for the one self-hosted runner, so a superseded run of
+  # either holds a slot for the same reason.
   #
   # The ci-<ref> concurrency group cancels a run that is still pending, but a
   # run whose jobs have materialised and are waiting for a runner survives the
@@ -108,7 +110,9 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         # head_ref is the branch for a pull_request event, whose ref_name is the
         # merge ref (43/merge), which no run is filtered by.
-        run: python3 ci/reap_runs.py --branch "${{ github.head_ref || github.ref_name }}"
+        run: >
+          python3 ci/reap_runs.py --branch "${{ github.head_ref || github.ref_name }}"
+          --workflow ci.yml --workflow synth-gate.yml
   # ---------------------------------------------------------------------------
   # plan — read the test cases and emit the (category x driver x xlen) matrix
   # for this event. No build env; just PyYAML.

@@ -40,11 +40,15 @@ def make_run(run_id, sha=OTHER_SHA, status="queued", created_at=None, event="pus
 class FakeClient:
     """Serves run state and records what was asked of it."""
 
-    def __init__(self, own, runs, conclude_plain=None):
+    def __init__(self, own, runs, conclude_plain=None, per_workflow=None):
         self.requests = []
-        self.state = {run["id"]: dict(run) for run in runs}
-        self.state[own["id"]] = dict(own)
         self.listed = list(runs)
+        self.per_workflow = per_workflow or {}
+        # Every run the client can be asked about, however it was listed.
+        known = list(runs) + [run for batch in self.per_workflow.values()
+                              for run in batch]
+        self.state = {run["id"]: dict(run) for run in known}
+        self.state[own["id"]] = dict(own)
         # Which plain cancels conclude; the rest need the force.
         self.conclude_plain = (set(self.state) if conclude_plain is None
                                else set(conclude_plain))
@@ -53,7 +57,7 @@ class FakeClient:
         return dict(self.state[run_id])
 
     def runs(self, workflow, branch):
-        return list(self.listed)
+        return list(self.per_workflow.get(workflow, self.listed))
 
     def cancel(self, run_id, force=False):
         self.requests.append(("force-cancel" if force else "cancel", run_id))
@@ -141,3 +145,32 @@ def test_unreadable_run_list_warns_and_keeps_the_run_green(monkeypatch):
     assert call(Broken(own, []), "--grace", "0") == 0
     assert len(warnings) == 1
     assert "502" in warnings[0]
+
+
+def test_reaps_superseded_runs_of_every_named_workflow():
+    own = own_run()
+    ci_old = make_run(90, created_at="2026-11-30T20:00:00Z")
+    gate_old = dict(make_run(91, event="pull_request",
+                             created_at="2026-11-30T20:30:00Z"),
+                    name="Synth Gate")
+    gate_sibling = dict(make_run(92, sha=OWN_SHA, event="pull_request"),
+                        name="Synth Gate")
+    client = FakeClient(own, [ci_old],
+                        per_workflow={"ci.yml": [ci_old],
+                                      "synth-gate.yml": [gate_old,
+                                                         gate_sibling]})
+    # call() already names ci.yml; the extra names the second workflow.
+    assert call(client, "--grace", "0", "--workflow", "synth-gate.yml") == 0
+    assert [run_id for _, run_id in client.requests] == [90, 91]
+
+
+def test_defaults_to_ci_only():
+    own = own_run()
+    ci_old = make_run(90, created_at="2026-11-30T20:00:00Z")
+    gate_old = make_run(91, event="pull_request",
+                        created_at="2026-11-30T20:30:00Z")
+    client = FakeClient(own, [ci_old],
+                        per_workflow={"ci.yml": [ci_old],
+                                      "synth-gate.yml": [gate_old]})
+    assert call(client, "--grace", "0") == 0
+    assert [run_id for _, run_id in client.requests] == [90]
