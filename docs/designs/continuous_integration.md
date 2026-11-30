@@ -327,6 +327,89 @@ abstraction). It stays a separate, minimal workflow that:
 Recommended triggers: weekly **offset** from the host weekly (so a failure is attributable
 to the container, not the code) plus `paths:` on the container-definition files.
 
+### 4.4 `reap` — clear what the concurrency group cannot
+
+`ci-<ref>` and `synth-gate-<ref>` keep one run per ref, but `cancel-in-progress`
+only reaches a run whose jobs do not exist yet. Once a run's jobs are queued
+for a runner, neither the group's cancel nor a plain cancel request removes
+them — §6.1 records both on `46492313239` — so the run keeps its queue
+position. `reap` clears those at the start of every push and pull_request run.
+
+What it clears: every non-terminal run of `ci.yml` and `synth-gate.yml` on the
+same branch that is older than this run by `(created_at, id)`
+(`ci/reap_runs.py:33-44` "The runs of this branch that `own` replaces, oldest
+first."). A run that never materialised a job is selected too — it is
+non-terminal and older, and a plain cancel does conclude a `pending` run.
+
+What it leaves: this run, and any run at this run's `head_sha`. The push and
+pull_request runs of one commit are separate pieces of work — see `pr-coverage`
+— so cancelling either for the other would drop that coverage. The exemption is
+per run, so it holds in both workflows.
+
+Why both workflows: a `Synth Gate` gate job requests the same `ubuntu-22.04`
+label a CI cell requests, so a superseded gate run waits for the same single
+runner. Run `46513154637` (`Synth Gate`, pull_request, head `bf71a424a`) was
+created at 21:06:21Z and its `gate` job queued 31 minutes for that label,
+longer than a CI cell of the same period waited.
+
+Why a hosted runner: a job that clears work waiting for the self-hosted runner
+cannot itself queue for that runner, so `reap` runs on `ubuntu-latest`.
+
+Escalation: each selected run gets a plain cancel and `--grace` 45 s
+(`ci/reap_runs.py:129-130`) to reach `completed`; whatever has not reached it
+is force-cancelled, each run being read again first
+(`ci/reap_runs.py:95-100` "Every run is read at least once", `:162-169`).
+A force-cancel bypasses `always()`, so a reaped run's own `complete` never
+runs. That is the point rather than a cost: `complete` gates only its own run,
+and a reaped run's results are used by nothing.
+
+**Advisory, and deliberately not in `complete`'s `needs`.** The job warns and
+exits 0 on an API error (`ci/reap_runs.py:143-146`), so housekeeping that could
+not be done cannot redden or hold the run it belongs to, and no gate consumes
+its result: the gates run against this commit's tree, and a superseded run is
+stale by definition.
+
+**What the log reports.** The workflows and branch it read, and whether anything
+matched — `no superseded run of ci.yml, synth-gate.yml on <branch>`
+(`ci/reap_runs.py:148-151`); one line per selected run naming its id, workflow,
+event, short SHA and `created_at` (`:153-156`); each selected run's final
+`status/conclusion` read back at the end (`:171-174`); and a warning for a
+cancel that did not register or for a run still non-terminal after its force.
+
+What the first observed run showed. Run `46532171434` (`CI`, push, head
+`623bb3a8b`) was created at 22:57:52Z and its jobs did not materialise until
+23:06:32Z, when `reap`, `checks` and `pr-coverage` appeared together:
+
+| Job | Result | Queued before start | Started (UTC) | Finished (UTC) | Runner |
+|---|---|---|---|---|---|
+| `reap` | success | 2 min 55 s | 23:09:27 | 23:09:38 | `GitHub Actions 1000023685` |
+| `checks` | success | 3 min 53 s | 23:10:25 | 23:10:39 | `GitHub Actions 1000023690` |
+| `pr-coverage` | queued | 8 min 10 s and counting at 23:14:42Z | — | — | none assigned |
+
+So the job ran on a hosted runner and finished in 11 s, while `pr-coverage` of
+the same run was still waiting for a runner: clearing work that waits for
+`ubuntu-16gb-fsn1-1` did not itself wait for it. Its log read
+
+```
+no superseded run of ci.yml, synth-gate.yml on ci/runner-health-retries
+```
+
+at 23:09:37Z — both workflow names, so both were read, and nothing was
+selected because every older run of either workflow on this branch was already
+`completed`. On that run no cancel and no force was issued. The `Synth Gate` run
+of the same push, `46532177805`, had its `gate` on `ubuntu-16gb-fsn1-1` from
+23:05:58Z to 23:06:25Z after an 8 min queue, again on the same single runner.
+
+Not recorded here: how many runs of each workflow were read, or how many were
+skipped by the same-commit exemption; a cancel or a force issued by `reap`, since
+none was needed on the run observed and the escalation is covered only by
+`ci/test_reap_runs.py`; and the outcome of the reap job in the `pull_request`
+run of the same commit, `46532177742`, whose jobs were still `queued` at
+23:14:42Z. Nor does the log name a cause when a run it did not select is
+cancelled by the concurrency group: `46525858321` (`CI`, pull_request, head
+`fb6c845c2`) recorded `completed/cancelled` at 23:09:31Z, six seconds before
+this job reported nothing to cancel, and the run carries no reason.
+
 ---
 
 ## 5. Migration — done
