@@ -1,8 +1,9 @@
 # G100-T0 G3 Evidence Record — Entry Baseline and Test Index
 
-**Status:** **OPEN — entry plus four L0 runs.** T-IF-14a, T-IF-08a,
-T-IF-08b, and T-IF-10a have filed L0 PASSes; G3 is not complete and no gate
-result is claimed. This record fixes the entry
+**Status:** **OPEN — entry, four L0 runs, one L2 elaboration, one blocked
+row.** T-IF-14a, T-IF-08a, T-IF-08b and T-IF-10a have filed L0 PASSes;
+T-G-5a has a filed L2 elaboration PASS, and T-G-5b is blocked by a harness
+that does not exist; G3 is not complete and no gate result is claimed. This record fixes the entry
 baseline, the accountable owners, and the test index that G3 evidence will be
 filed against. It is not a gate decision.
 **Gate:** G3 — functional and software hardening
@@ -79,9 +80,10 @@ must sign it before the G3 record can cite it.
 ## 3. Test ID index
 
 The plan is authoritative for each test's method and exit criterion; this
-index is the filing key. **71 entries remain OPEN. T-IF-14a, T-IF-08a,
-T-IF-08b, and T-IF-10a have filed L0 PASSes; those are test-level results,
-not a G3 result.**
+index is the filing key. **70 entries remain OPEN. T-IF-14a, T-IF-08a, T-IF-08b and T-IF-10a have
+filed L0 PASSes and T-G-5a a filed L2 PASS; those are test-level results,
+not a G3 result, and T-G-5b is blocked by a missing harness rather than
+untried.**
 
 ### 3.1 Interfaces
 
@@ -139,8 +141,8 @@ not a G3 result.**
 | T-G-4a | DXA read of a 64 × 64 FP16 tile from test SRAM | L2 | System/SoC |
 | T-G-4b | SBA/core/DXA arbitration and starvation bound | L2 | System/SoC |
 | T-G-4c | DXA watchdog on non-responding SRAM | L2 | Verification |
-| T-G-5a | Elaborate and lint 1 cluster × 16 cores | L2 | System/SoC |
-| T-G-5b | Boot 16 cores, 16/16 result words | L2 | System/SoC |
+| T-G-5a | Elaborate and lint 1 cluster × 16 cores — [PASS, L2](runs/T-G-5a/record.md) | L2 | System/SoC |
+| T-G-5b | Boot 16 cores, 16/16 result words — [BLOCKED, no harness](runs/T-G-5b/record.md) | L2 | System/SoC |
 | T-G-5c | Frozen workload at the full 16-CTA grid | L2 | Verification |
 | T-G-5d | Relaunch and SBA backpressure | L2 | Verification |
 | T-G-5e | Cache/coherency characterization | L2 | System/SoC |
@@ -198,6 +200,24 @@ testbench encoder through the real `VX_cp_unpack` decoder, 26 checks, and a
 five-command line; 0 mismatches. No T0 CP; T-IF-10b/c and G-3 remain OPEN.
 [Record](runs/T-IF-10a/record.md), [raw log](runs/T-IF-10a/run.log).
 
+**T-G-5a (L2) PASS** — the frozen T0 configuration (1 cluster × 16 cores,
+4 warps × 4 threads, TCU and DXA on, L2 off) elaborates in Verilator with
+0 `%Error`: one `g_clusters[0]` instance, 31.2 s of elaboration, 271.7 s of
+lint, 19.1 GB peak, 68 warnings reported and none waived. No simulation and
+no boot is claimed.
+[Record](runs/T-G-5a/record.md), [raw log](runs/T-G-5a/run.log).
+
+**T-G-5b BLOCKED** — no bench in the tree boots 16 cores and reads the
+result words over SBA: the T0 island top instantiates one core and one
+two-requestor arbiter, the cluster has sixteen sockets and no SBA, and
+nothing under `hw/unittest/` instantiates `VX_cluster`. No log is filed
+because nothing ran.
+[Record](runs/T-G-5b/record.md).
+The sixteen sockets and two cluster memory ports that row would need are
+read off an elaboration in
+[T-G-5b-shape](runs/T-G-5b-shape/record.md): that record confirms the
+harness note's parameters, and it is not a run of this row.
+
 These are test-level results only; G3 remains OPEN.
 
 ---
@@ -233,8 +253,9 @@ failure.
    signed.
 5. **Tier claims stay tiered.** An L2 pass is not an L4 pass, and SimX output
    is not a device result.
-6. **Manifest last.** `SHA256SUMS` for this directory is added with the first
-   filed log and updated with each new log; it does not exist yet.
+6. **Manifest last.** `SHA256SUMS` for this directory covers `README.md` and
+   every file under `runs/`, and is regenerated with each new log; the
+   golden corpus keeps its own manifest under the G2 evidence directory.
 7. **Coverage and defect records close the gate.** T-V-1 and T-V-2 are record
    audits, not test runs; they are complete only when every critical coverage
    bin is covered or waived and no critical defect is open.
