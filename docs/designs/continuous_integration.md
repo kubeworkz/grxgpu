@@ -450,5 +450,35 @@ The previous run of the same event, `46456453826` (head `ddb9a7211`, 193 jobs),
 was created at 15:58:29Z and cancelled at 19:11:01Z, 3 h 13 min later. The run
 records that it was cancelled and records no cause for it.
 
-Not recorded here: a completion time for the 185 queued cells, and a per-cell
-wall time under load, because no test cell had finished when this was read.
+The push of `ef4e3e057` at 19:56:53Z, 46 minutes into this run, left the new
+runs with nothing to execute:
+
+| Run | Workflow / event | At 20:20:05Z | Jobs |
+|---|---|---|---|
+| `46500747472` | `CI` / push | `queued` | 2 (`pr-coverage`, `checks`), both queued, neither started |
+| `46500757388` | `Synth Gate` / pull_request | `queued` | 1 (`gate`), queued, not started |
+| `46500757371` | `CI` / pull_request | `pending` | none materialised |
+
+At every reading after the push (20:02Z, 20:06Z, 20:14Z, 20:20Z) no job of
+these three runs had started, so none has a start or finish time to report.
+GitHub stamps `startedAt` when a job is created, so the 19:56:54Z and 19:56:58Z
+values on the queued jobs are queue-entry times, not execution.
+
+Run `46492313239` never reported `cancelled`. It reported `status: queued` with
+`conclusion: null` and an unchanged `updated_at` of 19:57:16Z at every reading
+through 20:20:05Z, while the single runner stayed `online` and `busy=true`. Its
+job list was readable, but not at full page size:
+`/actions/runs/46492313239/jobs` with `per_page=100` returned HTTP 502 on each
+attempt between 20:06Z and 20:20Z, while the same endpoint at `per_page=50`
+returned the list, and at `per_page=1` reported `total_count: 193` with its
+first job `completed`. The 502s came from the page size requested, not from
+the run being unreadable.
+
+The run object has no field for a cancellation cause: its key list is identical
+before and after the push, and `conclusion` is the only cancellation signal it
+carries.
+
+Not recorded here: a completion time for the 185 queued cells, a per-cell wall
+time under load, and the state of any job of the three `ef4e3e057` runs,
+because no test cell had finished when this was first read and no job of the
+new runs had started by the last reading.
