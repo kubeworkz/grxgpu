@@ -315,18 +315,21 @@ n() { grep -cE "$1" "$R" || true; }   # ERE; grep -c exits 1 on zero matches
 ```
 
 **host.txt** — one item per line, so the record's `Host`, `Compiler`,
-`Verilator` and `Model` rows can be filled without guessing:
+`Verilator` and `Model` rows can be filled without guessing. It reads the model
+from `$MODEL`, which a traced run exports as `$DATA/model-trace`; the default
+keeps the plain tree a non-traced run leaves the artifacts in.
 
 ```bash
+M=${MODEL:-/home/ubuntu/vx/model}
 {
   uname -a
   echo "cores: $(nproc)"
   awk '/MemTotal/{printf "ram: %.1f GiB\n", $2/1048576}' /proc/meminfo
   echo "gcc: $(gcc --version | head -1)"
   echo "verilator: $(/home/ubuntu/vx/tools/verilator/bin/verilator --version)"
-  echo "model: $(sha256sum /home/ubuntu/vx/model/librtlsim.so)"
-  echo "driver: $(sha256sum /home/ubuntu/vx/model/libvortex-rtlsim.so)"
-  echo "stamp: $(sha256sum /home/ubuntu/vx/model/rtlsim_config.stamp)"
+  echo "model: $(sha256sum "$M/librtlsim.so")"
+  echo "driver: $(sha256sum "$M/libvortex-rtlsim.so")"
+  echo "stamp: $(sha256sum "$M/rtlsim_config.stamp")"
 } > host.txt
 ```
 
