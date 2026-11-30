@@ -408,3 +408,47 @@ underlying support lands), so aspirational coverage is tracked, not silently abs
   any dev tool. The harness only orchestrates and shells out.
 - **Catalog format: YAML** — list-of-records ergonomics, PyYAML/Actions-native; TOML is
   awkward for record arrays, JSON loses comments.
+
+### 6.1 Measured: a 185-cell PR queue behind one runner (run 46492313239)
+
+Run `46492313239` (`CI`, `pull_request`, head `7d2ed0278`) is a measurement of
+the capacity constraint above, read at 19:45Z on 2026-11-30 while the run still
+reported `queued` (its run-level `updated_at` had not moved since 19:17:21Z).
+
+| Stage | Jobs | Which |
+|---|---|---|
+| scheduled | 192 | the whole `pull_request` matrix for this SHA |
+| completed | 6 | `checks`, `plan`, `setup`, `build (32)`, `build (64)`, and `pr-coverage` (skipped) |
+| in progress | 1 | `tests (config2, rtlsim, 32, 3, 4)`, the only test cell started |
+| queued | 185 | every remaining `tests (*)` cell |
+
+Wall time of the completed jobs:
+
+| Job | Result | Started (UTC) | Finished (UTC) | Wall |
+|---|---|---|---|---|
+| `checks` | success | 19:11:03 | 19:11:15 | 12 s |
+| `plan` | success | 19:11:03 | 19:11:28 | 25 s |
+| `pr-coverage` | skipped | — | — | — |
+| `setup` | success | 19:11:30 | 19:13:16 | 106 s |
+| `build (32)` | success | 19:13:19 | 19:17:02 | 223 s |
+| `build (64)` | success | 19:13:18 | 19:17:20 | 242 s |
+
+The first test cell started at 19:27:48Z, ten minutes after the last build
+finished. Its setup steps (`Set up job`, `Clean workspace`,
+`Run actions/checkout`, `Setup Vortex`, artifact download, `Per-category deps`)
+completed by 19:29:09Z, and `Run cell` was still executing at 19:45Z, 16 minutes
+after it began. At each reading of the run (19:27Z, 19:35Z, 19:45Z) exactly one
+`tests` job was in progress.
+
+All 185 queued jobs are `tests (*)` cells, and all of them request the
+`ubuntu-22.04` label. The repository had one registered runner,
+`ubuntu-16gb-fsn1-1`, `online` and `busy`, whose labels include `ubuntu-22.04`.
+Nothing in the queue was waiting on a label no runner carries; the 185 cells
+were waiting for the one runner, which held a single test cell at a time.
+
+The previous run of the same event, `46456453826` (head `ddb9a7211`, 193 jobs),
+was created at 15:58:29Z and cancelled at 19:11:01Z, 3 h 13 min later. The run
+records that it was cancelled and records no cause for it.
+
+Not recorded here: a completion time for the 185 queued cells, and a per-cell
+wall time under load, because no test cell had finished when this was read.
