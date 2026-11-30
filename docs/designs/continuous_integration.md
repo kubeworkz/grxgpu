@@ -478,7 +478,28 @@ The run object has no field for a cancellation cause: its key list is identical
 before and after the push, and `conclusion` is the only cancellation signal it
 carries.
 
+Both cancel paths were recorded on this run. A plain cancel was accepted at
+20:38:55Z and again at 21:18:29Z; each request was answered as submitted, and
+each moved `updated_at` alone, to 20:38:56Z and then 21:18:31Z. The run still
+reported `status: queued` with `conclusion: null` at 21:14:01Z, 21:18:51Z,
+21:22:01Z and 21:26:04Z.
+
+Its `complete` job stayed the same way: `queued` with `started_at` 19:57:16Z, no
+`completed_at`, and an empty `runner_name`, so no runner was ever assigned to
+it and there was no execution for a cancel to interrupt.
+
+The force-cancel concluded it in one second. Submitted at 21:28:40Z, the run
+reported `status: completed` with `conclusion: cancelled` and `updated_at`
+21:28:41Z, and held that at every reading through 21:30:34Z. The `complete` job
+went with it: `completed` with `conclusion: cancelled` and `completed_at`
+21:28:40Z, still with no `runner_name`, so its 91 minutes from `started_at` to
+`completed_at` are queue time. The run's 193 jobs are then 5 `success`,
+1 `skipped` and 187 `cancelled`, none of them left non-terminal.
+
 Not recorded here: a completion time for the 185 queued cells, a per-cell wall
 time under load, and the state of any job of the three `ef4e3e057` runs,
 because no test cell had finished when this was first read and no job of the
-new runs had started by the last reading.
+new runs had started by the last reading. Nor does the run report why the two
+accepted cancels left it `queued`: neither request was answered with anything
+but its acceptance, and the run carries no reason for either and no cause for
+the cancellation it finally recorded.
