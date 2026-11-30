@@ -416,7 +416,7 @@ links, so the copy is also the rename:
 | `$DATA/logs/generate.log` | `generate.log` |
 | `$DATA/logs/runtime.log` | `runtime.log` |
 | `$DATA/logs/orchestrator.log` | `orchestrator.log` |
-| `$DATA/logs/giant-memory.tsv` | `giant-memory.tsv` |
+| `$DATA/logs/giant-memory.tsv` | `giant-memory.tsv` — only if a giant TU was compiled |
 | `$DATA/model/manifest.txt` | `manifest.txt` |
 | `$DATA/model/rtlsim_config.stamp` | `rtlsim_config.stamp` |
 | `$DATA/logs/repo-rev.txt` | `repo-rev.txt` — `vortex-repo.tar.gz.REV` plus the tarball's sha256 |
@@ -431,12 +431,19 @@ I=/home/ubuntu/vx/incoming
   sha256sum "$I/vortex-repo.tar.gz"; } > /home/ubuntu/vx/logs/repo-rev.txt
 ```
 
+`giant-memory.tsv` is the other name that may not exist: the append sits inside
+the one-at-a-time giant compile (`rebuild-8x16.sh:803`), so a host whose model
+has no giant translation units — any `-j16` build, including the 16-core one —
+never creates it. Copy it when it is there and leave no entry for it otherwise;
+an empty file would be a claim that the phased build ran and recorded nothing.
+
 ```bash
 D=/home/ubuntu/vx/logs
 E=docs/evidence/g100-8x16-facade-2026-11-25
 cp "$D/trace-summary.txt" "$D/trace.sha256" "$D/host.txt" \
    "$D/generate.log" "$D/runtime.log" "$D/orchestrator.log" \
-   "$D/giant-memory.tsv" "$D/repo-rev.txt" "$E/"
+   "$D/repo-rev.txt" "$E/"
+if [ -f "$D/giant-memory.tsv" ]; then cp "$D/giant-memory.tsv" "$E/"; fi
 cp "$D/hier-build.log" "$E/rtl-compile.log"
 cp /home/ubuntu/vx/model/manifest.txt /home/ubuntu/vx/model/rtlsim_config.stamp "$E/"
 
@@ -472,7 +479,8 @@ Nothing with a `@SHA256@` still in it is committable: those entries fail
 `sha256sum -c` for the next reader.
 
 The size branch leaves exactly one raw-log file, so `SHA256SUMS` has the same
-13 entries either way and `sha256sum -c` proves whichever one is there. The
+entries either way and `sha256sum -c` proves whichever one is there — 12 of
+them, or 13 when `giant-memory.tsv` exists. The
 host-side name never changes: the demo always writes `$DATA/logs/run.log`, and
 `trace-summary.txt` and `trace.sha256` name it because they were derived from it
 before the copy — `gzip -c` leaves the host copy in place. When the log is filed
