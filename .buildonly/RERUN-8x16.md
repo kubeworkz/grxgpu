@@ -304,7 +304,9 @@ every count in the record instead of trusting one.
 The RTL trace goes into the demo's stdout — `TRACE` is `$write`
 ([`hw/rtl/VX_platform.vh:123-127`](../hw/rtl/VX_platform.vh)) — so the trace is
 inside `run.log`, not a second file. Trace lines are the ones that begin with a
-cycle number.
+cycle number — behind the padding Verilator's `%t` adds, so the patterns below
+allow leading spaces (`^ *[0-9]+: `). An anchored `^[0-9]+: ` matches nothing and
+reports `trace lines: 0` on a log that is, in fact, almost entirely trace.
 
 ```bash
 cd /home/ubuntu/vx/logs
@@ -321,7 +323,7 @@ n() { grep -cE "$1" "$R" || true; }   # ERE; grep -c exits 1 on zero matches
   echo "cores: $(nproc)"
   awk '/MemTotal/{printf "ram: %.1f GiB\n", $2/1048576}' /proc/meminfo
   echo "gcc: $(gcc --version | head -1)"
-  echo "verilator: $(verilator --version)"
+  echo "verilator: $(/home/ubuntu/vx/tools/verilator/bin/verilator --version)"
   echo "model: $(sha256sum /home/ubuntu/vx/model/librtlsim.so)"
   echo "driver: $(sha256sum /home/ubuntu/vx/model/libvortex-rtlsim.so)"
   echo "stamp: $(sha256sum /home/ubuntu/vx/model/rtlsim_config.stamp)"
@@ -339,8 +341,8 @@ labelled with the command that produced it:
   echo "log lines:  $(wc -l < "$R")"
   echo "demo rc:    $(grep -o 'demo rc=[0-9]*' "$R" | tail -1 | cut -d= -f2)"
   echo "PASSED! lines: $(n '^PASSED!$')"
-  echo "trace lines: $(n '^[0-9]+: ')"
-  echo "last cycle: $(awk -F: '/^[0-9]+: /{if ($1+0>m) m=$1+0} END{print m+0}' "$R")"
+  echo "trace lines: $(n '^ *[0-9]+: ')"
+  echo "last cycle: $(awk -F: '/^ *[0-9]+: /{if ($1+0>m) m=$1+0} END{print m+0}' "$R")"
   echo "icache fill-req: $(n 'icache.* fill-req: ')"
   echo "icache fill-rsp: $(n 'icache.* fill-rsp: ')"
   echo "dcache fill-req: $(n 'dcache.* fill-req: ')"
@@ -355,7 +357,7 @@ labelled with the command that produced it:
     / fill-req: / || / fill-rsp: / {
       t = $0
       ev = (index(t, " fill-rsp: ") > 0) ? "rsp" : "req"
-      b = t; sub(/^[0-9]+: /, "", b); sub(/ fill-r..: .*/, "", b)
+      b = t; sub(/^ *[0-9]+: /, "", b); sub(/ fill-r..: .*/, "", b)
       match(t, /mshr_id=[0-9]+/);      id = substr(t, RSTART+8, RLENGTH-8)
       match(t, /addr=0x[0-9a-fA-F]+/); a  = substr(t, RSTART+5, RLENGTH-5)
       k = b "|" id
@@ -381,7 +383,7 @@ before reading anything into it.
 reviewer who extracts the same lines from `run.log` can prove they match:
 
 ```bash
-grep -E '^[0-9]+: ' "$R" > trace.tmp
+grep -E '^ *[0-9]+: ' "$R" > trace.tmp
 printf '%s  trace-lines-from-run.log  %s bytes  %s lines\n' \
   "$(sha256sum trace.tmp | cut -d' ' -f1)" \
   "$(stat -c%s trace.tmp)" "$(wc -l < trace.tmp)" > trace.sha256
