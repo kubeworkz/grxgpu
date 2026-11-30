@@ -16,7 +16,7 @@ that turns a run into a filed row.
 8 clusters × 16 cores = 128, `SOCKET_SIZE=1`, 4 warps, 4 threads per warp,
 `L2_ENABLE=false`, `XLEN=32`.
 
-**Source of truth:** `rebuild-8x16.sh` beside this file (944 lines) plus
+**Source of truth:** `rebuild-8x16.sh` beside this file (999 lines) plus
 `sim/rtlsim/Makefile` (the stamp) — every command below is quoted from those, not
 reconstructed. Stages are run from the directory that holds `.buildonly/`; on the
 host that is `$DATA/repo` once the tarball is extracted, and `SELF` in the script
@@ -67,7 +67,8 @@ alongside, so the record can name the base commit (preflight dies if the
 
 `CONFIG_PROFILE=g100-8x16` (default; `default` is an alias), `XLEN=32`,
 `JOBS=16`, `VERILATOR_JOBS=4`, `ARCHIVE_SKIP=1`. Nothing may be inherited: the
-script runs `unset CONFIGS` at startup on purpose.
+script runs `unset CONFIGS` at startup on purpose, and `TRACE_CONFIGS` is the
+only variable it applies after that clear (§3, Variant B).
 
 The size floors are variables, not literals: `DISK_MIN_GB` (default 400),
 `GEN_MIN_AVAIL_MB` (default 100000), `GIANT_MIN_AVAIL_MB` (default 80000) and
@@ -88,7 +89,7 @@ needs — see the measurement below.
 | 6 | `generate` | Verilator **generation only** (no C++ compile), `wait_mem $GEN_MIN_AVAIL_MB` gate (default 100000); must produce exactly 8 child model dirs | `$DATA/logs/generate.log`, `generation-counts.txt` |
 | 7 | `launch` | starts `orchestrate` detached (`setsid nohup`), pid in `$DATA/logs/orchestrator.pid` | `$DATA/logs/orchestrator.log` |
 | 7a | `orchestrate` (run by 7) | compiles each giant translation unit **one at a time** under `flock` + `GIANT_MIN_AVAIL_MB` gate (default 80000) + a 100 GB address-space cap (`GIANT_ULIMIT_KB=100000000`), then the rest at `-j$JOBS` (16) | `$DATA/logs/hier-build.log`, `giant-memory.tsv` |
-| 7b | `runtime` (run by 7) | `make -C $BUILD/sw/runtime/rtlsim -j16 DESTDIR=$MODEL RT_THREADS=$VERILATOR_JOBS` → `libvortex-rtlsim.so` (+ `librtlsim.so` beside it) | `$DATA/logs/runtime.log` |
+| 7b | `runtime` (run by 7) | `make -C $BUILD/sw/runtime/rtlsim -j16 DESTDIR=$MODEL RT_THREADS=$VERILATOR_JOBS CONFIGS=$TRACE_CONFIGS` → `libvortex-rtlsim.so` (+ `librtlsim.so` beside it) | `$DATA/logs/runtime.log` |
 | 7c | `manifest` (run by 7) | toolchain, resolved config, hashes, child models, giant RSS | `$DATA/model/manifest.txt`, `$DATA/model/SHA256SUMS` |
 
 `all` = `preflight → toolchain → verilator → stage → configure → generate →
@@ -105,10 +106,12 @@ data mount. The privileged step is not in the script: the data partition must
 already be mounted at `/home/ubuntu/vx` (`rebuild-8x16.sh` prints the exact
 `parted`/`mkfs`/`mount` sequence if it is not).
 
-Fixed paths: `DATA=/home/ubuntu/vx`, `REPO=$DATA/repo`, `BUILD=$DATA/build`,
+Paths: `DATA=/home/ubuntu/vx`, `REPO=$DATA/repo`, `BUILD=$DATA/build`,
 `MODEL=$DATA/model`, `LOGS=$DATA/logs`, `TOOLS=$DATA/tools`,
 `INCOMING=$DATA/incoming`; convenience symlinks `/home/ubuntu/vx-hier8x16-554e`
-and `/home/ubuntu/vx-build-47822b9e`.
+and `/home/ubuntu/vx-build-47822b9e`. `MODEL` and `LOGS` are overridable, which
+is how a traced build gets its own tree: one model directory holds exactly one
+`(THREADS, CONFIGS)` pair.
 
 ### Measured sizing — the generation gate is not headroom
 
@@ -169,10 +172,11 @@ orchestrator just spent hours populating.
 
 **So the invariant is: `THREADS` at generation == `RT_THREADS` at every later
 runtime invocation == `VERILATOR_JOBS`, and `CONFIGS` byte-identical at both.**
-The script enforces it twice: the runtime rule is patched to pass
-`THREADS=$(RT_THREADS)` to the same `Makefile.hier` (`:564-586`), and `generate`
+The script enforces it three ways: the runtime rule is patched to pass
+`THREADS=$(RT_THREADS)` to the same `Makefile.hier` (`:595-628`); `generate`
 refuses to reuse an existing model whose stamp lacks `-j ${VERILATOR_JOBS}` — it
-dies rather than wiping (`:625-629`).
+dies rather than wiping (`:667-671`); and with `TRACE_CONFIGS` set it also
+refuses a model whose stamp lacks any of those defines (`:673-680`).
 
 Defaults: `VERILATOR_JOBS=4` → the stamp carries `-j 4`.
 
@@ -185,7 +189,7 @@ grep -Eo -- '-D(VX_DBG_DEBUG_LEVEL|DBG_TRACE_[A-Z]+)=?[0-9]*' /home/ubuntu/vx/mo
 ### Variant A — plain model (script only)
 
 `CONFIGS` empty on both sides, exactly as `run_runtime` does it
-(`RT_THREADS="$VERILATOR_JOBS"`, `:843`). This validates elaboration and the
+(`RT_THREADS="$VERILATOR_JOBS"`, `:897`). This validates elaboration and the
 demo, but produces **no fill counters** — it cannot reproduce the recorded
 516/512/4 reconciliation.
 
@@ -194,37 +198,34 @@ demo, but produces **no fill counters** — it cannot reproduce the recorded
 The recorded run passed
 `CONFIGS="-DVX_DBG_DEBUG_LEVEL=3 -DDBG_TRACE_CACHE -DDBG_TRACE_MEM"`. Because
 `CONFIGS` lands in both `VL_FLAGS` and `CXXFLAGS`, that value must be present for
-**generation and runtime alike**. Two consequences:
+**generation and runtime alike**, which is what `TRACE_CONFIGS` is for: the
+script still clears an inherited `CONFIGS`, then applies `TRACE_CONFIGS` after
+that clear and exports it, so `generate`, the detached `orchestrate` and
+`runtime` all make with the identical value.
 
 - Do **not** use `DEBUG=1`. That is a different knob: it adds
   `--trace --trace-structs` and `-g -O0` (`sim/rtlsim/Makefile:164-166`), i.e. a
   VCD build with a different stamp. The recorded run had no VCD; its trace was
   RTL text output through the `DBG_TRACE_*` defines.
-- The script `unset CONFIGS` at startup, so the traced `generate` and `runtime`
-  must be invoked by hand. Run `preflight → toolchain → verilator → stage →
-  configure` from the script as usual, then:
+- A traced model needs its own tree, because one model directory can only hold
+  one `(THREADS, CONFIGS)` pair: set `MODEL` and leave the plain model intact.
+
+Every stage, including `generate`, `orchestrate` and `runtime`, runs from the
+script — nothing is driven by hand:
 
 ```bash
-export DATA=/home/ubuntu/vx VERILATOR_JOBS=4 JOBS=16
-export CONFIGS="-DVX_DBG_DEBUG_LEVEL=3 -DDBG_TRACE_CACHE -DDBG_TRACE_MEM"
-source $DATA/tools/env.sh
-
-# generation, same makefile the script uses
-make -C $DATA/build/sim/rtlsim -f Makefile.hier \
-     $DATA/model/librtlsim.so.obj_dir/Vrtlsim_shim.mk \
-     DESTDIR=$DATA/model THREADS=$VERILATOR_JOBS
-
-# giant TUs + remaining model: CONFIGS is not consulted here, the stamp already has it
-$DATA/repo/.buildonly/rebuild-8x16.sh orchestrate   # also runs runtime + manifest internally
-
-# runtime driver, same RT_THREADS and same CONFIGS in the environment
-make -C $DATA/build/sw/runtime/rtlsim -j$JOBS DESTDIR=$DATA/model \
-     RT_THREADS=$VERILATOR_JOBS CONFIGS="$CONFIGS"
+export DATA=/home/ubuntu/vx MODEL=$DATA/model-trace
+export TRACE_CONFIGS="-DVX_DBG_DEBUG_LEVEL=3 -DDBG_TRACE_CACHE -DDBG_TRACE_MEM"
+export VERILATOR_JOBS=4 JOBS=16
+./.buildonly/rebuild-8x16.sh all
 ```
 
-To keep the clean model intact, point `MODEL`/`LOGS` at a separate tree
-(`MODEL=$DATA/model-trace`) for the traced build: one model directory can only
-hold one `(THREADS, CONFIGS)` pair.
+`TRACE_CONFIGS` is exported into the detached orchestrator and passed to both
+makes that rewrite the stamp, so the defines are in `$MODEL/rtlsim_config.stamp`
+at generation and identical at the runtime link. `generate` refuses to reuse a
+model whose stamp lacks one of them — it dies naming the missing flag — instead
+of letting the runtime make find the difference and wipe `obj_dir`. The manifest
+records the value as `trace_configs=`.
 
 **Destructive-flag checklist before you start:**
 

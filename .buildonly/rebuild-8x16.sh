@@ -41,6 +41,11 @@
 #   32-thread / socket-4 / 8 MiB-L2 design-target preset; it is never the
 #   repository default.  CONFIG_PROFILE=default is an alias for g100-8x16.
 #
+# MODEL and TRACE_CONFIGS are the traced-run overrides.  One model directory
+# holds exactly one (THREADS, CONFIGS) pair, so a traced build gets its own
+# MODEL (e.g. $DATA/model-trace), and TRACE_CONFIGS carries the tracer defines
+# to every stage instead of the operator hand-driving generate and runtime.
+#
 # The lost freeze/thaw orchestrator is replaced by an equivalent phased one:
 # Verilator generates all child models first, then the two giant translation
 # units per cluster are compiled serially under a flock + RAM gate + address
@@ -60,7 +65,7 @@ TOOLS=$DATA/tools
 INCOMING=$DATA/incoming
 REPO=$DATA/repo
 BUILD=$DATA/build
-MODEL=$DATA/model
+MODEL=${MODEL:-$DATA/model}
 LOGS=$DATA/logs
 
 REPO_LINK=${REPO_LINK:-/home/ubuntu/vx-hier8x16-554e}
@@ -74,6 +79,12 @@ VERILATOR_JOBS=${VERILATOR_JOBS:-4}
 CONFIG_PROFILE=${CONFIG_PROFILE:-g100-8x16}
 FORCE=${FORCE:-0}
 ARCHIVE_SKIP=${ARCHIVE_SKIP:-1}
+# Opt-in tracer defines for a traced model (the recorded run used
+# -DVX_DBG_DEBUG_LEVEL=3 -DDBG_TRACE_CACHE -DDBG_TRACE_MEM).  Applied after
+# CONFIGS is cleared below, so an inherited CONFIGS still cannot reach the
+# makes, and exported so generation, the detached orchestrator and the runtime
+# link all carry the identical value the model's stamp records.
+TRACE_CONFIGS=${TRACE_CONFIGS:-}
 
 # Sizing floors.  The defaults describe the recorded host (120+ GiB RAM, a 400 G
 # data filesystem); a smaller host sets these instead of editing the gates, and
@@ -104,6 +115,13 @@ STAGE=${1:-all}
 # The profile and TOML are the single source of truth.  An inherited CONFIGS
 # would override them inside the model/runtime makes and bypass the checks.
 unset CONFIGS
+# TRACE_CONFIGS is the only supported way to add defines after that clear.  A
+# value that reached one make and not another would make the stamp rule delete
+# the hierarchical obj_dir mid-run, so it is exported exactly once here and
+# again for the detached orchestrator in run_launch.
+if [ -n "$TRACE_CONFIGS" ]; then
+    export CONFIGS="$TRACE_CONFIGS"
+fi
 
 # ---------------------------------------------------------------------------
 # logging / small helpers
@@ -651,6 +669,15 @@ run_generate() {
            && ! grep -Eq -- "-j ${VERILATOR_JOBS}([[:space:]]|$)" "$stamp"; then
             die "existing model was generated with a different THREADS; use FORCE=1 or the original VERILATOR_JOBS"
         fi
+        # Reusing a model built without the tracer defines would let the later
+        # runtime make see a different stamp and wipe this obj_dir, so refuse
+        # the reuse here instead of hours into the build.
+        local flag
+        for flag in $TRACE_CONFIGS; do
+            if [ ! -f "$stamp" ] || ! grep -qF -- "$flag" "$stamp"; then
+                die "existing model is not the traced build ($flag is absent from $stamp); use a separate MODEL such as MODEL=$DATA/model-trace, or FORCE=1"
+            fi
+        done
         log "generate: existing hierarchical model found, skipping Verilation"
     else
         if [ "$FORCE" = "1" ]; then
@@ -661,6 +688,7 @@ run_generate() {
         make -C "$BUILD/sim/rtlsim" -f Makefile.hier \
             "$obj/Vrtlsim_shim.mk" \
             DESTDIR="$MODEL" THREADS="$VERILATOR_JOBS" \
+            CONFIGS="$TRACE_CONFIGS" \
             2>&1 | tee "$LOGS/generate.log"
     fi
 
@@ -839,6 +867,7 @@ run_launch() {
     # The detached orchestrator must see the same build shape as this shell.
     export DATA TOOLS INCOMING REPO BUILD MODEL LOGS
     export XLEN JOBS VERILATOR_JOBS CONFIG_PROFILE FORCE ARCHIVE_SKIP
+    export TRACE_CONFIGS CONFIGS
     export GIANT_MIN_MB GIANT_MIN_AVAIL_MB GIANT_ULIMIT_KB HIER_MIN_AVAIL_MB
     export GEN_MIN_AVAIL_MB DISK_MIN_GB DATA_PLAIN_DIR
     export STALL_MIN STALL_ACTION
@@ -865,7 +894,7 @@ run_runtime() {
     source "$TOOLS/env.sh"
 
     make -C "$BUILD/sw/runtime/rtlsim" -j"$JOBS" DESTDIR="$MODEL" \
-        RT_THREADS="$VERILATOR_JOBS" \
+        RT_THREADS="$VERILATOR_JOBS" CONFIGS="$TRACE_CONFIGS" \
         2>&1 | tee "$LOGS/runtime.log" \
         || die "runtime build failed (see $LOGS/runtime.log)"
 
@@ -892,6 +921,7 @@ run_manifest() {
         echo "# Fresh 8x16 hierarchical RTLSIM model (not the lost original)"
         echo "generated=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         echo "profile=${profile:-unknown}"
+        echo "trace_configs=${TRACE_CONFIGS:-none}"
         echo "repo=$REPO"
         echo "build=$BUILD"
         echo "model=$MODEL"
