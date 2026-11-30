@@ -276,7 +276,21 @@ TCU and DXA, 16 KB LMEM/ICache/DCache per core, no L2/L3 (contract §1, §2,
 - T-G-5a: elaborate and lint the frozen configuration at
   `--clusters=1 --cores=16`; record resource use and elaboration time.
 - T-G-5b: boot all 16 cores; each core writes a distinct result word; 16/16
-  checked over SBA, not sampled.
+  checked over SBA, not sampled. This row is not a plain invocation of a
+  test that exists. The tree holds a one-core T0 island top (one
+  `VX_core`, one `VX_t0_core_attach`, a two-requestor `VX_t0_mem_arb`) and a
+  sixteen-socket `VX_cluster` with no SBA, no debug path and no boot
+  sequencer; nothing under `hw/unittest/` instantiates the cluster. The SBA
+  readout is L1 equipment and the sixteen cores are L2 equipment, so the
+  row needs a top that joins the two tiers: a KMU broadcast to sixteen
+  cores, a per-core result map that does not alias sixteen cores onto one
+  word, and an SBA path to that map. Until that top and its bench exist the
+  row is BLOCKED by harness, not by a run; it is not attempted as a
+  one-line test command, and a 1-core SBA result is not reported as a
+  partial pass. See the
+  [T-G-5b record](../evidence/g100-t0-g3-2026-11-21/runs/T-G-5b/record.md).
+  What that top needs, and the checks it must make, is scoped in the
+  [16-core harness note](g100_t0_g3_16core_harness_note.md).
 - T-G-5c: `sgemm_tcu_wg_dxa` with the full 16-CTA grid; C compared to the
   golden corpus at the frozen ULP budgets, with A/B hashes checked first.
 - T-G-5d: repeated launches and backpressure: the same kernel twice with
