@@ -1,0 +1,889 @@
+# T-G-5a lint, started 2026-11-30T05:07:01Z
+# CONFIGS=-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DWGMMA_NRC=16
+# command: /home/ubuntu/vx/tools/verilator/bin/verilator --lint-only --language 1800-2012 --assert -Wall -Wpedantic -Wno-DECLFILENAME -Wno-REDEFMACRO -Wno-fatal --x-initial unique --x-assign unique verilator.vlt -DVX_CFG_XLEN=32 -DVX_CFG_XLEN_32 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE -DWGMMA_NRC=16 -DSIMULATION -DSV_DPI -O1 -I/home/ubuntu/vx/head-t0/build/sw -I/home/ubuntu/vx/head-t0/build/hw -I/home/ubuntu/vx/head-t0/sim/rtlsim -I/home/ubuntu/vx/head-t0/hw/rtl -I/home/ubuntu/vx/head-t0/hw/dpi -I/home/ubuntu/vx/head-t0/hw/rtl/libs -I/home/ubuntu/vx/head-t0/hw/rtl/interfaces -I/home/ubuntu/vx/head-t0/hw/rtl/core -I/home/ubuntu/vx/head-t0/hw/rtl/mem -I/home/ubuntu/vx/head-t0/hw/rtl/cache -I/home/ubuntu/vx/head-t0/hw/rtl/fpu -I/home/ubuntu/vx/head-t0/hw/rtl/tcu -I/home/ubuntu/vx/head-t0/hw/rtl/tcu/tfr -I/home/ubuntu/vx/head-t0/hw/rtl/dxa /home/ubuntu/vx/head-t0/hw/rtl/VX_gpu_pkg.sv /home/ubuntu/vx/head-t0/hw/rtl/fpu/VX_fpu_pkg.sv /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_pkg.sv /home/ubuntu/vx/head-t0/hw/rtl/dxa/VX_dxa_pkg.sv /home/ubuntu/vx/head-t0/hw/rtl/VX_trace_pkg.sv rtlsim_shim --top-module rtlsim_shim -j 16 -DNDEBUG /home/ubuntu/vx/head-t0/sw/common/util.cpp /home/ubuntu/vx/head-t0/sim/common/mem.cpp /home/ubuntu/vx/head-t0/sw/common/softfloat_ext.cpp /home/ubuntu/vx/head-t0/sw/common/rvfloats.cpp /home/ubuntu/vx/head-t0/sim/common/dram_sim.cpp /home/ubuntu/vx/head-t0/sim/common/elf_loader.cpp /home/ubuntu/vx/head-t0/sim/common/host_monitor.cpp /home/ubuntu/vx/head-t0/sim/common/cout_drainer.cpp /home/ubuntu/vx/head-t0/hw/dpi/dpi_util.cpp /home/ubuntu/vx/head-t0/hw/dpi/dpi_float.cpp /home/ubuntu/vx/head-t0/sim/rtlsim/processor.cpp /home/ubuntu/vx/head-t0/sim/rtlsim/main.cpp
+
+%Warning-WIDTHTRUNC: /home/ubuntu/vx/head-t0/hw/rtl/libs/VX_stream_arb.sv:85:22: Output port connection 'sel_out' expects 1 bits on the pin connection, but pin connection's VARREF 'sel_tmp_u' generates 3 bits.
+                                                                               : ... note: In instance 'rtlsim_shim.vortex.g_clusters[0].cluster.dcr_socket_arb.rsp_arb'
+   85 |                     .sel_out   (sel_tmp_u)
+      |                      ^~~~~~~
+                     /home/ubuntu/vx/head-t0/hw/rtl/core/VX_kmu_arb.sv:56:1: ... note: In file included from 'VX_kmu_arb.sv'
+                     /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:190:1: ... note: In file included from 'Vortex.sv'
+                     /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+                     ... For warning description see https://verilator.org/warn/WIDTHTRUNC?v=5.054
+                     ... Use "/* verilator lint_off WIDTHTRUNC */" and lint_on around source to disable this message.
+%Warning-MULTIDRIVEN: /home/ubuntu/vx/head-t0/hw/rtl/libs/VX_shift_register.sv:75:25: Variable written to in always_ff also written by other process (IEEE 1800-2023 9.2.2.4): 'pipe'
+                                                                                    : ... note: In instance 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[15].socket.g_cores[0].core.execute.alu_unit.g_blocks[0].muldiv_unit.div_shift_reg'
+                      /home/ubuntu/vx/head-t0/hw/rtl/libs/VX_shift_register.sv:75:25: 
+   75 |                         pipe[i][DATAW-RESETW-1 : 0] <= pipe[i-1][DATAW-RESETW-1 : 0];
+      |                         ^~~~
+                      /home/ubuntu/vx/head-t0/hw/rtl/core/VX_alu_muldiv.sv:85:1: ... note: In file included from 'VX_alu_muldiv.sv'
+                      /home/ubuntu/vx/head-t0/hw/rtl/core/VX_alu_unit.sv:109:1: ... note: In file included from 'VX_alu_unit.sv'
+                      /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:96:1: ... note: In file included from 'VX_execute.sv'
+                      /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                      /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                      /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                      /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                      /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+                      /home/ubuntu/vx/head-t0/hw/rtl/libs/VX_shift_register.sv:67:25: ... Location of other write
+   67 |                         pipe[i][DATAW-1 : DATAW-RESETW] <= pipe[i-1][DATAW-1 : DATAW-RESETW];
+      |                         ^~~~
+                      ... For warning description see https://verilator.org/warn/MULTIDRIVEN?v=5.054
+                      ... Use "/* verilator lint_off MULTIDRIVEN */" and lint_on around source to disable this message.
+%Warning-MULTIDRIVEN: /home/ubuntu/vx/head-t0/hw/rtl/libs/VX_pipe_register.sv:67:25: Variable written to in always_ff also written by other process (IEEE 1800-2023 9.2.2.4): 'pipe'
+                                                                                   : ... note: In instance 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[15].socket.g_cores[0].core.scheduler.split_join.g_enable.pipe_reg'
+                      /home/ubuntu/vx/head-t0/hw/rtl/libs/VX_pipe_register.sv:67:25: 
+   67 |                         pipe[i][DATAW-RESETW-1 : 0] <= pipe[i-1][DATAW-RESETW-1 : 0];
+      |                         ^~~~
+                      /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:276:1: ... note: In file included from 'Vortex.sv'
+                      /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+                      /home/ubuntu/vx/head-t0/hw/rtl/libs/VX_pipe_register.sv:59:25: ... Location of other write
+   59 |                         pipe[i][DATAW-1 : DATAW-RESETW] <= pipe[i-1][DATAW-1 : DATAW-RESETW];
+      |                         ^~~~
+%Warning-UNUSEDSIGNAL: /home/ubuntu/vx/head-t0/hw/rtl/libs/VX_stream_arb.sv:248:58: Signal is not driven, nor used: 'sel_out_u'
+                                                                                  : ... note: In instance 'rtlsim_shim.vortex.g_clusters[0].cluster.kmu_arb.arb'
+  248 |                 wire [NUM_INPUTS-1:0][LOG_NUM_REQS2-1:0] sel_out_u;
+      |                                                          ^~~~~~~~~
+                       /home/ubuntu/vx/head-t0/hw/rtl/core/VX_kmu_arb.sv:56:1: ... note: In file included from 'VX_kmu_arb.sv'
+                       /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:190:1: ... note: In file included from 'Vortex.sv'
+                       /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+                       ... For warning description see https://verilator.org/warn/UNUSEDSIGNAL?v=5.054
+                       ... Use "/* verilator lint_off UNUSEDSIGNAL */" and lint_on around source to disable this message.
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[15].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+                ... For warning description see https://verilator.org/warn/LATCH?v=5.054
+                ... Use "/* verilator lint_off LATCH */" and lint_on around source to disable this message.
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[15].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[15].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[15].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[14].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[14].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[14].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[14].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[13].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[13].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[13].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[13].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[12].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[12].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[12].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[12].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[11].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[11].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[11].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[11].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[10].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[10].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[10].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[10].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[9].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[9].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[9].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[9].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[8].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[8].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[8].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[8].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[7].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[7].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[7].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[7].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[6].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[6].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[6].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[6].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[5].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[5].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[5].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[5].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[4].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[4].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[4].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[4].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[3].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[3].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[3].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[3].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[2].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[2].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[2].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[2].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[1].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[1].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[1].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[1].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[0].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[3].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[0].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[2].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[0].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[1].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+%Warning-LATCH: /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_abuf.sv:415:5: Latch inferred for signal 'rtlsim_shim.vortex.g_clusters[0].cluster.g_sockets[0].socket.g_cores[0].core.execute.tcu_unit.wgmma.tbuf.g_abufs[0].abuf.unnamedblk4.unnamedblk5.src_idx' (not all control paths of combinational always assign a value)
+                                                                       : ... Suggest use of always_latch for intentional latches
+  415 |     always_comb begin
+      |     ^~~~~~~~~~~
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_tbuf.sv:102:1: ... note: In file included from 'VX_tcu_tbuf.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_wgmma.sv:177:1: ... note: In file included from 'VX_tcu_wgmma.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/tcu/VX_tcu_unit.sv:163:1: ... note: In file included from 'VX_tcu_unit.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_execute.sv:136:1: ... note: In file included from 'VX_execute.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/core/VX_core.sv:370:1: ... note: In file included from 'VX_core.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_socket.sv:468:1: ... note: In file included from 'VX_socket.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/VX_cluster.sv:401:1: ... note: In file included from 'VX_cluster.sv'
+                /home/ubuntu/vx/head-t0/hw/rtl/Vortex.sv:249:1: ... note: In file included from 'Vortex.sv'
+                /home/ubuntu/vx/head-t0/sim/rtlsim/rtlsim_shim.sv:80:1: ... note: In file included from 'rtlsim_shim.sv'
+- V e r i l a t i o n   R e p o r t: Verilator 5.054 2026-11-01 rev vUNKNOWN-built20261110-e4c9411
+- Verilator: Built from 3.614 MB sources in 193 modules, into 639.199 MB in 333 C++ files needing 0.000 MB
+- Verilator: Walltime 271.660 s (elab=31.174, cvt=233.478, bld=0.000); cpu 281.863 s on 16 threads; allocated 19130.035 MB
+
+# exit=0 wall=272.2s
