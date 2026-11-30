@@ -83,6 +83,33 @@ jobs:
           ) || true
           echo "number=$PR" >> "$GITHUB_OUTPUT"
   # ---------------------------------------------------------------------------
+  # reap — cancel this branch's superseded runs of this workflow.
+  #
+  # The ci-<ref> concurrency group cancels a run that is still pending, but a
+  # run whose jobs have materialised and are waiting for a runner survives the
+  # group's cancel and a plain cancel request both, so it holds its queue slots
+  # behind the nightly until somebody force-cancels it. Force is not something
+  # the group can do, so the run that supersedes it does it here.
+  #
+  # Hosted on purpose: work that is waiting for the self-hosted runner cannot be
+  # cleared by a job that would queue for that runner itself. Advisory too, so
+  # it stays out of complete's needs -- a run that fails to tidy up must not turn
+  # its own gate red.
+  # ---------------------------------------------------------------------------
+  reap:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cancel this branch's superseded runs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # head_ref is the branch for a pull_request event, whose ref_name is the
+        # merge ref (43/merge), which no run is filtered by.
+        run: python3 ci/reap_runs.py --branch "${{ github.head_ref || github.ref_name }}"
+  # ---------------------------------------------------------------------------
   # plan — read the test cases and emit the (category x driver x xlen) matrix
   # for this event. No build env; just PyYAML.
   # ---------------------------------------------------------------------------
@@ -257,7 +284,7 @@ jobs:
       - name: Test the repo gates
         run: |
           python3 -m pip install --quiet --target "$RUNNER_TEMP/pytest" pytest
-          PYTHONPATH="$RUNNER_TEMP/pytest" python3 -m pytest ci/test_repo_gates.py ci/test_check_docs.py -q
+          PYTHONPATH="$RUNNER_TEMP/pytest" python3 -m pytest ci/test_repo_gates.py ci/test_check_docs.py ci/test_reap_runs.py -q
 
   # ---------------------------------------------------------------------------
   # setup — warm the shared toolchain + third_party caches ONCE (prepare=true),
