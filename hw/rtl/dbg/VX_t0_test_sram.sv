@@ -13,7 +13,12 @@
 
 `include "VX_define.vh"
 
-module VX_t0_test_sram import VX_gpu_pkg::*; (
+// TAG_WIDTH has to match the bus it is bound to: the single-core bench uses
+// the default, and a cluster's memory ports carry a wider tag that must come
+// back intact or the L1 that issued the request cannot route the response.
+module VX_t0_test_sram import VX_gpu_pkg::*; #(
+    parameter TAG_WIDTH = UUID_WIDTH + 1
+) (
     input  wire clk,
     input  wire reset,
 
@@ -22,13 +27,12 @@ module VX_t0_test_sram import VX_gpu_pkg::*; (
     output reg  oob
 );
     localparam NUM_LINES = 4096;
-    localparam TAG_W = UUID_WIDTH + 1;
 
     reg [511:0] mem [NUM_LINES];
     reg         busy;
     reg         rsp_valid_q;
     reg [511:0] rsp_data_q;
-    reg [TAG_W-1:0] rsp_tag_q;
+    reg [TAG_WIDTH-1:0] rsp_tag_q;
 
     assign bus_if.req_ready = !busy && !rsp_valid_q;
     assign bus_if.rsp_valid = rsp_valid_q;

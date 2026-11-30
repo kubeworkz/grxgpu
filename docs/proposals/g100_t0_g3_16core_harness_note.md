@@ -243,3 +243,11 @@ work is additive.
 Steps 1–2 are worth landing first and exercising with the existing single-core
 bench, because they are the pieces that can break the current test; the cluster
 top is then a wiring job over proven parts.
+
+Steps 1–2 are implemented: `VX_t0_test_sram` takes a `TAG_WIDTH`, and
+`VX_t0_mem_funnel` has replaced the two-requestor arbiter in the single-core
+top at one port, so the existing `t0_dbg` bench exercises it unchanged and
+passes. The two-port, 64-bit-tag shape elaborates but has no stimulus yet, so
+rotation between two live cluster ports is still unproven; the
+[run record](../evidence/g100-t0-g3-2026-11-21/runs/T-G-5b-funnel/record.md)
+says exactly which checks that bench does and does not cover.

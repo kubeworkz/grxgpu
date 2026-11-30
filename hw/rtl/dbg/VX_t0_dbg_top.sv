@@ -73,8 +73,10 @@ module VX_t0_dbg_top import VX_gpu_pkg::*; #(
     wire        boot_start;
     wire        kmu_busy;
 
+    localparam NUM_FUNNEL_PORTS = 1;
+
     VX_mem_bus_if #(.DATA_SIZE(64)) sba_bus_if();
-    VX_mem_bus_if #(.DATA_SIZE(64)) core_mem_if();
+    VX_mem_bus_if #(.DATA_SIZE(64)) cluster_mem_if[NUM_FUNNEL_PORTS]();
 
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     VX_raster_launch_if raster_launch_if();
@@ -200,15 +202,17 @@ module VX_t0_dbg_top import VX_gpu_pkg::*; #(
         .reset     (core_reset),
         .icache_if (core_icache_if),
         .dcache_if (core_dcache_if),
-        .mem_if    (core_mem_if)
+        .mem_if    (cluster_mem_if[0])
     );
 
-    VX_t0_mem_arb arb (
-        .clk     (clk),
-        .reset   (reset),
-        .sba_if  (sba_bus_if),
-        .core_if (core_mem_if),
-        .out_if  (mem_bus_if)
+    VX_t0_mem_funnel #(
+        .NUM_PORTS (NUM_FUNNEL_PORTS)
+    ) funnel (
+        .clk        (clk),
+        .reset      (reset),
+        .sba_if     (sba_bus_if),
+        .cluster_if (cluster_mem_if),
+        .out_if     (mem_bus_if)
     );
 
     assign core_reset = reset | ndmreset | ~boot_en;
