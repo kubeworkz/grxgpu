@@ -16,7 +16,7 @@ From a configured build tree:
 make -C hw/unittest run-t0-cluster CONFIGS="-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=16 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE"
 ```
 
-That string is the one the catalog lane passes (`ci/testcases/unittest.yaml`,
+That string is the one the catalog lane passes (`ci/testcases/t0_cluster.yaml`,
 `hw-t0-cluster`). A block test has no flag stamp, so `make -C hw/unittest/t0_cluster clean`
 before changing `CONFIGS`.
 
