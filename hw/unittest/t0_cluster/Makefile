@@ -50,7 +50,27 @@ TOP := VX_t0_cluster_tb_top
 
 include ../common.mk
 
-$(DESTDIR)/$(PROJECT): $(IMAGE_BIN)
+# Sixteen cores elaborate into ~9 GB (measured 8918.695 MB); an 8 GB host swaps
+# until the build is abandoned, and an OOM kill mid-elaboration says nothing
+# about the design. Check the host before Verilator starts so an undersized
+# machine fails with its own number. Override the floor to force a run.
+HOST_MEM_FLOOR_MB ?= 10240
+
+.PHONY: check-host
+check-host:
+	@avail=$$(awk '/^MemAvailable:/{print int($$2/1024)}' /proc/meminfo 2>/dev/null); \
+	if [ -n "$$avail" ] && [ "$$avail" -lt $(HOST_MEM_FLOOR_MB) ]; then \
+		echo "error: the 16-core elaboration needs ~9 GB; this host has $${avail} MB available"; \
+		echo "       free memory, or build where more is available (see README.md)"; \
+		echo "       HOST_MEM_FLOOR_MB=0 overrides this check"; \
+		exit 1; \
+	fi
+
+# Order-only on both paths into Verilator: the model rule and the standalone
+# `verilate` target inherit it through the shared rule in common.mk.
+$(MDIR)/$(VL_MK): | check-host
+
+$(DESTDIR)/$(PROJECT): check-host $(IMAGE_BIN)
 
 # Assembled and linked at the core's startup PC, then flattened for the SBA
 # loader, which asserts the image fits the 4 KiB boot window.

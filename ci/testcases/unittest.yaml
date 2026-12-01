@@ -55,6 +55,12 @@ tests:
   # read back over the SBA. The bench asserts the 16-core shape and a
   # write-through L1, so this pins the frozen T0 configuration explicitly — a
   # default tree builds one core and the bench would refuse to run it.
+  # Staying in the smoke tier is deliberate: the lane is path-gated to hw/rtl
+  # and this bench, pinned to one xlen, so it costs one cell per run, and the
+  # elaboration is ~4 routine minutes (conversion dominates and is serial).
+  # It needs ~9 GB resident, which the cell's 16 GB runner has; the bench's
+  # own `check-host` refuses a smaller host with its figure rather than being
+  # OOM-killed, so a red here is the design unless it is that guard.
   - id: hw-t0-cluster
     via: script
     run: >-

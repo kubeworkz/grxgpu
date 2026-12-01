@@ -39,10 +39,18 @@ Verilation of this shape needs about 9 GB resident:
 Walltime 257.466 s (elab=11.537, cvt=239.373); cpu 270.757 s on 16 threads; allocated 8918.695 MB
 ```
 
-On an 8 GB machine it does not finish. Verilator settles at 4.6–4.9 GB and then
-thrashes swap: the 1×16 attempt ran 3 h 50 m without writing a model. Give it
-≥30 GB and ≥8 threads; the host in the recipe below has 16 vCPU and 30 GB, where
-the whole elaboration is ~4 minutes.
+That 8.9 GB is the floor, not a preference. On an 8 GB machine it does not
+finish: Verilator settles at 4.6–4.9 GB and thrashes swap, and the 1×16 attempt
+ran 3 h 50 m without writing a model. A 16 GB host has room for it, which is
+what CI's standard runner has; the recipe host below has 30 GB and elaborates
+in ~4 minutes.
+
+Threads barely move it: 270.757 s of CPU inside 257.466 s of wall time is
+effectively one core, and 239 s of that wall time is the conversion stage, so a
+4-vCPU host pays about the same as a 16-vCPU one. The Makefile enforces the
+memory floor (`check-host`, 10 GB available, `HOST_MEM_FLOOR_MB=0` to override)
+so an undersized host fails with its own figure instead of being OOM-killed
+mid-elaboration.
 
 ## Building and running it on the aarch64 build host
 
