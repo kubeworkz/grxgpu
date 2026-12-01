@@ -62,6 +62,11 @@ run:
 run-t0:
 	$(MAKE) -C t0_dbg run
 
+# One 16-core cluster behind the SBA. RV32-only for the same reason as run-t0,
+# and it asserts the 16-core shape, so the catalog lane pins both.
+run-t0-cluster:
+	$(MAKE) -C t0_cluster run
+
 # FPU arithmetic units only — executed (not just built) so CI gates correctness.
 run-fpu:
 	$(MAKE) -C fma_unit run
@@ -152,4 +157,5 @@ clean:
 	$(MAKE) -C fcvt_unit clean
 	$(MAKE) -C fdivsqrt_unit clean
 	$(MAKE) -C amo_unit clean
+	$(MAKE) -C t0_cluster clean
 	$(MAKE) -C t0_dbg clean

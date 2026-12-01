@@ -51,3 +51,15 @@ tests:
     run: "make -C hw/unittest run-t0"
     xlen: [32]
     touches: [hw/rtl, hw/unittest/t0_dbg]
+  # T0 cluster boot: sixteen cores in one cluster, sixteen result words
+  # read back over the SBA. The bench asserts the 16-core shape and a
+  # write-through L1, so this pins the frozen T0 configuration explicitly — a
+  # default tree builds one core and the bench would refuse to run it.
+  - id: hw-t0-cluster
+    via: script
+    run: >-
+      make -C hw/unittest run-t0-cluster CONFIGS="-DVX_CFG_NUM_CLUSTERS=1
+      -DVX_CFG_NUM_CORES=16 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_NUM_WARPS=4
+      -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE"
+    xlen: [32]
+    touches: [hw/rtl, hw/unittest/t0_cluster]
