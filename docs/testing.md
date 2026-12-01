@@ -76,6 +76,10 @@ Prefer changing the request over deleting files:
 `THREADS=<n>` caps the parallelism of both steps, which matters on machines
 with many cores but little RAM (see [simulation.md](simulation.md)).
 
+The 16-core `t0_cluster` block test needs a bigger host than an 8 GB machine and does
+not finish elaborating on one; its build-and-run recipe, including the two
+host-specific build traps, is in [hw/unittest/t0_cluster/README.md](../hw/unittest/t0_cluster/README.md).
+
 ## Running Benchmarks
 
 The Vortex test suite is located under the /test/ folder
