@@ -579,6 +579,21 @@ inline void vx_barrier_expect_tx(int barrier_id, int count) {
     (void)discard;
 }
 
+// Byte-counted Transaction Expect: same opcode and rd != x0 rule as above,
+// with rs2[31:30] = 2'b11 selecting the byte form and rs2[29:0] carrying the
+// byte count. Use it when the tile size varies: one descriptor shape then
+// works at any size instead of a transfer count the kernel has to predict.
+// num_bytes must be < 2^30 and is bounded in hardware by the completion
+// credit width (BAR_TX_BYTES_W).
+inline void vx_barrier_expect_tx_bytes(int barrier_id, int num_bytes) {
+    int discard;
+    int rs2 = num_bytes | 0xC0000000;
+    __asm__ volatile (
+        ".insn r %1, 6, 0, %0, %2, %3" : "=r"(discard) : "i"(RISCV_CUSTOM0), "r"(barrier_id), "r"(rs2) : "memory"
+    );
+    (void)discard;
+}
+
 //
 // Load Bytes Packing Extension
 //

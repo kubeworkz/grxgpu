@@ -104,8 +104,9 @@ struct warp_barrier_t {
   WarpMask wait_mask    = 0;  // warps actually suspended on this barrier
   WarpMask arrival_mask = 0;  // global-barrier per-core arrival tracker
   uint32_t count  = 0;
-  uint32_t events = 0;
+  uint32_t events = 0;         // pending transfers, or bytes in byte-count mode
   uint32_t phase  = 0;
+  bool     is_bytes = false;   // events counts bytes rather than transfers
 
   void reset() {
     wait_mask.reset();
@@ -113,6 +114,7 @@ struct warp_barrier_t {
     count  = 0;
     events = 0;
     phase  = 0;
+    is_bytes = false;
   }
 };
 
@@ -1291,6 +1293,11 @@ struct MemReq {
   uint32_t hart_id;
   uint64_t uuid;
   MemFlags flags;
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  // Bytes the completing DXA tile wrote, credited to the notified barrier.
+  // It rides beside the flag word because the flag layout is full.
+  uint16_t dxa_notify_bytes = 0;
+#endif
 
   MemReq(MemOp _op = MemOp::LD,
          uint64_t _addr = 0,

@@ -129,16 +129,28 @@ void BarrierUnit::global_resume(uint32_t bar_id) {
 void BarrierUnit::event_attach(uint32_t bar_id, uint32_t count) {
   auto bar_index = bar_id & 0x7fffffff;
   auto& barrier = barriers_.at(bar_index);
+  assert(!barrier.is_bytes);
   barrier.events += count;
 }
 
-void BarrierUnit::event_release(uint32_t bar_id) {
+void BarrierUnit::event_attach_bytes(uint32_t bar_id, uint32_t bytes) {
+  auto bar_index = bar_id & 0x7fffffff;
+  auto& barrier = barriers_.at(bar_index);
+  assert(barrier.events == 0 || barrier.is_bytes);
+  barrier.is_bytes = true;
+  barrier.events += bytes;
+}
+
+void BarrierUnit::event_release(uint32_t bar_id, uint32_t bytes) {
   bool is_global = (bar_id >> 31);
   auto bar_index = bar_id & 0x7fffffff;
   auto& barrier = barriers_.at(bar_index);
   const auto& active_warps = scheduler_->active_warps();
-  assert(barrier.events > 0);
-  --barrier.events;
+  // A byte-counted barrier is credited with the tile's bytes; the transfer
+  // form is credited with one transfer. Over-credit is a producer bug.
+  const uint32_t credit = barrier.is_bytes ? bytes : 1;
+  assert(credit <= barrier.events);
+  barrier.events -= credit;
   if (barrier.events == 0) {
     if (is_global) {
       if (barrier.arrival_mask.count() == active_warps.count()) {
@@ -148,6 +160,7 @@ void BarrierUnit::event_release(uint32_t bar_id) {
         barrier.arrival_mask.reset();
         barrier.count  = 0;
         barrier.events = 0;
+        barrier.is_bytes = false;
       }
     } else {
       if (barrier.count == 0) {
@@ -161,6 +174,7 @@ void BarrierUnit::event_release(uint32_t bar_id) {
         // reset barrier and advance phase
         barrier.wait_mask.reset();
         ++barrier.phase;
+        barrier.is_bytes = false;
       }
     }
   }

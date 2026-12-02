@@ -329,6 +329,17 @@ tests:
 
 # SimX<->rtlsim cycle parity on the DXA engine: same config on both drivers,
 # cycles must agree within tolerance (see model_parity.yaml).
+# Byte-counted completion: a DXA tile is declared in bytes and the consumer
+# unblocks on the last byte, so a torn read or an early release shows up as a
+# mismatched tile on one driver.
+- id: model_parity-async-barrier-tx
+  check: model_parity
+  shape: {clusters: 1, cores: 4}
+  via: blackbox
+  app: async_barrier_tx
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  touches: [hw/rtl/dxa, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_wctl_unit.sv, hw/rtl/core/VX_mem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/wctl_unit.cpp, sw/kernel/include/vx_barrier.h, sw/kernel/include/vx_intrinsics.h, tests/regression/async_barrier_tx]
+
 - id: model_parity-copy
   check: model_parity
   shape: {clusters: 1, cores: 4}

@@ -27,6 +27,7 @@ all:
 	$(MAKE) -C fdivsqrt_unit
 	$(MAKE) -C amo_unit
 	$(MAKE) -C dpx_alu
+	$(MAKE) -C bar_tx
 
 run:
 	$(MAKE) -C generic_queue run
@@ -57,6 +58,7 @@ run:
 	$(MAKE) -C fdivsqrt_unit run
 	$(MAKE) -C amo_unit run
 	$(MAKE) -C dpx_alu run
+	$(MAKE) -C bar_tx run
 
 # T0 JTAG debug path. RV32-only: the boot image is RV32 and the SRAM/result
 # map assumes 32-bit addressing, so the catalog lane that runs it is pinned to

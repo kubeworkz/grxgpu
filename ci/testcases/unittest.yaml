@@ -32,6 +32,13 @@ tests:
     via: script
     run: "make -C hw/unittest/dpx_alu run"
     touches: [VX_config.toml, hw/rtl/VX_gpu_pkg.sv, hw/rtl/core/VX_alu_int.sv, hw/rtl/libs, hw/unittest/Makefile, hw/unittest/common.mk, hw/unittest/dpx_alu]
+  # Byte-counted barrier completion (VX_bar_unit): the `hw` lane above only
+  # builds this bench; this lane executes it, so a credit that releases early,
+  # wraps on an over-credit, or breaks the transfer-count form fails CI.
+  - id: hw-bar-tx
+    via: script
+    run: "make -C hw/unittest/bar_tx run"
+    touches: [VX_config.toml, hw/rtl/VX_gpu_pkg.sv, hw/rtl/core/VX_bar_unit.sv, hw/rtl/mem/VX_gbar_bus_if.sv, hw/rtl/libs, hw/unittest/Makefile, hw/unittest/common.mk, hw/unittest/bar_tx]
   - id: hw-fpu
     via: script
     run: "make -C hw/unittest run-fpu"

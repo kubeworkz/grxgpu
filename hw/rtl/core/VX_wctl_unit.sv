@@ -146,6 +146,11 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
                        && execute_if.data.op_args.wctl.is_bar_arrive
                        && rs2_data[31];
 
+    // rs2[31:30] = 2'b11 selects the byte-count form and the low bits carry the
+    // byte count; rs2[31] alone stays the transfer-count form. A single extra
+    // bit is enough because the transfer count never approaches 2^30.
+    wire is_tx_bytes    = is_tx_expect && rs2_data[30];
+
     assign bar_valid    = wctl_bar_enable || txbar_bus_if.valid;
     assign bar.id       = rs1_data[BAR_ID_SHIFT +: NB_BITS];
     assign bar.is_event = (txbar_bus_if.valid && ~wctl_bar_enable) || is_tx_expect;
@@ -158,6 +163,12 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     // For expect_tx: size_m1 carries (count - 1); for normal arrive: (num_warps - 1).
     // bar_unit will + 1 when consuming on the event path so the actual increment is `count`.
     assign bar.size_m1  = rs2_data[BAR_SIZE_W-1:0] - BAR_SIZE_W'(1);
+    // Byte-count attach carries its own count; a completion carries the bytes
+    // its tile wrote.
+    assign bar.is_tx_bytes = is_tx_bytes;
+    assign bar.tx = is_tx_bytes ? rs2_data[BAR_TX_BYTES_W-1:0]
+                  : (txbar_bus_if.valid && ~wctl_bar_enable) ? txbar_bus_if.data.tx
+                  : '0;
 
     assign txbar_bus_if.ready = ~wctl_bar_enable;
 

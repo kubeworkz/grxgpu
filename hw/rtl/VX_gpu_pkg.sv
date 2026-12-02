@@ -98,6 +98,9 @@ package VX_gpu_pkg;
     localparam BAR_ID_SHIFT = 8;
 
     localparam BAR_SIZE_W = `MAX(`MAX(NW_WIDTH, NGC_WIDTH), `CLOG2(`VX_CFG_MAX_BAR_EVENTS));
+    // Bytes a single completion can credit. An LMEM tile is bounded by the
+    // scratchpad size (16 KB today), so 16 bits covers the widest transfer.
+    localparam BAR_TX_BYTES_W = 16;
 
     localparam UOP_PACKLD = 0;
     localparam UOP_TCU = UOP_PACKLD + 1;
@@ -661,6 +664,10 @@ package VX_gpu_pkg;
         logic                   is_arrive;
         logic                   is_sync;
         logic                   phase;
+        // Event path only: the attach counts bytes rather than transfers. The
+        // release credit then comes from tx, not from a fixed one.
+        logic                   is_tx_bytes;
+        logic [BAR_TX_BYTES_W-1:0] tx;
         logic [BAR_SIZE_W-1:0]  size_m1;
     } barrier_t;
 
@@ -675,6 +682,7 @@ package VX_gpu_pkg;
     } gbar_rsp_t;
 
     typedef struct packed {
+        logic [BAR_TX_BYTES_W-1:0] tx;
         logic [BAR_ADDR_W-1:0] addr;
         logic                  is_done;
     } txbar_t;
@@ -1272,7 +1280,7 @@ package VX_gpu_pkg;
     } lsu_rsp_data_t;
 
     // DXA lmem tag and attr widths for DMA arb.
-    localparam DXA_LMEM_ATTR_W = (BAR_ADDR_W + 1);
+    localparam DXA_LMEM_ATTR_W = (BAR_ADDR_W + BAR_TX_BYTES_W + 1);
     localparam DXA_LMEM_ENGINE_TAG_W = UUID_WIDTH + 1;
     localparam DXA_LMEM_TAG_W = DXA_LMEM_ENGINE_TAG_W + NC_BITS;
     localparam DXA_LMEM_OUT_TAG_W = DXA_LMEM_TAG_W + `ARB_SEL_BITS(`VX_CFG_NUM_DXA_CORES, 1);

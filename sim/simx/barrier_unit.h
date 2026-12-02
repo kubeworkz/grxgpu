@@ -34,7 +34,8 @@ public:
   bool wait(uint32_t bar_id, uint32_t phase, uint32_t wid);
   void global_resume(uint32_t bar_id);
   void event_attach(uint32_t bar_id, uint32_t count = 1);
-  void event_release(uint32_t bar_id);
+  void event_attach_bytes(uint32_t bar_id, uint32_t bytes);
+  void event_release(uint32_t bar_id, uint32_t bytes = 1);
 
 protected:
   void on_reset();
