@@ -192,7 +192,6 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     // (branch's last_tid) when the nominal lane is masked — partial-warp safe.
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] wgather_result;
     if (NUM_LANES > 1) begin : g_wgather
-        wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] alu_in3 = execute_if.data.rs3_data;
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_i
             wire [LANE_BITS-1:0] nominal  = (LANE_BITS'(i) & ~LANE_BITS'(3)) | LANE_BITS'(wg_src_offset);
             wire [LANE_BITS-1:0] src_lane = execute_if.data.header.tmask[nominal] ? nominal : last_tid;

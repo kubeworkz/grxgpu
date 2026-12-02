@@ -57,6 +57,9 @@ module VX_dpx_alu_top import VX_gpu_pkg::*; #(
         assign opnd_a = execute_a_lo;
         assign opnd_b = execute_b_lo;
         assign opnd_c = execute_c_lo;
+        // Present for the driver's uniform interface; the narrow operand is
+        // entirely in the low half.
+        `UNUSED_VAR ({execute_a_hi, execute_b_hi, execute_c_hi})
     end
 
     // The ALU drives a branch request and an execute-ready per instance; this
