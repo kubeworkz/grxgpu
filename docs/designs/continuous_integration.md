@@ -26,7 +26,7 @@ fact is the root of every limitation:
 | P1 | Driver baked into every line | Can't run "simx only" without editing 415 invocations — yet `rtlsim` (~168 runs, the Verilator long pole) dominates cost. |
 | P2 | Three execution styles, no single seam | No one place to filter, time, or report a test. |
 | P3 | Tests are code, not data | Coverage is unqueryable; path-selection must be a hand-kept regex; no per-test report. |
-| P4 | Build/run entangled | A `(driver, CONFIGS)` sim is re-elaborated whenever the config changes between adjacent lines (388 cases span 239 distinct sim builds; e.g. riscv's 11 cases rebuild a sim that 2 builds would cover). |
+| P4 | Build/run entangled | A `(driver, CONFIGS)` sim is re-elaborated whenever the config changes between adjacent lines: 569 cases span 321 distinct sim builds — riscv's 12 cases alone rebuild a sim that 3 builds would cover. |
 | P5 | `CONFIGS` as repeated env prefixes | The documented footgun: app and driver must be built with matching `CONFIGS` or results are silently wrong. |
 | P6 | Category = coarse unit | One function = one CI job = all its drivers + configs, serially. |
 | P7 | No metadata | No `tier`, `needs`, `touches`, `xlen`-applicability per test. |
@@ -431,7 +431,7 @@ duplicates any cataloged test. Final shape:
   delegating to `./ci/regression.sh --<cat>`. These are genuinely multi-step host flows
   (special builds: `USE_SST=1`/`USE_GEM5=1`, the gem5 ARM matrix, a cupbop download) that
   don't fit the common shape, so `regression.sh.in` is **kept on purpose** — slimmed from
-  ~1400 lines to ~320, holding only those four functions. This is the documented
+  ~1400 lines to ~380, holding only those four functions. This is the documented
   steady state, not a pending deletion.
 - **569 test cases / 35 categories**; `ci/testcase.py lint` + `pytest --collect-only` clean.
 - Local runs go through `ci/regression.sh` against the **same** catalog CI runs, so
