@@ -23,7 +23,7 @@ fact is the root of every limitation:
 
 | # | Pathology | Consequence |
 |---|-----------|-------------|
-| P1 | Driver baked into every line | Can't run "simx only" without editing 415 invocations — yet `rtlsim` (~168 runs, the Verilator long pole) dominates cost. |
+| P1 | Driver baked into every line | Can't run "simx only" without editing 415 invocations — yet `rtlsim` (197 of them: 168 blackbox, 29 `make run-rtlsim`, the Verilator long pole) dominates cost. |
 | P2 | Three execution styles, no single seam | No one place to filter, time, or report a test. |
 | P3 | Tests are code, not data | Coverage is unqueryable; path-selection must be a hand-kept regex; no per-test report. |
 | P4 | Build/run entangled | A `(driver, CONFIGS)` sim is re-elaborated whenever the config changes between adjacent lines: 569 cases span 321 distinct sim builds — riscv's 12 cases alone rebuild a sim that 3 builds would cover. |
@@ -304,7 +304,7 @@ Driver/tier policy by event:
 | workflow_dispatch | (inputs) | (inputs) |
 
 This is the whole point: a push runs `simx` (the cheap, high-signal driver) and defers
-the ~168 `rtlsim` runs to PR-gate/nightly — `--drivers=simx` is now just `-m "simx"`.
+the ~290 `rtlsim` cases to PR-gate/nightly — `--drivers=simx` is now `-m "simx"`.
 
 ### 4.2 `setup-vortex` composite action
 
