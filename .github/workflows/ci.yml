@@ -427,8 +427,14 @@ jobs:
           # their own dedicated cells; exclude them from every other category's
           # cell so a distributed check spec runs once (in its check cell), not
           # twice (also in its owning category's cell).
+          #
+          # A check cell is all-or-nothing — one diverging case fails the gate —
+          # so it stops at the first failure. That keeps the failure report and
+          # the JUnit XML (which pytest writes only at the end of the session)
+          # from being lost when the cell outruns its time cap.
+          EXTRA=""
           case "${{ matrix.category }}" in
-            model_parity|perf_gate) ;;
+            model_parity|perf_gate) EXTRA="--maxfail=1" ;;
             *) EXPR="$EXPR and not model_parity and not perf_gate" ;;
           esac
           # Sharded categories select their slice via the shardXofY marker
@@ -437,7 +443,7 @@ jobs:
             EXPR="$EXPR and shard${{ matrix.shard }}of${{ matrix.shards }}"
           fi
           VX_XLEN=${{ matrix.xlen }} python3 -m pytest ci -m "$EXPR" --strict-markers \
-            -v \
+            -v $EXTRA \
             --junitxml="$GITHUB_WORKSPACE/junit-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}.xml"
       - uses: actions/upload-artifact@v4
         if: always()
