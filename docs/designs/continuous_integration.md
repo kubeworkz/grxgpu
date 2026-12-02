@@ -417,9 +417,9 @@ this job reported nothing to cancel, and the run carries no reason.
 The catalog is now the **single source of truth**; `ci/regression.sh.in` no longer
 duplicates any cataloged test. Final shape:
 
-- **25 categories native** in the catalog (`via: blackbox`/`make-run`/`script`), including
-  the host categories `unittest`, `synthesis`, `vector` (self-contained `via: script` that
-  call `make` directly — no `regression.sh`).
+- **29 categories native** in the catalog (`via: blackbox`/`make-run`/`script`), including
+  the host categories `unittest`, `synthesis`, `runtime` and `t0_cluster` (self-contained
+  `via: script` cases that call `make` directly — no `regression.sh`).
 - **MX coverage is first-class:** `tensor_mx` (transcribed from the legacy `tensor_mx()`,
   incl. a `-DTCU_MX_TLS` tensor-level-scale variant) and `tensor_sp_mx` are catalog
   categories. `TCU_MX_TLS` is a **sw/test macro** passed per-case in `configs`, **not** a
@@ -430,7 +430,7 @@ duplicates any cataloged test. Final shape:
   don't fit the common shape, so `regression.sh.in` is **kept on purpose** — slimmed from
   ~1400 lines to ~320, holding only those four functions. This is the documented
   steady state, not a pending deletion.
-- **440 test cases / 31 categories**; `ci/testcase.py lint` + `pytest --collect-only` clean.
+- **569 test cases / 35 categories**; `ci/testcase.py lint` + `pytest --collect-only` clean.
 - Local runs go through `ci/regression.sh` against the **same** catalog CI runs, so
   they can never drift from it: `./ci/regression.sh --all` runs every category for the
   build tree's XLEN, and `./ci/regression.sh --test "<selector>"` runs a slice, where
