@@ -453,16 +453,18 @@ FF↔SIMT boundary is the recurring graphics bug surface:
 - **Early-Z** (`graphics`, `gfx_earlyz-*`): `gfx_draw3d` built with
   `-DVX_CFG_RASTER_EARLYZ` — the opt-in occlusion-cull knob (legal only with
   OM+RASTER; off by default → raster byte-identical). Bit-identical to the
-  no-early-Z golden on box@128 / evilskull@32 (simx + rtlsim); evilskull@128
-  carries a tracked 2-px in-flight-write residual (`known_issue`).
+  no-early-Z golden on box@128 / evilskull@32 (simx + rtlsim) and on
+  evilskull@128, whose cull relaxes the depth func reflexively — it drops only
+  strictly-behind fragments — and so matches the ROP-only path.
 - **FF/SW mix + full software emulation** (`vulkan`, `ff-*`): the vortexpipe 3D
   pipeline (`draw3d`) with per-unit drop knobs — `NO_TEX` / `NO_RASTER` / `NO_OM`
   (`tests/vulkan/common.mk`) — sweeps every FF/SW combination
   (`ff-raster-tex-om` … `ff-om-only`, and `ff-all-sw` = whole pipeline in SIMT
   software). vortexpipe routes each dropped unit to the `gfx_*_sw` ABI, validated
-  against the same golden as the all-hardware path. Combos that need SW-TEX or
-  SW-RASTER routing are `known_issue` until vortexpipe wires those stages (the SW
-  ABI already exists).
+  against the same golden as the all-hardware path. The combos that need SW-TEX
+  or SW-RASTER routing are required-pass cases, not `known_issue`: the remaining
+  vortexpipe dependency on those stages is noted in the yaml (the SW ABI already
+  exists).
 - **Ray tracing + hybrid** (`vulkan`): `rt-raytrace` / `rt-rtquery` (VK_KHR_ray_query
   benchmarks on the PRISM RTU), `gfx-rt-rtquery-id` (rasterized fragment shader +
   inline ray query — gfx + RT in one frame), and `gfx-multidraw` (multi-drawcall
@@ -550,9 +552,10 @@ these three runs had started, so none has a start or finish time to report.
 GitHub stamps `startedAt` when a job is created, so the 19:56:54Z and 19:56:58Z
 values on the queued jobs are queue-entry times, not execution.
 
-Run `46492313239` never reported `cancelled`. It reported `status: queued` with
-`conclusion: null` and an unchanged `updated_at` of 19:57:16Z at every reading
-through 20:20:05Z, while the single runner stayed `online` and `busy=true`. Its
+Run `46492313239` reported `cancelled` only at 21:28:41Z, after every reading
+below. Before that it reported `status: queued` with `conclusion: null` and an
+unchanged `updated_at` of 19:57:16Z at every reading through 20:20:05Z, while the
+single runner stayed `online` and `busy=true`. Its
 job list was readable, but not at full page size:
 `/actions/runs/46492313239/jobs` with `per_page=100` returned HTTP 502 on each
 attempt between 20:06Z and 20:20Z, while the same endpoint at `per_page=50`
@@ -570,9 +573,9 @@ each moved `updated_at` alone, to 20:38:56Z and then 21:18:31Z. The run still
 reported `status: queued` with `conclusion: null` at 21:14:01Z, 21:18:51Z,
 21:22:01Z and 21:26:04Z.
 
-Its `complete` job stayed the same way: `queued` with `started_at` 19:57:16Z, no
-`completed_at`, and an empty `runner_name`, so no runner was ever assigned to
-it and there was no execution for a cancel to interrupt.
+Its `complete` job held that state through 21:26:04Z: `queued` with `started_at`
+19:57:16Z, no `completed_at`, and an empty `runner_name`, so no runner was ever
+assigned to it and there was no execution for a cancel to interrupt.
 
 The force-cancel concluded it in one second. Submitted at 21:28:40Z, the run
 reported `status: completed` with `conclusion: cancelled` and `updated_at`
