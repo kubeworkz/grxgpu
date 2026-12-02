@@ -419,7 +419,9 @@ duplicates any cataloged test. Final shape:
 
 - **29 categories native** in the catalog (`via: blackbox`/`make-run`/`script`), including
   the host categories `unittest`, `synthesis`, `runtime` and `t0_cluster` (self-contained
-  `via: script` cases that call `make` directly — no `regression.sh`).
+  `via: script` cases that call `make` directly — no `regression.sh`). The other 6 of the
+  35 are the 4 `regression.sh` delegates below and the 2 gate categories (`model_parity`,
+  `perf_gate`), whose check cases run in their own dedicated cells.
 - **MX coverage is first-class:** `tensor_mx` (transcribed from the legacy `tensor_mx()`,
   incl. a `-DTCU_MX_TLS` tensor-level-scale variant) and `tensor_sp_mx` are catalog
   categories. `TCU_MX_TLS` is a **sw/test macro** passed per-case in `configs`, **not** a
