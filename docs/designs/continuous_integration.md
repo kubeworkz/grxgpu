@@ -534,6 +534,11 @@ All 185 queued jobs are `tests (*)` cells, and all of them request the
 Nothing in the queue was waiting on a label no runner carries; the 185 cells
 were waiting for the one runner, which held a single test cell at a time.
 
+The runner count is a live reading only: `/actions/runners` reports the current
+registry and keeps no history, so this state cannot be re-derived from it. Job
+records survive, though, and three jobs of the earlier run `46456453826` carry
+`runner_name: ubuntu-16gb-fsn1-1`.
+
 The previous run of the same event, `46456453826` (head `ddb9a7211`, 193 jobs),
 was created at 15:58:29Z and cancelled at 19:11:01Z, 3 h 13 min later. The run
 records that it was cancelled and records no cause for it.
