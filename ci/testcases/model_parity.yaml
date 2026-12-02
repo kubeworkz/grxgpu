@@ -142,3 +142,16 @@ tests:
   shape: {clusters: 1, cores: 4}
   via: blackbox
   app: raycast
+# DPX fused integer forms. The kernel runs Smith-Waterman (max of three
+# predecessors, clamped at zero) and Floyd-Warshall (min of a sum) with the
+# fused ops and with the scalar compare/select chain they replace, over the same
+# operands in the same thread, and the driver compares the two. Both ALU paths
+# are always present in the RTL and the model, so the case pins no config: what
+# it gates is that simx and rtlsim agree on the fused op semantics, and that a
+# change to VX_alu_int cannot land with only its unit bench behind it.
+- id: dpx-dp
+  check: model_parity
+  shape: {clusters: 1, cores: 4}
+  via: blackbox
+  app: dpx_dp
+  touches: [sim/simx/, hw/rtl/, sw/kernel/, tests/regression/dpx_dp]
