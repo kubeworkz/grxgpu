@@ -116,7 +116,19 @@ int main(int argc, char** argv) {
             ++errors;
         }
 
-        const int32_t* fw_dpx = reinterpret_cast<const int32_t*>(slot + 2);
+        const int32_t* sw_dpx = reinterpret_cast<const int32_t*>(slot + 2);
+        const int32_t* sw_ref = sw_dpx + (SW_LEN + 1);
+        for (uint32_t j = 0; j <= SW_LEN; ++j) {
+            if (sw_dpx[j] != sw_ref[j]) {
+                if (errors < 20) {
+                    std::printf("*** thread %u: Smith-Waterman row[%u] max3=%d scalar=%d\n",
+                                t, j, sw_dpx[j], sw_ref[j]);
+                }
+                ++errors;
+            }
+        }
+
+        const int32_t* fw_dpx = sw_ref + (SW_LEN + 1);
         const int32_t* fw_ref = fw_dpx + FW_N * FW_N;
         int32_t fw_sum = 0;
         for (uint32_t i = 0; i < FW_N; ++i) {

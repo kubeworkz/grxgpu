@@ -126,7 +126,16 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   slot[0] = static_cast<uint32_t>(best_dpx);
   slot[1] = static_cast<uint32_t>(best_ref);
 
-  int* fw_dpx = reinterpret_cast<int*>(slot + 2);
+  // The best score alone would let a difference below the maximum hide; the
+  // final row is written per cell so the tail of the table is compared exactly.
+  int* sw_dpx = reinterpret_cast<int*>(slot + 2);
+  int* sw_ref = sw_dpx + (SW_LEN + 1);
+  for (uint32_t j = 0; j <= SW_LEN; ++j) {
+    sw_dpx[j] = prev_dpx[j];
+    sw_ref[j] = prev_ref[j];
+  }
+
+  int* fw_dpx = sw_ref + (SW_LEN + 1);
   int* fw_ref = fw_dpx + FW_N * FW_N;
   for (uint32_t i = 0; i < FW_N * FW_N; ++i) {
     fw_dpx[i] = dist_dpx[i];
