@@ -15,14 +15,15 @@ halves: the **engine** (test cases + pytest harness) and the **workflow** (GitHu
 ## 1. Problem
 
 `ci/regression.sh.in` *was* the core CI engine: ~1400 lines of imperative bash, ~30
-category functions, **401 driver-pinned invocations** in three execution styles —
-326 `./ci/blackbox.sh --driver=<d> …`, 75 `make -C … run-<d>`, and 16 standalone
-`make -C sim/<d>` builds. The driver (`simx`/`rtlsim`/`xrtsim`/`opaesim`) is hard-coded
-into every line. That single fact is the root of every limitation:
+category functions, **415 driver-pinned invocations** in three execution styles —
+326 `./ci/blackbox.sh --driver=<d> …`, 63 `make -C … run-<d>`, and 26 standalone
+`make -C sim/<d>` builds (counted per line, one style per line unless chained). The
+driver (`simx`/`rtlsim`/`xrtsim`/`opaesim`) is hard-coded into every line. That single
+fact is the root of every limitation:
 
 | # | Pathology | Consequence |
 |---|-----------|-------------|
-| P1 | Driver baked into every line | Can't run "simx only" without editing 401 lines — yet `rtlsim` (~168 runs, the Verilator long pole) dominates cost. |
+| P1 | Driver baked into every line | Can't run "simx only" without editing 415 invocations — yet `rtlsim` (~168 runs, the Verilator long pole) dominates cost. |
 | P2 | Three execution styles, no single seam | No one place to filter, time, or report a test. |
 | P3 | Tests are code, not data | Coverage is unqueryable; path-selection must be a hand-kept regex; no per-test report. |
 | P4 | Build/run entangled | A `(driver, CONFIGS)` sim is re-elaborated whenever the config changes between adjacent lines (388 cases span 239 distinct sim builds; e.g. riscv's 11 cases rebuild a sim that 2 builds would cover). |
