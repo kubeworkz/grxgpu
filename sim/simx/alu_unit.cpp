@@ -154,7 +154,9 @@ void AluUnit::execute(instr_trace_t* trace) {
 		// Three-source forms. Unsigned compares are masked to XLEN and signed
 		// compares use the sign-extended value, so a 32-bit build does not fold
 		// the upper half of a register into the comparison.
-		const Word xmask = ~Word(0) >> ((VX_CFG_XLEN >= 64) ? 0 : (64 - VX_CFG_XLEN));
+		// Word is XLEN wide, so a 32-bit build needs no narrowing shift (and
+		// shifting a 32-bit word by 32 would be undefined).
+		const Word xmask = (VX_CFG_XLEN >= 64) ? ~Word(0) : (Word)0xFFFFFFFFu;
 		auto sxlen = [](Word v) -> WordI {
 			return (VX_CFG_XLEN >= 64) ? (WordI)v : (WordI)(int32_t)(uint32_t)v;
 		};
