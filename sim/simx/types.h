@@ -202,6 +202,16 @@ inline std::ostream &operator<<(std::ostream &os, const FUType& type) {
 ///////////////////////////////////////////////////////////////////////////////
 
 enum class AluType {
+  // DPX fused integer forms; each is the whole operation, so the model does
+  // not carry a sub-op field the way the RTL carries imm20.
+  MIN3,
+  MIN3U,
+  MAX3,
+  MAX3U,
+  ADDMIN,
+  ADDMINU,
+  ADDMAX,
+  ADDMAXU,
   LUI,
   AUIPC,
   ADD,
@@ -238,6 +248,14 @@ inline std::ostream &operator<<(std::ostream &os, const AluType& type) {
   case AluType::OR:      os << "OR"; break;
   case AluType::XOR:     os << "XOR"; break;
   case AluType::CZERO:   os << "CZERO"; break;
+  case AluType::MIN3:    os << "MIN3"; break;
+  case AluType::MIN3U:   os << "MIN3U"; break;
+  case AluType::MAX3:    os << "MAX3"; break;
+  case AluType::MAX3U:   os << "MAX3U"; break;
+  case AluType::ADDMIN:  os << "ADDMIN"; break;
+  case AluType::ADDMINU: os << "ADDMINU"; break;
+  case AluType::ADDMAX:  os << "ADDMAX"; break;
+  case AluType::ADDMAXU: os << "ADDMAXU"; break;
   default:
     assert(false);
   }

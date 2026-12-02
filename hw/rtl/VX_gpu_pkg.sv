@@ -397,6 +397,22 @@ package VX_gpu_pkg;
     // Warp-Level Lane Gather Extension
     localparam INST_WGATHER =    4'h8; // ALU_TYPE_OTHER, alu_op[3]=1
 
+    // DPX-style fused integer ops. In the ALU_TYPE_OTHER namespace three of
+    // the four classes are taken (vote, shfl, wgather), so class 2'b11 is free
+    // and carries the whole op set; the sub-op rides imm20 the way WGATHER
+    // carries its source lane. This keeps INST_ALU_BITS at 4 and leaves the
+    // ALU_TYPE_ARITH codes, and their class/signed/sub decode, untouched.
+    localparam INST_ALU_DPX =     4'hC;
+    localparam INST_DPX_MIN3 =    3'b000;
+    localparam INST_DPX_MIN3_U =  3'b001;
+    localparam INST_DPX_MAX3 =    3'b010;
+    localparam INST_DPX_MAX3_U =  3'b011;
+    localparam INST_DPX_ADDMIN =  3'b100;
+    localparam INST_DPX_ADDMIN_U = 3'b101;
+    localparam INST_DPX_ADDMAX =  3'b110;
+    localparam INST_DPX_ADDMAX_U = 3'b111;
+    localparam INST_DPX_BITS =    3;
+
     ///////////////////////////////////////////////////////////////////////////
 
     localparam INST_M_MUL =      3'b000;

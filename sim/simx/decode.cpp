@@ -114,6 +114,14 @@ static op_string_t op_string(const Instr &instr) {
         }
       }
       case AluType::CZERO: return {aluArgs.imm ? "CZERO.NEZ":"CZERO.EQZ", ""};
+      case AluType::MIN3:    return {"VMIN3", ""};
+      case AluType::MIN3U:   return {"VMIN3U", ""};
+      case AluType::MAX3:    return {"VMAX3", ""};
+      case AluType::MAX3U:   return {"VMAX3U", ""};
+      case AluType::ADDMIN:  return {"VADDMIN", ""};
+      case AluType::ADDMINU: return {"VADDMINU", ""};
+      case AluType::ADDMAX:  return {"VADDMAX", ""};
+      case AluType::ADDMAXU: return {"VADDMAXU", ""};
       default:
         std::abort();
       }
@@ -1004,6 +1012,26 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
     default:
       std::abort();
     }
+  } break;
+  case Opcode::EXT3: {
+    // DPX fused integer forms: R4-type, funct3 selects the op.
+    switch (funct3) {
+    case 0: instr->set_op_type(AluType::MIN3); break;
+    case 1: instr->set_op_type(AluType::MIN3U); break;
+    case 2: instr->set_op_type(AluType::MAX3); break;
+    case 3: instr->set_op_type(AluType::MAX3U); break;
+    case 4: instr->set_op_type(AluType::ADDMIN); break;
+    case 5: instr->set_op_type(AluType::ADDMINU); break;
+    case 6: instr->set_op_type(AluType::ADDMAX); break;
+    case 7: instr->set_op_type(AluType::ADDMAXU); break;
+    default:
+      std::abort();
+    }
+    instr->set_dest_reg(rd, RegType::Integer);
+    instr->set_src_reg(0, rs1, RegType::Integer);
+    instr->set_src_reg(1, rs2, RegType::Integer);
+    instr->set_src_reg(2, rs3, RegType::Integer);
+    instr->set_args(IntrAluArgs{0, 0, 0});
   } break;
   case Opcode::EXT2: {
     switch (funct3) {

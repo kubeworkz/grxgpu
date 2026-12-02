@@ -736,6 +736,20 @@ module VX_decode import
                     default:;
                 endcase
             end
+            INST_EXT3: begin
+                // DPX fused integer forms: R4-type, funct3 selects the op.
+                ex_type = EX_ALU;
+                op_type = INST_OP_BITS'(INST_ALU_DPX);
+                op_args.alu.xtype = ALU_TYPE_OTHER;
+                op_args.alu.is_w = 0;
+                op_args.alu.use_PC = 0;
+                op_args.alu.use_imm = 0;
+                op_args.alu.imm20 = {{(20 - INST_DPX_BITS){1'b0}}, INST_DPX_BITS'(funct3)};
+                `USED_IREG (rd);
+                `USED_IREG (rs1);
+                `USED_IREG (rs2);
+                `USED_IREG (rs3);
+            end
             INST_EXT2: begin
                 case (funct3)
                 3'h0: begin // WGATHER: R4-type, funct2=src_lane

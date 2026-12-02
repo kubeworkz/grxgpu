@@ -24,6 +24,14 @@ tests:
     via: script
     run: "make -C hw/unittest/amo_unit run"
     touches: [VX_config.toml, hw/rtl/cache, hw/rtl/VX_gpu_pkg.sv, hw/rtl/libs, hw/unittest/Makefile, hw/unittest/common.mk, hw/unittest/amo_unit]
+  # DPX fused ALU ops (VX_alu_int): the `hw` lane above only builds this bench;
+  # this lane executes it, so a decode or compare-chain change that breaks a
+  # fused op fails CI instead of leaving the assertion unread. touches keeps it
+  # to the ALU path: the exhaustive 8-bit sweep runs in this lane.
+  - id: hw-dpx
+    via: script
+    run: "make -C hw/unittest/dpx_alu run"
+    touches: [VX_config.toml, hw/rtl/VX_gpu_pkg.sv, hw/rtl/core/VX_alu_int.sv, hw/rtl/libs, hw/unittest/Makefile, hw/unittest/common.mk, hw/unittest/dpx_alu]
   - id: hw-fpu
     via: script
     run: "make -C hw/unittest run-fpu"

@@ -28,6 +28,22 @@ AluUnit::AluUnit(const SimContext& ctx, const char* name, Core* core)
 	: FuncUnit<VX_CFG_NUM_ALU_BLOCKS>(ctx, name, core)
 {}
 
+static bool is_dpx_alu(AluType type) {
+	switch (type) {
+	case AluType::MIN3:
+	case AluType::MIN3U:
+	case AluType::MAX3:
+	case AluType::MAX3U:
+	case AluType::ADDMIN:
+	case AluType::ADDMINU:
+	case AluType::ADDMAX:
+	case AluType::ADDMAXU:
+		return true;
+	default:
+		return false;
+	}
+}
+
 uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 	if (std::get_if<AluType>(&trace->op_type)) {
 		auto alu_type = std::get<AluType>(trace->op_type);
@@ -44,6 +60,15 @@ uint32_t AluUnit::latency_of(const instr_trace_t* trace) const {
 		case AluType::XOR:
 		case AluType::AND:
 		case AluType::OR:
+		case AluType::MIN3:
+		case AluType::MIN3U:
+		case AluType::MAX3:
+		case AluType::MAX3U:
+		case AluType::ADDMIN:
+		case AluType::ADDMINU:
+		case AluType::ADDMAX:
+		case AluType::ADDMAXU:
+			return 2;
 		case AluType::CZERO:
 			return 2;
 		default:
@@ -124,7 +149,41 @@ void AluUnit::execute(instr_trace_t* trace) {
 	trace->dst_data.assign(num_threads, reg_data_t{});
 	auto& rd_data = trace->dst_data;
 
-	if (std::get_if<AluType>(&trace->op_type)) {
+	if (std::get_if<AluType>(&trace->op_type) && is_dpx_alu(std::get<AluType>(trace->op_type))) {
+		auto dpx_type = std::get<AluType>(trace->op_type);
+		// Three-source forms. Unsigned compares are masked to XLEN and signed
+		// compares use the sign-extended value, so a 32-bit build does not fold
+		// the upper half of a register into the comparison.
+		const Word xmask = ~Word(0) >> ((VX_CFG_XLEN >= 64) ? 0 : (64 - VX_CFG_XLEN));
+		auto sxlen = [](Word v) -> WordI {
+			return (VX_CFG_XLEN >= 64) ? (WordI)v : (WordI)(int32_t)(uint32_t)v;
+		};
+		auto smin = [](WordI a, WordI b) { return a < b ? a : b; };
+		auto smax = [](WordI a, WordI b) { return a > b ? a : b; };
+		auto umin = [](Word a, Word b) { return a < b ? a : b; };
+		auto umax = [](Word a, Word b) { return a > b ? a : b; };
+		for (uint32_t t = thread_start; t < num_threads; ++t) {
+			if (!tmask.test(t)) continue;
+			Word a = rs1_data[t].u & xmask;
+			Word b = rs2_data[t].u & xmask;
+			Word c = rs3_data[t].u & xmask;
+			Word sum = sext((a + b) & xmask, VX_CFG_XLEN);
+			Word result = 0;
+			switch (dpx_type) {
+			case AluType::MIN3:    result = (Word)smin(smin(sxlen(a), sxlen(b)), sxlen(c)); break;
+			case AluType::MIN3U:   result = umin(umin(a, b), c); break;
+			case AluType::MAX3:    result = (Word)smax(smax(sxlen(a), sxlen(b)), sxlen(c)); break;
+			case AluType::MAX3U:   result = umax(umax(a, b), c); break;
+			case AluType::ADDMIN:  result = (Word)smin(sxlen(sum), sxlen(c)); break;
+			case AluType::ADDMINU: result = umin(sum, c); break;
+			case AluType::ADDMAX:  result = (Word)smax(sxlen(sum), sxlen(c)); break;
+			case AluType::ADDMAXU: result = umax(sum, c); break;
+			default: std::abort();
+			}
+			rd_data[t].i = sext(result, VX_CFG_XLEN);
+		}
+		DT(3, this->name() << " execute: op=" << dpx_type << ", " << *trace);
+	} else if (std::get_if<AluType>(&trace->op_type)) {
 		auto alu_type = std::get<AluType>(trace->op_type);
 		auto aluArgs = std::get<IntrAluArgs>(instrArgs);
 		Word imm = sext<Word>(aluArgs.imm, 32);
