@@ -28,7 +28,9 @@ class Cluster;
 // rides VX_dxa_completion's event FIFO, the txbar transfer, the wctl barrier
 // request register and the bar-unit accumulator update, and one more cycle
 // passes before unlock clears the stall and the scheduler can pick the warp.
-// Crediting the barrier any earlier unblocks a consumer that RTL still holds.
+// Those stages account for six cycles; the remainder is the completion beat's
+// own wait behind the shared LMEM port, and the value is calibrated against the
+// RTL round trip. Crediting any earlier unblocks a consumer RTL still holds.
 static constexpr uint64_t kDxaCompletionLatency = 9;
 
 // Cluster-shared DXA engine. Aggregates DxaReq packets from per-core
