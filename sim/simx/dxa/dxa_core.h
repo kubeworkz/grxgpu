@@ -23,15 +23,24 @@ namespace vortex {
 class Core;
 class Cluster;
 
+// LMEM write beat: the DXA port is DXA_LMEM_WORD_SIZE bytes wide, so a tile
+// drains one beat per cycle and only the last beat carries the completion.
+static constexpr uint32_t kDxaBeatBytes =
+    (VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8) < VX_CFG_MEM_BLOCK_SIZE)
+        ? uint32_t(VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8))
+        : uint32_t(VX_CFG_MEM_BLOCK_SIZE);
+
+// Cycles VX_dxa_setup spends before the first address reaches addr_gen: leave
+// SS_IDLE, step the phase-capture counter through done_at_ctr, then SS_STAGED,
+// promote and the pipeline_start pulse.
+static constexpr uint32_t kDxaSetupStages = 6;
+
 // Cycles from the completion beat at local memory to the barrier credit being
-// visible to a waiting warp. The beat reaches the LMEM bank, then the release
+// visible to a waiting warp: the beat reaches the LMEM bank, then the release
 // rides VX_dxa_completion's event FIFO, the txbar transfer, the wctl barrier
 // request register and the bar-unit accumulator update, and one more cycle
 // passes before unlock clears the stall and the scheduler can pick the warp.
-// Those stages account for six cycles; the remainder is the completion beat's
-// own wait behind the shared LMEM port, and the value is calibrated against the
-// RTL round trip. Crediting any earlier unblocks a consumer RTL still holds.
-static constexpr uint64_t kDxaCompletionLatency = 9;
+static constexpr uint64_t kDxaCompletionStages = 6;
 
 // Cluster-shared DXA engine. Aggregates DxaReq packets from per-core
 // DxaUnits, dispatches to VX_CFG_NUM_DXA_CORES workers, and drives GMEM reads

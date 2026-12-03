@@ -175,7 +175,7 @@ public:
             SimPlatform::instance().schedule(
               [core, decoded](const MemReq& done) {
                 core->barrier_event_release(decoded, done.dxa_notify_bytes);
-              }, req, kDxaCompletionLatency);
+              }, req, kDxaCompletionStages);
           }
         });
       }
