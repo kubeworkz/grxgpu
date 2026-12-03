@@ -28,6 +28,7 @@ static uint32_t    tile_rows   = 16;
 static uint32_t    tile_cols   = 4;
 static uint32_t    src_rows    = 16;
 static uint32_t    src_cols    = 16;
+static uint32_t    use_tx_bytes = 0;
 
 static vx_device_h device     = nullptr;
 static vx_buffer_h src_buffer = nullptr;
@@ -39,17 +40,20 @@ static kernel_arg_t kernel_arg = {};
 
 static void show_usage() {
   std::cout << "Usage: [-k kernel] [-r src_rows] [-c src_cols] "
-               "[-R tile_rows] [-C tile_cols] [-h]\n";
+               "[-R tile_rows] [-C tile_cols] [-b] [-h]\n"
+               "  -b  arm the local barrier with the tile's byte count "
+               "(default: one completion per receiver)\n";
 }
 
 static void parse_args(int argc, char** argv) {
   int c;
-  while ((c = getopt(argc, argv, "r:c:R:C:k:h")) != -1) {
+  while ((c = getopt(argc, argv, "r:c:R:C:k:hb")) != -1) {
     switch (c) {
       case 'r': src_rows  = atoi(optarg); break;
       case 'c': src_cols  = atoi(optarg); break;
       case 'R': tile_rows = atoi(optarg); break;
       case 'C': tile_cols = atoi(optarg); break;
+      case 'b': use_tx_bytes = 1; break;
       case 'k': kernel_file = optarg; break;
       case 'h': show_usage(); exit(0);
       default:  show_usage(); exit(-1);
@@ -105,6 +109,9 @@ int main(int argc, char* argv[]) {
   std::cout << "  block=" << tile_cols << "x1 (single warp), grid="
             << num_recv << "x1, num_recv=" << num_recv << "\n";
   std::cout << "  local_mem=" << local_mem << " bytes\n";
+  std::cout << "  completion: "
+            << (use_tx_bytes ? "byte-counted" : "one event per receiver")
+            << "\n";
 
   RT_CHECK(vx_check_occupancy(device, tile_cols, local_mem));
 
@@ -134,6 +141,7 @@ int main(int argc, char* argv[]) {
   kernel_arg.tile_cols      = tile_cols;
   kernel_arg.src_row_stride = src_cols;
   kernel_arg.num_recv       = num_recv;
+  kernel_arg.use_tx_bytes   = use_tx_bytes;
 
   uint32_t grid_dim[2]  = { num_recv, 1 };
   uint32_t block_dim[2] = { tile_cols, 1 };

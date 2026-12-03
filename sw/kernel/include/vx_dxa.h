@@ -371,12 +371,19 @@ private:
 
 class dxa_multicast_2d {
 public:
+  // expect_bytes arms the receiver's barrier in bytes rather than in
+  // completions, so the consumer unblocks on the tile's last byte.
   dxa_multicast_2d(uint32_t desc_slot, uint32_t num_members,
                    vortex::barrier&       local_bar,
-                   vortex::group_barrier& group_bar)
+                   vortex::group_barrier& group_bar,
+                   uint32_t               expect_bytes = 0)
     : desc_slot_(desc_slot), mask_((1u << num_members) - 1u),
       local_bar_(local_bar), group_bar_(group_bar) {
-    local_bar_.expect_tx(1);
+    if (expect_bytes != 0) {
+      local_bar_.expect_tx_bytes(expect_bytes);
+    } else {
+      local_bar_.expect_tx(1);
+    }
   }
   void sync_and_issue(const void* my_smem_offset,
                       uint32_t coord0, uint32_t coord1) {
