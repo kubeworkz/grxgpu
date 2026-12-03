@@ -23,12 +23,13 @@ namespace vortex {
 class Core;
 class Cluster;
 
-// Cycles between the LMEM write that carries notify_done and the barrier credit
-// becoming visible to a waiting warp. In RTL the release rides
-// VX_dxa_completion's event FIFO, the txbar transfer, the wctl barrier request
-// and the bar-unit accumulator update, then one more cycle for unlock to reach
-// the scheduler; crediting on the write cycle would unblock the consumer early.
-static constexpr uint64_t kDxaCompletionLatency = 5;
+// Cycles from the completion beat at local memory to the barrier credit being
+// visible to a waiting warp. The beat reaches the LMEM bank, then the release
+// rides VX_dxa_completion's event FIFO, the txbar transfer, the wctl barrier
+// request register and the bar-unit accumulator update, and one more cycle
+// passes before unlock clears the stall and the scheduler can pick the warp.
+// Crediting the barrier any earlier unblocks a consumer that RTL still holds.
+static constexpr uint64_t kDxaCompletionLatency = 9;
 
 // Cluster-shared DXA engine. Aggregates DxaReq packets from per-core
 // DxaUnits, dispatches to VX_CFG_NUM_DXA_CORES workers, and drives GMEM reads
