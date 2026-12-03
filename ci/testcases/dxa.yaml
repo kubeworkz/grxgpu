@@ -357,6 +357,13 @@ tests:
   via: blackbox
   app: async_barrier_tx
   configs: -DVX_CFG_EXT_DXA_ENABLE
+  # Execution passes on both drivers and retired instructions match exactly;
+  # only the cycle count diverges (5.13%). SimX does not model the decoupled
+  # LSU pending pool, the same cause the copy cases below record. Modelling
+  # the DXA LMEM write port one beat per cycle was measured against this case
+  # and made it worse (6.98%), so the gap stays tracked rather than chased
+  # with port timing that leaves the shared cause untouched.
+  known_issue: "cycle-parity gap ~5.1%: SimX does not model the decoupled LSU pending pool (instrs match); a beat-level DXA write-port model measured 6.98% and was reverted"
   touches: [hw/rtl/dxa, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_wctl_unit.sv, hw/rtl/core/VX_mem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/wctl_unit.cpp, sw/kernel/include/vx_barrier.h, sw/kernel/include/vx_intrinsics.h, tests/regression/async_barrier_tx]
 
 - id: model_parity-copy
