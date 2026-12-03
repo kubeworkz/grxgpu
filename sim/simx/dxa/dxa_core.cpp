@@ -793,6 +793,11 @@ private:
     // per tile). The barrier, armed with expect_tx(2), releases only after
     // both events — i.e. after BOTH tiles are resident.
     const uint32_t beat_bytes = __builtin_popcountll(byteen);
+    // An empty block write retires an element without moving any bytes, so the
+    // gather would repeat it on every cycle. Fail on the first one.
+    __assert(beat_bytes != 0,
+             "DXA write carried no bytes: core=" << w.req.core->id()
+             << " smem_addr=" << lw.smem_word_addr << " elem=" << e0);
     const uint32_t total_bytes = w.bytes_written + beat_bytes;
     bool is_last_elem   = (ee == num_elems);
     bool is_last_work   = lw.last;
