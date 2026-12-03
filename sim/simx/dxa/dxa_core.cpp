@@ -124,14 +124,9 @@ public:
     // receiver so a multicast replay credits each tile on its own.
     uint32_t                bytes_written = 0;
 
-    // Setup engine: cycles left before the first address is presented.
-    uint32_t                setup_wait = 0;
-
     // smem_wr multicast replay state.
     uint32_t                mc_cta_idx = 0;      // 0..cta_indices.size()
     uint32_t                km_elem_idx = 0;     // 0..km_num_elems (K-major scatter)
-    uint32_t                beat_off = 0;        // bytes of the span already drained
-    uint32_t                span_written = 0;    // bytes credited to the current span
     uint32_t                writes_emitted = 0;  // count for perf
 
     // Fused A+B pair: this worker handles ONE half (0 = A, 1 = B). B's
@@ -165,11 +160,8 @@ public:
       w.issued_order.clear();
       for (auto& s : w.inflight) { s.allocated = false; s.rsp_arrived = false; s.rsp_data.reset(); }
       w.ag_idx = 0;
-      w.setup_wait = 0;
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
-      w.beat_off = 0;
-      w.span_written = 0;
       w.writes_emitted = 0;
       w.is_pair = false;
       w.pair_half = 0;
@@ -387,11 +379,8 @@ private:
     w.ag_idx = 0;
     w.issued_order.clear();
     for (auto& s : w.inflight) { s.allocated = false; s.rsp_arrived = false; s.rsp_data.reset(); }
-    w.setup_wait = kDxaSetupStages;
     w.mc_cta_idx = 0;
     w.km_elem_idx = 0;
-    w.beat_off = 0;
-    w.span_written = 0;
     w.writes_emitted = 0;
     w.is_pair = false;
     w.pair_half = 0;
@@ -452,11 +441,8 @@ private:
     w.ag_idx = 0;
     w.issued_order.clear();
     for (auto& s : w.inflight) { s.allocated = false; s.rsp_arrived = false; s.rsp_data.reset(); }
-    w.setup_wait = kDxaSetupStages;
     w.mc_cta_idx = 0;
     w.km_elem_idx = 0;
-    w.beat_off = 0;
-    w.span_written = 0;
     w.writes_emitted = 0;
     w.is_pair = true;
     w.pair_half = half;
@@ -657,13 +643,6 @@ private:
 
   // ── gmem_req: issue MemReqs with available inflight slots ────────────
   void tick_worker_gmem_req(Worker& w) {
-    // The setup engine decodes the descriptor and walks its phase captures
-    // before addr_gen sees an address; nothing is issued until it promotes.
-    if (w.setup_wait > 0) {
-      --w.setup_wait;
-      return;
-    }
-
     // One AGU step per cycle: advance ag_idx by at most one, issuing at most
     // one GMEM read to this worker's ReqIn port (or one OOB skip). A while-loop
     // here would issue many reads to a single port in one cycle.
@@ -733,12 +712,14 @@ private:
 
     const LineWork& lw = s.work;
 
-    // One cache-line read fans out to its scattered writes. The elements
-    // landing in the same SMEM beat are written TOGETHER in one byte-masked
-    // write, so a scatter drains at the port width rather than one element per
-    // cycle (TMA-style full-bandwidth scatter). Cursors: beat_off walks a
-    // contiguous span beat by beat, km_elem_idx walks the scatter, mc_cta_idx
-    // replays the whole group to each multicast receiver.
+    // One cache-line read fans out to its scattered writes. The K-major
+    // elements landing in the same SMEM block are written TOGETHER in one
+    // byte-masked block write: the per-core LMEM port accepts a full
+    // VX_CFG_MEM_BLOCK_SIZE word per cycle (banked), exactly like the warp
+    // array's transpose — so the engine drains at SMEM bandwidth, not one
+    // element per cycle (TMA-style full-bandwidth scatter). Cursors:
+    // km_elem_idx advances one block per beat; mc_cta_idx replays the whole
+    // group to each multicast receiver.
     const uint32_t num_elems = lw.km_num_elems ? lw.km_num_elems : 1;
     const uint32_t e0        = w.km_elem_idx;
     const uint32_t wlen      = lw.valid_length;
@@ -771,15 +752,9 @@ private:
            + uint64_t(idx) * lw.km_lane_stride + cta_off;
     };
 
-    // One LMEM beat per call: the DXA port is a single bank-parallel word
-    // wide, so a tile drains over several cycles and the completion rides the
-    // last beat. A contiguous span is emitted a beat at a time from beat_off;
-    // a scatter gathers whichever elements land in the same beat.
-    const uint64_t base_byte0 = dest_byte_of(e0) + w.beat_off;
-    const uint64_t beat_base  = base_byte0 & ~uint64_t(kDxaBeatBytes - 1);
-    const uint64_t dword      = base_byte0 & ~uint64_t(kLmemWordSize - 1);
-    const uint32_t beat_room  = uint32_t(kDxaBeatBytes - (base_byte0 - beat_base));
-    const uint32_t doff0      = uint32_t(base_byte0 - dword);
+    // The block targeted this beat = the block of scatter element e0.
+    uint64_t base_byte0 = dest_byte_of(e0);
+    uint64_t dword = base_byte0 & ~uint64_t(kLmemWordSize - 1);
 
     // Build LMEM MemReq with TLM payload.
     MemReq req;
@@ -791,71 +766,38 @@ private:
     uint64_t byteen = 0;
     auto blk = make_mem_block();
     const uint32_t pat = lw.cfill;
-    uint32_t ee = e0;
-    bool span_done = false;
 
-    if (num_elems == 1) {
-      // Contiguous span: this call covers the rest of the current beat.
-      uint32_t nbytes = std::min(wlen - w.beat_off, beat_room);
-      uint64_t emask  = (nbytes >= 64) ? ~uint64_t(0) : ((uint64_t(1) << nbytes) - 1ull);
-      byteen = emask << doff0;
+    // Gather every scatter element that falls in this block into one write.
+    uint32_t ee = e0;
+    for (; ee < num_elems; ++ee) {
+      uint64_t dest_byte = dest_byte_of(ee);
+      if ((dest_byte & ~uint64_t(kLmemWordSize - 1)) != dword) break;
+      uint32_t doff  = uint32_t(dest_byte - dword);
+      uint64_t emask = (wlen >= 64) ? ~uint64_t(0) : ((uint64_t(1) << wlen) - 1ull);
+      byteen |= emask << doff;
       if (s.rsp_data) {
-        std::memcpy(blk->data() + doff0,
-                    s.rsp_data->data() + lw.cl_byte_offset + w.beat_off,
-                    nbytes);
+        std::memcpy(blk->data() + doff,
+                    s.rsp_data->data() + lw.cl_byte_offset + ee * wlen,
+                    wlen);
       } else {
-        for (uint32_t b = 0; b < nbytes; ++b)
-          (*blk)[doff0 + b] = uint8_t((pat >> ((b & 3) * 8)) & 0xff);
+        for (uint32_t b = 0; b < wlen; ++b)
+          (*blk)[doff + b] = uint8_t((pat >> ((b & 3) * 8)) & 0xff);
       }
-      w.beat_off += nbytes;
-      span_done = (w.beat_off >= wlen);
-    } else {
-      // Scatter: gather every element that falls in this beat into one write.
-      for (; ee < num_elems; ++ee) {
-        uint64_t dest_byte = dest_byte_of(ee);
-        if ((dest_byte & ~uint64_t(kDxaBeatBytes - 1)) != beat_base) break;
-        uint32_t doff  = uint32_t(dest_byte - dword);
-        uint64_t emask = (wlen >= 64) ? ~uint64_t(0) : ((uint64_t(1) << wlen) - 1ull);
-        byteen |= emask << doff;
-        if (s.rsp_data) {
-          std::memcpy(blk->data() + doff,
-                      s.rsp_data->data() + lw.cl_byte_offset + ee * wlen,
-                      wlen);
-        } else {
-          for (uint32_t b = 0; b < wlen; ++b)
-            (*blk)[doff + b] = uint8_t((pat >> ((b & 3) * 8)) & 0xff);
-        }
-      }
-      span_done = (ee == num_elems);
     }
     req.byteen = byteen;
     req.data = blk;
 
-    // notify_done on the LAST beat of the transfer — when the drain reached
-    // the end of the last work item's span, per receiver.
+    // notify_done on the LAST block write of the transfer — when the gather
+    // reached the last scatter element of the last work item, per receiver.
     // Fused-pair halves each release: a pair emits two barrier events (one
     // per tile). The barrier, armed with expect_tx(2), releases only after
     // both events — i.e. after BOTH tiles are resident.
-    const uint32_t write_bytes = __builtin_popcountll(byteen);
-    // A beat that carries no bytes leaves both cursors where they were, so the
-    // drain would re-emit it forever. Fail on the first one.
-    __assert(write_bytes != 0,
-             "DXA drain emitted an empty beat: core=" << w.req.core->id()
-             << " smem_addr=" << lw.smem_word_addr
-             << " beat_off=" << w.beat_off);
-    w.span_written += write_bytes;
-    if (span_done) {
-      const uint32_t span_bytes = num_elems * wlen;
-      __assert(w.span_written == span_bytes,
-               "DXA drain wrote " << w.span_written << " bytes of a "
-               << span_bytes << "-byte span: core=" << w.req.core->id()
-               << " smem_addr=" << lw.smem_word_addr);
-      w.span_written = 0;
-    }
-    const uint32_t total_bytes = w.bytes_written + write_bytes;
+    const uint32_t beat_bytes = __builtin_popcountll(byteen);
+    const uint32_t total_bytes = w.bytes_written + beat_bytes;
+    bool is_last_elem   = (ee == num_elems);
     bool is_last_work   = lw.last;
     bool is_last_replay = !w.is_multicast || (w.mc_cta_idx + 1 == w.cta_indices.size());
-    if (is_last_work && span_done && (w.is_multicast || is_last_replay)) {
+    if (is_last_work && is_last_elem && (w.is_multicast || is_last_replay)) {
       req.flags.dxa_notify_done   = 1;
       req.flags.dxa_notify_bar_id = w.req.bar_id + (w.is_multicast ? cta_warp_idx : 0u);
       req.dxa_notify_bytes        = uint16_t(total_bytes);
@@ -866,14 +808,12 @@ private:
     ++w.writes_emitted;
     ++perf_stats_.lmem_writes;
 
-    // Advance the scatter cursor (to the first ungathered element of this
-    // beat); a finished span resets it, then the multicast cursor, then the
-    // slot.
-    if (!span_done) {
+    // Advance scatter cursor (to first ungathered element); then multicast
+    // cursor; then release the slot.
+    if (!is_last_elem) {
       w.km_elem_idx = ee;
     } else {
       w.km_elem_idx = 0;
-      w.beat_off    = 0;
       if (w.is_multicast && (w.mc_cta_idx + 1) < w.cta_indices.size()) {
         ++w.mc_cta_idx;
         w.bytes_written = 0;
@@ -920,11 +860,8 @@ private:
     w.cta_indices.clear();
     w.issued_order.clear();
     w.ag_idx = 0;
-    w.setup_wait = 0;
     w.mc_cta_idx = 0;
     w.km_elem_idx = 0;
-    w.beat_off = 0;
-    w.span_written = 0;
     w.writes_emitted = 0;
     w.bytes_written = 0;
   }
