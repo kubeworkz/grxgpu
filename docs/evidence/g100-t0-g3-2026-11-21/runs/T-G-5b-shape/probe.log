@@ -1,0 +1,7 @@
+%Warning-USERFATAL: /home/ubuntu/vx/probe.sv:9:9: SHAPE NUM_SOCKETS=16 L2_MEM_PORTS=2 L2_NUM_REQS=32 L1_MEM_PORTS=2 L2_SECTOR_SIZE=64 DCACHE_WRITEBACK=0
+                                                : ... note: In instance 'shape_probe'
+    9 |         $fatal(1, "SHAPE NUM_SOCKETS=%0d L2_MEM_PORTS=%0d L2_NUM_REQS=%0d L1_MEM_PORTS=%0d L2_SECTOR_SIZE=%0d DCACHE_WRITEBACK=%0d",
+      |         ^~~~~~
+                    ... For warning description see https://verilator.org/warn/USERFATAL?v=5.054
+                    ... Use "/* verilator lint_off USERFATAL */" and lint_on around source to disable this message.
+%Error: Exiting due to 1 warning(s)

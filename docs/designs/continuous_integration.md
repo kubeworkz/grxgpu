@@ -15,17 +15,18 @@ halves: the **engine** (test cases + pytest harness) and the **workflow** (GitHu
 ## 1. Problem
 
 `ci/regression.sh.in` *was* the core CI engine: ~1400 lines of imperative bash, ~30
-category functions, **401 driver-pinned invocations** in three execution styles —
-326 `./ci/blackbox.sh --driver=<d> …`, 75 `make -C … run-<d>`, and 16 standalone
-`make -C sim/<d>` builds. The driver (`simx`/`rtlsim`/`xrtsim`/`opaesim`) is hard-coded
-into every line. That single fact is the root of every limitation:
+category functions, **415 driver-pinned invocations** in three execution styles —
+326 `./ci/blackbox.sh --driver=<d> …`, 63 `make -C … run-<d>`, and 26 standalone
+`make -C sim/<d>` builds (counted per line, one style per line unless chained). The
+driver (`simx`/`rtlsim`/`xrtsim`/`opaesim`) is hard-coded into every line. That single
+fact is the root of every limitation:
 
 | # | Pathology | Consequence |
 |---|-----------|-------------|
-| P1 | Driver baked into every line | Can't run "simx only" without editing 401 lines — yet `rtlsim` (~168 runs, the Verilator long pole) dominates cost. |
+| P1 | Driver baked into every line | Can't run "simx only" without editing 415 invocations — yet `rtlsim` (197 of them: 168 blackbox, 29 `make run-rtlsim`, the Verilator long pole) dominates cost. |
 | P2 | Three execution styles, no single seam | No one place to filter, time, or report a test. |
 | P3 | Tests are code, not data | Coverage is unqueryable; path-selection must be a hand-kept regex; no per-test report. |
-| P4 | Build/run entangled | A `(driver, CONFIGS)` sim is re-elaborated whenever the config changes between adjacent lines (388 cases span 239 distinct sim builds; e.g. riscv's 11 cases rebuild a sim that 2 builds would cover). |
+| P4 | Build/run entangled | A `(driver, CONFIGS)` sim is re-elaborated whenever the config changes between adjacent lines: 569 cases span 321 distinct sim builds — riscv's 12 cases alone rebuild a sim that 3 builds would cover. |
 | P5 | `CONFIGS` as repeated env prefixes | The documented footgun: app and driver must be built with matching `CONFIGS` or results are silently wrong. |
 | P6 | Category = coarse unit | One function = one CI job = all its drivers + configs, serially. |
 | P7 | No metadata | No `tier`, `needs`, `touches`, `xlen`-applicability per test. |
@@ -159,6 +160,15 @@ markers) carry it.
   runs, but its failure is expected and does not fail CI (an unexpected pass surfaces
   as `XPASS`). Reserve it for triaged, documented breakage.
 
+Every command the runner starts also has a wall-clock budget:
+`--command-timeout` (default 3600 s or `$VX_CI_COMMAND_TIMEOUT`; `0` disables)
+applies separately to the standard run (a blackbox build+run is one command),
+each parity/perf leg, and each fixture clean/build command. It is a per-command
+limit, not a shared case deadline, so a parity/perf case can use up to two
+budgets. On expiry the runner kills the whole process group (POSIX hosts,
+including CI) and reports a normal red failure, so a livelocked simulation
+cannot hold the cell forever.
+
 No `pyproject.toml`/`pytest.ini`: markers register dynamically in `conftest.py`,
 `test_runner.py` is auto-discovered by the `test_` prefix, and the run passes `ci` as the
 path. `blackbox.sh` is untouched; `regression.sh` is reduced to the four host/multi-step
@@ -232,6 +242,35 @@ the threshold only absorbs benign, intended micro-changes.
   `ci/testcases/perf_gate.yaml`; extensions as `perf_gate-*` cases in
   their category files) — one run, its own gate.
 
+#### Regenerating baselines after a change of basis
+
+A baseline is only meaningful against the hardware config it was measured on,
+and `config_hash` covers `app/args/configs/shape` — **not** `VX_config.toml`
+defaults. A default that decides the measured core shape therefore re-bases
+every case that inherits it with no hash mismatch to warn anyone (e.g.
+`VX_CFG_ISSUE_WIDTH` moving `up(NUM_WARPS/16)` → `min(NUM_WARPS,4)`, 1 → 4 at
+the default 4 warps). Every `perf_gate` case pins those knobs, and a deliberate
+basis change follows this checklist:
+
+1. **Re-`configure` before recording.** Cases are loaded from
+   `<build>/ci/testcases/`, a copy `configure` makes; recording from a stale
+   copy computes `config_hash` from the old configs while `perf_baseline`
+   writes into `VORTEX_HOME` (the source tree), so every entry lands stale.
+2. **Record** in the RV32 build tree (the JSON carries `"32"` only):
+   `VX_XLEN=32 python3 -m pytest ci -m perf_gate --update-baselines`.
+   `-k` subsets are safe — the flush merges per category — but the write
+   happens once in `pytest_sessionfinish`, so a killed process writes nothing.
+3. **Review the diff**, expecting nothing else:
+   - one file per touched category, one entry per re-based case;
+   - `configs` gains the pin, `config_hash` and `cycles` change, and `instrs`
+     does **not** (a basis change cannot alter retired instructions);
+   - no reformat churn — the writer is `indent=2, sort_keys=True`, so unrelated
+     churn means the checked-in file was not canonical.
+4. **Prove it green** in assert mode:
+   `VX_XLEN=32 python3 -m pytest ci -m perf_gate`.
+5. **Commit** naming the cause (the default that moved and the pins that freeze
+   it), so the cycle delta is attributable in review.
+
 ---
 
 ## 4. Workflow
@@ -265,7 +304,7 @@ Driver/tier policy by event:
 | workflow_dispatch | (inputs) | (inputs) |
 
 This is the whole point: a push runs `simx` (the cheap, high-signal driver) and defers
-the ~168 `rtlsim` runs to PR-gate/nightly — `--drivers=simx` is now just `-m "simx"`.
+the ~290 `rtlsim` cases to PR-gate/nightly — `--drivers=simx` is now `-m "simx"`.
 
 ### 4.2 `setup-vortex` composite action
 
@@ -289,6 +328,89 @@ abstraction). It stays a separate, minimal workflow that:
 Recommended triggers: weekly **offset** from the host weekly (so a failure is attributable
 to the container, not the code) plus `paths:` on the container-definition files.
 
+### 4.4 `reap` — clear what the concurrency group cannot
+
+`ci-<ref>` and `synth-gate-<ref>` keep one run per ref, but `cancel-in-progress`
+only reaches a run whose jobs do not exist yet. Once a run's jobs are queued
+for a runner, neither the group's cancel nor a plain cancel request removes
+them — §6.1 records both on `46492313239` — so the run keeps its queue
+position. `reap` clears those at the start of every push and pull_request run.
+
+What it clears: every non-terminal run of `ci.yml` and `synth-gate.yml` on the
+same branch that is older than this run by `(created_at, id)`
+(`ci/reap_runs.py:33-44` "The runs of this branch that `own` replaces, oldest
+first."). A run that never materialised a job is selected too — it is
+non-terminal and older, and a plain cancel does conclude a `pending` run.
+
+What it leaves: this run, and any run at this run's `head_sha`. The push and
+pull_request runs of one commit are separate pieces of work — see `pr-coverage`
+— so cancelling either for the other would drop that coverage. The exemption is
+per run, so it holds in both workflows.
+
+Why both workflows: a `Synth Gate` gate job requests the same `ubuntu-22.04`
+label a CI cell requests, so a superseded gate run waits for the same single
+runner. Run `46513154637` (`Synth Gate`, pull_request, head `bf71a424a`) was
+created at 21:06:21Z and its `gate` job queued 31 minutes for that label,
+longer than a CI cell of the same period waited.
+
+Why a hosted runner: a job that clears work waiting for the self-hosted runner
+cannot itself queue for that runner, so `reap` runs on `ubuntu-latest`.
+
+Escalation: each selected run gets a plain cancel and `--grace` 45 s
+(`ci/reap_runs.py:129-130`) to reach `completed`; whatever has not reached it
+is force-cancelled, each run being read again first
+(`ci/reap_runs.py:95-100` "Every run is read at least once", `:162-169`).
+A force-cancel bypasses `always()`, so a reaped run's own `complete` never
+runs. That is the point rather than a cost: `complete` gates only its own run,
+and a reaped run's results are used by nothing.
+
+**Advisory, and deliberately not in `complete`'s `needs`.** The job warns and
+exits 0 on an API error (`ci/reap_runs.py:143-146`), so housekeeping that could
+not be done cannot redden or hold the run it belongs to, and no gate consumes
+its result: the gates run against this commit's tree, and a superseded run is
+stale by definition.
+
+**What the log reports.** The workflows and branch it read, and whether anything
+matched — `no superseded run of ci.yml, synth-gate.yml on <branch>`
+(`ci/reap_runs.py:148-151`); one line per selected run naming its id, workflow,
+event, short SHA and `created_at` (`:153-156`); each selected run's final
+`status/conclusion` read back at the end (`:171-174`); and a warning for a
+cancel that did not register or for a run still non-terminal after its force.
+
+What the first observed run showed. Run `46532171434` (`CI`, push, head
+`623bb3a8b`) was created at 22:57:52Z and its jobs did not materialise until
+23:06:32Z, when `reap`, `checks` and `pr-coverage` appeared together:
+
+| Job | Result | Queued before start | Started (UTC) | Finished (UTC) | Runner |
+|---|---|---|---|---|---|
+| `reap` | success | 2 min 55 s | 23:09:27 | 23:09:38 | `GitHub Actions 1000023685` |
+| `checks` | success | 3 min 53 s | 23:10:25 | 23:10:39 | `GitHub Actions 1000023690` |
+| `pr-coverage` | queued | 8 min 10 s and counting at 23:14:42Z | — | — | none assigned |
+
+So the job ran on a hosted runner and finished in 11 s, while `pr-coverage` of
+the same run was still waiting for a runner: clearing work that waits for
+`ubuntu-16gb-fsn1-1` did not itself wait for it. Its log read
+
+```
+no superseded run of ci.yml, synth-gate.yml on ci/runner-health-retries
+```
+
+at 23:09:37Z — both workflow names, so both were read, and nothing was
+selected because every older run of either workflow on this branch was already
+`completed`. On that run no cancel and no force was issued. The `Synth Gate` run
+of the same push, `46532177805`, had its `gate` on `ubuntu-16gb-fsn1-1` from
+23:05:58Z to 23:06:25Z after an 8 min queue, again on the same single runner.
+
+Not recorded here: how many runs of each workflow were read, or how many were
+skipped by the same-commit exemption; a cancel or a force issued by `reap`, since
+none was needed on the run observed and the escalation is covered only by
+`ci/test_reap_runs.py`; and the outcome of the reap job in the `pull_request`
+run of the same commit, `46532177742`, whose jobs were still `queued` at
+23:14:42Z. Nor does the log name a cause when a run it did not select is
+cancelled by the concurrency group: `46525858321` (`CI`, pull_request, head
+`fb6c845c2`) recorded `completed/cancelled` at 23:09:31Z, six seconds before
+this job reported nothing to cancel, and the run carries no reason.
+
 ---
 
 ## 5. Migration — done
@@ -296,9 +418,11 @@ to the container, not the code) plus `paths:` on the container-definition files.
 The catalog is now the **single source of truth**; `ci/regression.sh.in` no longer
 duplicates any cataloged test. Final shape:
 
-- **25 categories native** in the catalog (`via: blackbox`/`make-run`/`script`), including
-  the host categories `unittest`, `synthesis`, `vector` (self-contained `via: script` that
-  call `make` directly — no `regression.sh`).
+- **29 categories native** in the catalog (`via: blackbox`/`make-run`/`script`), including
+  the host categories `unittest`, `synthesis`, `runtime` and `t0_cluster` (self-contained
+  `via: script` cases that call `make` directly — no `regression.sh`). The other 6 of the
+  35 are the 4 `regression.sh` delegates below and the 2 gate categories (`model_parity`,
+  `perf_gate`), whose check cases run in their own dedicated cells.
 - **MX coverage is first-class:** `tensor_mx` (transcribed from the legacy `tensor_mx()`,
   incl. a `-DTCU_MX_TLS` tensor-level-scale variant) and `tensor_sp_mx` are catalog
   categories. `TCU_MX_TLS` is a **sw/test macro** passed per-case in `configs`, **not** a
@@ -307,9 +431,9 @@ duplicates any cataloged test. Final shape:
   delegating to `./ci/regression.sh --<cat>`. These are genuinely multi-step host flows
   (special builds: `USE_SST=1`/`USE_GEM5=1`, the gem5 ARM matrix, a cupbop download) that
   don't fit the common shape, so `regression.sh.in` is **kept on purpose** — slimmed from
-  ~1400 lines to ~320, holding only those four functions. This is the documented
+  ~1400 lines to ~380, holding only those four functions. This is the documented
   steady state, not a pending deletion.
-- **440 test cases / 31 categories**; `ci/testcase.py lint` + `pytest --collect-only` clean.
+- **569 test cases / 35 categories**; `ci/testcase.py lint` + `pytest --collect-only` clean.
 - Local runs go through `ci/regression.sh` against the **same** catalog CI runs, so
   they can never drift from it: `./ci/regression.sh --all` runs every category for the
   build tree's XLEN, and `./ci/regression.sh --test "<selector>"` runs a slice, where
@@ -329,16 +453,18 @@ FF↔SIMT boundary is the recurring graphics bug surface:
 - **Early-Z** (`graphics`, `gfx_earlyz-*`): `gfx_draw3d` built with
   `-DVX_CFG_RASTER_EARLYZ` — the opt-in occlusion-cull knob (legal only with
   OM+RASTER; off by default → raster byte-identical). Bit-identical to the
-  no-early-Z golden on box@128 / evilskull@32 (simx + rtlsim); evilskull@128
-  carries a tracked 2-px in-flight-write residual (`known_issue`).
+  no-early-Z golden on box@128 / evilskull@32 (simx + rtlsim) and on
+  evilskull@128, whose cull relaxes the depth func reflexively — it drops only
+  strictly-behind fragments — and so matches the ROP-only path.
 - **FF/SW mix + full software emulation** (`vulkan`, `ff-*`): the vortexpipe 3D
   pipeline (`draw3d`) with per-unit drop knobs — `NO_TEX` / `NO_RASTER` / `NO_OM`
   (`tests/vulkan/common.mk`) — sweeps every FF/SW combination
   (`ff-raster-tex-om` … `ff-om-only`, and `ff-all-sw` = whole pipeline in SIMT
   software). vortexpipe routes each dropped unit to the `gfx_*_sw` ABI, validated
-  against the same golden as the all-hardware path. Combos that need SW-TEX or
-  SW-RASTER routing are `known_issue` until vortexpipe wires those stages (the SW
-  ABI already exists).
+  against the same golden as the all-hardware path. The combos that need SW-TEX
+  or SW-RASTER routing are required-pass cases, not `known_issue`: the remaining
+  vortexpipe dependency on those stages is noted in the yaml (the SW ABI already
+  exists).
 - **Ray tracing + hybrid** (`vulkan`): `rt-raytrace` / `rt-rtquery` (VK_KHR_ray_query
   benchmarks on the PRISM RTU), `gfx-rt-rtquery-id` (rasterized fragment shader +
   inline ray query — gfx + RT in one frame), and `gfx-multidraw` (multi-drawcall
@@ -370,3 +496,104 @@ underlying support lands), so aspirational coverage is tracked, not silently abs
   any dev tool. The harness only orchestrates and shells out.
 - **Catalog format: YAML** — list-of-records ergonomics, PyYAML/Actions-native; TOML is
   awkward for record arrays, JSON loses comments.
+
+### 6.1 Measured: a 185-cell PR queue behind one runner (run 46492313239)
+
+Run `46492313239` (`CI`, `pull_request`, head `7d2ed0278`) is a measurement of
+the capacity constraint above, read at 19:45Z on 2026-11-30 while the run still
+reported `queued` (its run-level `updated_at` had not moved since 19:17:21Z).
+
+| Stage | Jobs | Which |
+|---|---|---|
+| scheduled | 192 | the whole `pull_request` matrix for this SHA |
+| completed | 6 | `checks`, `plan`, `setup`, `build (32)`, `build (64)`, and `pr-coverage` (skipped) |
+| in progress | 1 | `tests (config2, rtlsim, 32, 3, 4)`, the only test cell started |
+| queued | 185 | every remaining `tests (*)` cell |
+
+Wall time of the completed jobs:
+
+| Job | Result | Started (UTC) | Finished (UTC) | Wall |
+|---|---|---|---|---|
+| `checks` | success | 19:11:03 | 19:11:15 | 12 s |
+| `plan` | success | 19:11:03 | 19:11:28 | 25 s |
+| `pr-coverage` | skipped | — | — | — |
+| `setup` | success | 19:11:30 | 19:13:16 | 106 s |
+| `build (32)` | success | 19:13:19 | 19:17:02 | 223 s |
+| `build (64)` | success | 19:13:18 | 19:17:20 | 242 s |
+
+The first test cell started at 19:27:48Z, ten minutes after the last build
+finished. Its setup steps (`Set up job`, `Clean workspace`,
+`Run actions/checkout`, `Setup Vortex`, artifact download, `Per-category deps`)
+completed by 19:29:09Z, and `Run cell` was still executing at 19:45Z, 16 minutes
+after it began. At each reading of the run (19:27Z, 19:35Z, 19:45Z) exactly one
+`tests` job was in progress.
+
+All 185 queued jobs are `tests (*)` cells, and all of them request the
+`ubuntu-22.04` label. The repository had one registered runner,
+`ubuntu-16gb-fsn1-1`, `online` and `busy`, whose labels include `ubuntu-22.04`.
+Nothing in the queue was waiting on a label no runner carries; the 185 cells
+were waiting for the one runner, which held a single test cell at a time.
+
+The runner count is a live reading only: `/actions/runners` reports the current
+registry and keeps no history, so this state cannot be re-derived from it. Job
+records survive, though, and three jobs of the earlier run `46456453826` carry
+`runner_name: ubuntu-16gb-fsn1-1`.
+
+The previous run of the same event, `46456453826` (head `ddb9a7211`, 193 jobs),
+was created at 15:58:29Z and cancelled at 19:11:01Z, 3 h 13 min later. The run
+records that it was cancelled and records no cause for it.
+
+The push of `ef4e3e057` at 19:56:53Z, 46 minutes into this run, left the new
+runs with nothing to execute:
+
+| Run | Workflow / event | At 20:20:05Z | Jobs |
+|---|---|---|---|
+| `46500747472` | `CI` / push | `queued` | 2 (`pr-coverage`, `checks`), both queued, neither started |
+| `46500757388` | `Synth Gate` / pull_request | `queued` | 1 (`gate`), queued, not started |
+| `46500757371` | `CI` / pull_request | `pending` | none materialised |
+
+At every reading after the push (20:02Z, 20:06Z, 20:14Z, 20:20Z) no job of
+these three runs had started, so none has a start or finish time to report.
+GitHub stamps `startedAt` when a job is created, so the 19:56:54Z and 19:56:58Z
+values on the queued jobs are queue-entry times, not execution.
+
+Run `46492313239` reported `cancelled` only at 21:28:41Z, after every reading
+below. Before that it reported `status: queued` with `conclusion: null` and an
+unchanged `updated_at` of 19:57:16Z at every reading through 20:20:05Z, while the
+single runner stayed `online` and `busy=true`. Its
+job list was readable, but not at full page size:
+`/actions/runs/46492313239/jobs` with `per_page=100` returned HTTP 502 on each
+attempt between 20:06Z and 20:20Z, while the same endpoint at `per_page=50`
+returned the list, and at `per_page=1` reported `total_count: 193` with its
+first job `completed`. The 502s came from the page size requested, not from
+the run being unreadable.
+
+The run object has no field for a cancellation cause: its key list is identical
+before and after the push, and `conclusion` is the only cancellation signal it
+carries.
+
+Both cancel paths were recorded on this run. A plain cancel was accepted at
+20:38:55Z and again at 21:18:29Z; each request was answered as submitted, and
+each moved `updated_at` alone, to 20:38:56Z and then 21:18:31Z. The run still
+reported `status: queued` with `conclusion: null` at 21:14:01Z, 21:18:51Z,
+21:22:01Z and 21:26:04Z.
+
+Its `complete` job held that state through 21:26:04Z: `queued` with `started_at`
+19:57:16Z, no `completed_at`, and an empty `runner_name`, so no runner was ever
+assigned to it and there was no execution for a cancel to interrupt.
+
+The force-cancel concluded it in one second. Submitted at 21:28:40Z, the run
+reported `status: completed` with `conclusion: cancelled` and `updated_at`
+21:28:41Z, and held that at every reading through 21:30:34Z. The `complete` job
+went with it: `completed` with `conclusion: cancelled` and `completed_at`
+21:28:40Z, still with no `runner_name`, so its 91 minutes from `started_at` to
+`completed_at` are queue time. The run's 193 jobs are then 5 `success`,
+1 `skipped` and 187 `cancelled`, none of them left non-terminal.
+
+Not recorded here: a completion time for the 185 queued cells, a per-cell wall
+time under load, and the state of any job of the three `ef4e3e057` runs,
+because no test cell had finished when this was first read and no job of the
+new runs had started by the last reading. Nor does the run report why the two
+accepted cancels left it `queued`: neither request was answered with anything
+but its acceptance, and the run carries no reason for either and no cause for
+the cancellation it finally recorded.

@@ -269,9 +269,14 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
             .busy               (per_cluster_busy[cluster_id])
         );
     end
+    wire busy_now = kmu_busy | dcr_bus_if.req_valid | (|per_cluster_busy);
     wire busy_r;
-    `BUFFER_EX(busy_r, kmu_busy | dcr_bus_if.req_valid | (|per_cluster_busy), 1'b1, 1, (`VX_CFG_NUM_CLUSTERS > 1));
-    assign busy = busy_r | kmu_busy | dcr_bus_if.req_valid;
+    `BUFFER_EX(busy_r, busy_now, 1'b1, 1, (`VX_CFG_NUM_CLUSTERS > 1));
+    // The register only widens the pulse for edge-sensitive hosts; OR-ing the
+    // live level back in keeps the rise combinational. Delaying the rise
+    // glitches busy low for a cycle while work is already in flight, which a
+    // level-sensitive idle wait reads as completion.
+    assign busy = busy_r | busy_now;
 
 `ifdef PERF_ENABLE
 

@@ -1,0 +1,2 @@
+REV=b7c051951c93d7d6edffaaed3088b7f4043ef03e
+f2b80aec9247810417219c2d90c8a0f12e8aef1a478ba76a9cc003f96a36eb27  /home/ubuntu/vx/incoming/vortex-repo.tar.gz

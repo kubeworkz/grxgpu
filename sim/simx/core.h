@@ -68,6 +68,7 @@ public:
     uint64_t stores = 0;
     uint64_t ifetch_latency = 0;
     uint64_t load_latency = 0;
+    uint64_t fence_cycles = 0;
   };
 
   std::vector<SimChannel<MemReq>> icache_req_out;
@@ -99,7 +100,9 @@ public:
 
   void barrier_event_attach(uint32_t bar_id, uint32_t count = 1);
 
-  void barrier_event_release(uint32_t bar_id);
+  void barrier_event_attach_bytes(uint32_t bar_id, uint32_t bytes);
+
+  void barrier_event_release(uint32_t bar_id, uint32_t bytes = 1);
 
   bool wspawn(uint32_t num_warps, Word nextPC);
 

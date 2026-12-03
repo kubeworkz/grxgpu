@@ -484,6 +484,57 @@ vx_wgather(size_t self_val, size_t v1, size_t v2, size_t v3) {
 } while (0)
 
 //
+// DPX-style fused integer ops
+//
+
+// One R4-type instruction: op (0-7) selects the form, a/b/c are the three
+// sources. min3/max3 reduce three values; addmin/addmax clamp a sum against
+// the third source, i.e. min(a+b, c) / max(a+b, c). The _u forms compare
+// unsigned, the others compare as signed XLEN values.
+#define __VX_DPX3(op, a, b, c) ({                            \
+    size_t __ret;                                            \
+    __asm__ volatile (                                       \
+        ".insn r4 %1, %2, 0, %0, %3, %4, %5"                 \
+        : "=r"(__ret)                                        \
+        : "i"(RISCV_CUSTOM2), "i"(op),                       \
+          "r"((size_t)(a)), "r"((size_t)(b)), "r"((size_t)(c)) \
+    );                                                       \
+    __ret;                                                   \
+})
+
+inline __attribute__((const)) size_t vx_vmin3(size_t a, size_t b, size_t c) {
+    return __VX_DPX3(0, a, b, c);
+}
+
+inline __attribute__((const)) size_t vx_vmin3u(size_t a, size_t b, size_t c) {
+    return __VX_DPX3(1, a, b, c);
+}
+
+inline __attribute__((const)) size_t vx_vmax3(size_t a, size_t b, size_t c) {
+    return __VX_DPX3(2, a, b, c);
+}
+
+inline __attribute__((const)) size_t vx_vmax3u(size_t a, size_t b, size_t c) {
+    return __VX_DPX3(3, a, b, c);
+}
+
+inline __attribute__((const)) size_t vx_vaddmin(size_t a, size_t b, size_t c) {
+    return __VX_DPX3(4, a, b, c);
+}
+
+inline __attribute__((const)) size_t vx_vaddminu(size_t a, size_t b, size_t c) {
+    return __VX_DPX3(5, a, b, c);
+}
+
+inline __attribute__((const)) size_t vx_vaddmax(size_t a, size_t b, size_t c) {
+    return __VX_DPX3(6, a, b, c);
+}
+
+inline __attribute__((const)) size_t vx_vaddmaxu(size_t a, size_t b, size_t c) {
+    return __VX_DPX3(7, a, b, c);
+}
+
+//
 // Asynchronous Barrier extensions
 //
 
@@ -522,6 +573,21 @@ inline void vx_barrier_wait(int barrier_id, int phase) {
 inline void vx_barrier_expect_tx(int barrier_id, int count) {
     int discard;
     int rs2 = count | 0x80000000;
+    __asm__ volatile (
+        ".insn r %1, 6, 0, %0, %2, %3" : "=r"(discard) : "i"(RISCV_CUSTOM0), "r"(barrier_id), "r"(rs2) : "memory"
+    );
+    (void)discard;
+}
+
+// Byte-counted Transaction Expect: same opcode and rd != x0 rule as above,
+// with rs2[31:30] = 2'b11 selecting the byte form and rs2[29:0] carrying the
+// byte count. Use it when the tile size varies: one descriptor shape then
+// works at any size instead of a transfer count the kernel has to predict.
+// num_bytes must be < 2^30 and is bounded in hardware by the completion
+// credit width (BAR_TX_BYTES_W).
+inline void vx_barrier_expect_tx_bytes(int barrier_id, int num_bytes) {
+    int discard;
+    int rs2 = num_bytes | 0xC0000000;
     __asm__ volatile (
         ".insn r %1, 6, 0, %0, %2, %3" : "=r"(discard) : "i"(RISCV_CUSTOM0), "r"(barrier_id), "r"(rs2) : "memory"
     );

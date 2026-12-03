@@ -129,8 +129,13 @@ bool WctlUnit::process(instr_trace_t* trace) {
     if (trace->eop) {
       if (is_tx_expect) {
         // Pre-register pending transaction event(s); does not advance arrival count.
-        uint32_t tx_count = arg2 & 0x7fffffff;
-        core_->barrier_event_attach(bar_id, tx_count);
+        // rs2[31:30] = 2'b11 selects the byte-count form.
+        if (arg2 & 0x40000000) {
+          core_->barrier_event_attach_bytes(bar_id, arg2 & 0x3fffffff);
+        } else {
+          uint32_t tx_count = arg2 & 0x7fffffff;
+          core_->barrier_event_attach(bar_id, tx_count);
+        }
       } else if (trace->wb || is_sync_bar) {
         core_->barrier_arrive(bar_id, arg2, trace->wid, is_sync_bar);
         if (is_sync_bar) {

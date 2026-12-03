@@ -50,6 +50,13 @@ public:
     vx_barrier_expect_tx(bar_id_, count);
   }
 
+  // Declare the bytes a pending transfer will write. The wait releases when
+  // every declared byte has landed, so the tile size does not have to become a
+  // transfer count.
+  void expect_tx_bytes(uint32_t num_bytes) {
+    vx_barrier_expect_tx_bytes(bar_id_, static_cast<int>(num_bytes));
+  }
+
   // Packed barrier id (for passing to DXA issue instructions)
   uint32_t id() const { return bar_id_; }
 
@@ -85,6 +92,11 @@ public:
   // Pre-register `count` pending transaction events on this gbar (per-core).
   void expect_tx(uint32_t count = 1) {
     vx_barrier_expect_tx(bar_id_, count);
+  }
+
+  // Declare the bytes a pending transfer will write (per-core).
+  void expect_tx_bytes(uint32_t num_bytes) {
+    vx_barrier_expect_tx_bytes(bar_id_, static_cast<int>(num_bytes));
   }
 
   // Barrier identifier

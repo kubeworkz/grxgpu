@@ -289,7 +289,11 @@ public:
 
     std::fill(ibuf_inflight_.begin(), ibuf_inflight_.end(), 0);
 
-    perf_stats_ = PerfStats();
+    // minstret/mcycle are architectural CSRs: the RTL clears them only with
+    // the core, so a kernel launch must not wipe them.
+    if (!simobject_->processor()->preserve_perf()) {
+      perf_stats_ = PerfStats();
+    }
   }
 
   void tick() {
@@ -1063,8 +1067,12 @@ void Core::barrier_event_attach(uint32_t bar_id, uint32_t count) {
   impl_->scheduler()->barrier_unit().event_attach(bar_id, count);
 }
 
-void Core::barrier_event_release(uint32_t bar_id) {
-  impl_->scheduler()->barrier_unit().event_release(bar_id);
+void Core::barrier_event_attach_bytes(uint32_t bar_id, uint32_t bytes) {
+  impl_->scheduler()->barrier_unit().event_attach_bytes(bar_id, bytes);
+}
+
+void Core::barrier_event_release(uint32_t bar_id, uint32_t bytes) {
+  impl_->scheduler()->barrier_unit().event_release(bar_id, bytes);
 }
 
 bool Core::wspawn(uint32_t num_warps, Word nextPC) {

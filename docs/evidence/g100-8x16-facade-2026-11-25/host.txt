@@ -1,0 +1,8 @@
+Linux ip-172-31-42-246 7.0.0-1018-aws #19-Ubuntu SMP PREEMPT Tue Nov 10 20:51:01 UTC 2026 aarch64 GNU/Linux
+cores: 16
+ram: 123.5 GiB
+gcc: gcc (conda-forge gcc 16.2.0-7) 16.2.0
+verilator: Verilator 5.054 2026-11-01 rev vUNKNOWN-built20261110-e4c9411
+model: 1723e050596a0d5d2462b6a1da9664d0a18a0bf63ff2b73145491178797a3134  /home/ubuntu/vx/model-trace/librtlsim.so
+driver: 9fc7f1747d2091c2e906f5189bc72746fe454d502bd991b6df99e602f3d91d85  /home/ubuntu/vx/model-trace/libvortex-rtlsim.so
+stamp: b9cb9acae463828e4bfd472ba438eda7dec617399dcca138b0e9e44c834e0f27  /home/ubuntu/vx/model-trace/rtlsim_config.stamp

@@ -33,7 +33,11 @@ __kernel void kernel_main(kernel_arg_t* arg) {
   if (is_loader_warp) {
     // Helper bundles expect_tx + sync_and_issue so the mask <-> expect_tx
     // invariant cannot be violated by hand. Mask = (1<<num_recv) - 1.
-    vortex::dxa_multicast_2d mc(kDescSrc, num_recv, local_bar, group_bar);
+    // In byte mode each receiver unblocks on the last byte of its tile, so a
+    // wrong per-beat byte total in the drain would strand it here.
+    const uint32_t tile_bytes = tile_rows * tile_cols * sizeof(TYPE);
+    vortex::dxa_multicast_2d mc(kDescSrc, num_recv, local_bar, group_bar,
+                                arg->use_tx_bytes ? tile_bytes : 0);
     mc.sync_and_issue(shmem, /*coord0=*/0, /*coord1=*/0);
   }
   // ALL warps of THIS CTA wait for the multicast release to land in LMEM.

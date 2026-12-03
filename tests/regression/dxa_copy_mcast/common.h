@@ -13,6 +13,7 @@ typedef struct {
   uint32_t tile_cols;
   uint32_t src_row_stride;  // elements between source rows (descriptor stride)
   uint32_t num_recv;        // multicast group size (= CTAs sharing the tile)
+  uint32_t use_tx_bytes;    // arm the local bar with the tile's byte count
   uint64_t src_addr;
   uint64_t dst_addr;        // tightly packed: num_recv × tile_rows × tile_cols
 } kernel_arg_t;
