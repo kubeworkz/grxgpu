@@ -359,11 +359,16 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
   # Execution passes on both drivers and retired instructions match exactly;
   # only the cycle count diverges (5.13%). SimX does not model the decoupled
-  # LSU pending pool, the same cause the copy cases below record. Modelling
-  # the DXA LMEM write port one beat per cycle was measured against this case
-  # and made it worse (6.98%), so the gap stays tracked rather than chased
-  # with port timing that leaves the shared cause untouched.
-  known_issue: "cycle-parity gap ~5.1%: SimX does not model the decoupled LSU pending pool (instrs match); a beat-level DXA write-port model measured 6.98% and was reverted"
+  # LSU pending pool, the same cause the copy cases below record. Both attempts
+  # at the DXA write path were reverted: a fixed completion-credit constant left
+  # the gap at 6.98%, and the beat-per-cycle port model that replaced it did
+  # clear this case (454s). The multicast stall that ran alongside it is not
+  # that model's: on the reverted code dxa_copy_mcast-6, sgemm2_dxa_mcast-1/-3
+  # and sgemm_tcu_wg_dxa_mcast each still run to the 90-minute command timeout,
+  # while the same shape without the byte-counted wait (dxa_copy_mcast-5) and
+  # the non-multicast sgemm2_dxa-1 pass in under three minutes. The gap stays
+  # tracked until the shared cause is modelled.
+  known_issue: "cycle-parity gap ~5.1%: SimX does not model the decoupled LSU pending pool (instrs match); a beat-level DXA write-port model closed this one case but was reverted"
   touches: [hw/rtl/dxa, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_wctl_unit.sv, hw/rtl/core/VX_mem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/dxa, sim/simx/barrier_unit.cpp, sim/simx/wctl_unit.cpp, sw/kernel/include/vx_barrier.h, sw/kernel/include/vx_intrinsics.h, tests/regression/async_barrier_tx]
 
 - id: model_parity-copy
