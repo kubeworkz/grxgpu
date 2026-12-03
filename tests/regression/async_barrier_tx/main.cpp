@@ -22,7 +22,13 @@
     exit(-1);                                                   \
   } while (false)
 
-constexpr uint32_t kNumBlocks = 4;
+// One wave is a tile per core, and a single wave is all launch and DXA
+// warm-up: the cycle measurement then says more about dispatch skew than about
+// the byte-credited barrier. Run enough waves that the tile round trip is what
+// dominates the kernel.
+constexpr uint32_t kCores = 4;
+constexpr uint32_t kRounds = 512;
+constexpr uint32_t kNumBlocks = kCores * kRounds;
 constexpr uint32_t kTileElems = TX_TILE_ELEMS;
 constexpr uint32_t kTotalElems = kNumBlocks * kTileElems;
 constexpr uint32_t kTileBytes = kTileElems * sizeof(uint32_t);
