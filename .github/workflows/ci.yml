@@ -29,6 +29,12 @@ on:
       cells:
         description: "comma list of categories (blank = all); used by CI Retry timeout follow-ups"
         default: ""
+      cases:
+        description: "pytest -k expression to narrow each cell (blank = the whole category)"
+        default: ""
+      case_timeout:
+        description: "per-command limit in seconds (blank = the category default)"
+        default: ""
 
 # One pipeline per branch: a new push cancels any in-flight run of the same
 # branch instead of queueing behind it. Prevents a large stale backlog from
@@ -393,7 +399,7 @@ jobs:
     # cap at all). The heavy categories get 5400s so only a genuine hang is cut;
     # the cell timeout above stays the real ceiling.
     env:
-      VX_CI_COMMAND_TIMEOUT: ${{ contains(fromJSON('["vm","regression","config1","config2","dxa","cache"]'), matrix.category) && 5400 || 3600 }}
+      VX_CI_COMMAND_TIMEOUT: ${{ inputs.case_timeout || (contains(fromJSON('["vm","regression","config1","config2","dxa","cache"]'), matrix.category) && 5400 || 3600) }}
     steps:
       # Self-hosted runners share one workspace across jobs and workflows; a
       # previous recursive checkout can leave submodule gitlinks whose gitdirs
@@ -418,6 +424,8 @@ jobs:
             gem5)   sudo bash ./ci/install_dependencies.sh --gem5 ;;
           esac
       - name: Run cell
+        env:
+          CI_CELL_CASES: ${{ inputs.cases }}
         run: |
           cd build${{ matrix.xlen }}
           chmod -R +x .
@@ -442,9 +450,20 @@ jobs:
           if [ -n "${{ matrix.shard }}" ]; then
             EXPR="$EXPR and shard${{ matrix.shard }}of${{ matrix.shards }}"
           fi
+          KFILTER=()
+          if [ -n "${CI_CELL_CASES:-}" ]; then
+            KFILTER=(-k "$CI_CELL_CASES" --maxfail=1)
+          fi
           VX_XLEN=${{ matrix.xlen }} python3 -m pytest ci -m "$EXPR" --strict-markers \
-            -v $EXTRA \
+            -v $EXTRA "${KFILTER[@]}" \
             --junitxml="$GITHUB_WORKSPACE/junit-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}.xml"
+      - name: Dump per-case run logs
+        if: failure()
+        run: |
+          find . -name run.log -print 2>/dev/null | while read -r f; do
+            echo "=== $f (last 400 lines)"
+            tail -n 400 "$f"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:

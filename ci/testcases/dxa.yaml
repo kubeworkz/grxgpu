@@ -148,6 +148,7 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=8
   shape: {clusters: 1, cores: 1, threads: 8}
   args: -r16 -c16 -R16 -C8 -b
+  flags: --debug=3
 - id: dxa_copy_mcast-7
   via: blackbox
   drivers:
@@ -174,6 +175,7 @@ tests:
   - simx
   app: sgemm2_dxa_mcast
   configs: -DVX_CFG_EXT_DXA_ENABLE
+  flags: --debug=3
 - id: sgemm2_dxa_mcast-2
   via: blackbox
   drivers:
