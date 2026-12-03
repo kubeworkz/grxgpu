@@ -131,6 +131,7 @@ public:
     uint32_t                mc_cta_idx = 0;      // 0..cta_indices.size()
     uint32_t                km_elem_idx = 0;     // 0..km_num_elems (K-major scatter)
     uint32_t                beat_off = 0;        // bytes of the span already drained
+    uint32_t                span_written = 0;    // bytes credited to the current span
     uint32_t                writes_emitted = 0;  // count for perf
 
     // Fused A+B pair: this worker handles ONE half (0 = A, 1 = B). B's
@@ -168,6 +169,7 @@ public:
       w.mc_cta_idx = 0;
       w.km_elem_idx = 0;
       w.beat_off = 0;
+      w.span_written = 0;
       w.writes_emitted = 0;
       w.is_pair = false;
       w.pair_half = 0;
@@ -389,6 +391,7 @@ private:
     w.mc_cta_idx = 0;
     w.km_elem_idx = 0;
     w.beat_off = 0;
+    w.span_written = 0;
     w.writes_emitted = 0;
     w.is_pair = false;
     w.pair_half = 0;
@@ -453,6 +456,7 @@ private:
     w.mc_cta_idx = 0;
     w.km_elem_idx = 0;
     w.beat_off = 0;
+    w.span_written = 0;
     w.writes_emitted = 0;
     w.is_pair = true;
     w.pair_half = half;
@@ -833,6 +837,21 @@ private:
     // per tile). The barrier, armed with expect_tx(2), releases only after
     // both events — i.e. after BOTH tiles are resident.
     const uint32_t write_bytes = __builtin_popcountll(byteen);
+    // A beat that carries no bytes leaves both cursors where they were, so the
+    // drain would re-emit it forever. Fail on the first one.
+    __assert(write_bytes != 0,
+             "DXA drain emitted an empty beat: core=" << w.req.core->id()
+             << " smem_addr=" << lw.smem_word_addr
+             << " beat_off=" << w.beat_off);
+    w.span_written += write_bytes;
+    if (span_done) {
+      const uint32_t span_bytes = num_elems * wlen;
+      __assert(w.span_written == span_bytes,
+               "DXA drain wrote " << w.span_written << " bytes of a "
+               << span_bytes << "-byte span: core=" << w.req.core->id()
+               << " smem_addr=" << lw.smem_word_addr);
+      w.span_written = 0;
+    }
     const uint32_t total_bytes = w.bytes_written + write_bytes;
     bool is_last_work   = lw.last;
     bool is_last_replay = !w.is_multicast || (w.mc_cta_idx + 1 == w.cta_indices.size());
@@ -905,6 +924,7 @@ private:
     w.mc_cta_idx = 0;
     w.km_elem_idx = 0;
     w.beat_off = 0;
+    w.span_written = 0;
     w.writes_emitted = 0;
     w.bytes_written = 0;
   }
