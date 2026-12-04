@@ -452,7 +452,7 @@ jobs:
           fi
           KFILTER=()
           if [ -n "${CI_CELL_CASES:-}" ]; then
-            KFILTER=(-k "$CI_CELL_CASES" --maxfail=1)
+            KFILTER=(-k "$CI_CELL_CASES")
           fi
           VX_XLEN=${{ matrix.xlen }} python3 -m pytest ci -m "$EXPR" --strict-markers \
             -v $EXTRA "${KFILTER[@]}" \
@@ -461,8 +461,10 @@ jobs:
         if: failure()
         run: |
           find . -name run.log -print 2>/dev/null | while read -r f; do
-            echo "=== $f (last 400 lines)"
-            tail -n 400 "$f"
+            echo "=== $f (barrier and dxa trace)"
+            grep -E 'Barrier arm|DXA notify|Barrier (arrive|wait)|Resume core|Suspend core' "$f" || true
+            echo "=== $f (last 200 lines)"
+            tail -n 200 "$f"
           done
       - uses: actions/upload-artifact@v4
         if: always()
