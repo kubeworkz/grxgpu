@@ -417,17 +417,19 @@ tests:
 # drain: SimX issues the same 128 SMEM-word writes (one per receiver per word)
 # in 154 cycles and rtlsim presents 128 SMEM words at its 1-word/cycle drain
 # (312 trace units, two per beat), both releasing all 8 receivers on the last
-# word. Sweeping the tile's row count splits what is left: simx-rtlsim is 350
-# cycles at 4 rows and 490 at 16, so ~12 cycles per row and ~303 fixed. The
-# copy loop is dcache-store-fill bound on BOTH legs (SimX repeats a constant
-# 184-cycle period per row; rtlsim's whole epilogue is only 375 cycles
-# shorter), so the lever is the fixed part: SimX puts the DXA request ~120
-# cycles later (launch and group-barrier rendezvous) and resumes the warps
-# ~180 cycles later after the release.
+# word. Tracing launch, the group barrier and the DXA request on both legs
+# splits the rest to the cycle (rtlsim's PERF count starts ~71 cycles into its
+# $time): SimX is +71 to the barrier release, +125 from there to the DXA issue,
+# 10 cycles FASTER through the transfer, +4 from completion to the first loop
+# load (286 against 282, so the wake is not a gap at all), +12 on every
+# copy-loop row (a constant 184 against rtlsim's 172: +185 over 15 rows) and
+# +115 in the tail after the last store. What remains is SimX's issue cadence
+# over the same 2005 instructions -- IPC 0.462 against 0.520 -- and no missing
+# structure at any of those points.
 - id: model_parity-copy-mcast-credit
   check: model_parity
   shape: {clusters: 1, cores: 1, threads: 8}
-  known_issue: "cycle-parity gap ~12.7%: the drain already matches (128 words, ~155 cycles both legs); a row sweep measures ~120 cycles lost before the transfer issues, ~180 after the release and ~12 per copy-loop row, whose dcache-store fills both legs pay (instrs match)"
+  known_issue: "cycle-parity gap ~12.7%: the drain matches (128 words, ~155 cycles both legs) and the wake after completion costs 4 cycles, not ~180; the residual is issue cadence -- +125 between the barrier release and the DXA issue, +12 per copy-loop row (184 against 172) and +115 in the tail (same 2005 instrs, IPC 0.462 against 0.520)"
   via: blackbox
   app: dxa_copy_mcast
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=8
