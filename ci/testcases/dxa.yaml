@@ -374,11 +374,10 @@ tests:
 - id: model_parity-copy
   check: model_parity
   shape: {clusters: 1, cores: 4}
-  # Execution passes on both drivers and retired instructions match exactly;
-  # only the cycle counts diverge (~9%). SimX does not yet model the decoupled
-  # LSU pending pool, so it under-counts DXA copy issue latency. Parity
-  # divergence only; pending SimX timing alignment.
-  known_issue: "cycle-parity gap ~9%: SimX does not model the decoupled LSU pending pool (instrs match)"
+  # Both legs sit inside the 5% default, so this carries no known_issue: the
+  # ~9% it recorded was measured against an older SimX/RTL pair and no longer
+  # reproduces. Confirmed the same pass before and after the multicast credit
+  # change, which does not touch this single-receiver copy.
   via: blackbox
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE
@@ -406,6 +405,22 @@ tests:
   via: blackbox
   app: dxa_copy_mcast
   configs: -DVX_CFG_EXT_DXA_ENABLE
+# Byte-counted twin of the multicast copy: each receiver's local barrier is
+# armed with its own 512-byte tile, so the drain has to credit every receiver
+# its tile. On SimX this pins the per-receiver credit — with the tile credited
+# to the last replay only, the other receivers never release and the case times
+# out. rtlsim cannot pass it yet: VX_dxa_smem_wr holds one transfer-wide byte
+# accumulator and clears it on each receiver's last drain beat, which for every
+# receiver is the same final replay word, so the first one is credited the
+# whole replay against its 512-byte arm and VX_bar_unit's release assert fires.
+- id: model_parity-copy-mcast-credit
+  check: model_parity
+  shape: {clusters: 1, cores: 1, threads: 8}
+  known_issue: "rtlsim over-credits a byte-counted multicast: the DXA write port holds one transfer-wide byte accumulator, so the first receiver of the final replay word is credited the whole replay against its 512-byte arm (VX_bar_unit release assert); SimX credits each receiver and completes"
+  via: blackbox
+  app: dxa_copy_mcast
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=8
+  args: -r16 -c16 -R16 -C8 -b
 - id: perf_gate-copy-mcast
   check: perf_gate
   via: blackbox
