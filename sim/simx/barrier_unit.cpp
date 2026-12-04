@@ -131,6 +131,9 @@ void BarrierUnit::event_attach(uint32_t bar_id, uint32_t count) {
   auto& barrier = barriers_.at(bar_index);
   assert(!barrier.is_bytes);
   barrier.events += count;
+  DT(3, "Barrier arm: core=" << core_->id()
+         << " bar=0x" << std::hex << bar_id << std::dec
+         << " mode=events count=" << count << " armed=" << barrier.events);
 }
 
 void BarrierUnit::event_attach_bytes(uint32_t bar_id, uint32_t bytes) {
@@ -139,6 +142,9 @@ void BarrierUnit::event_attach_bytes(uint32_t bar_id, uint32_t bytes) {
   assert(barrier.events == 0 || barrier.is_bytes);
   barrier.is_bytes = true;
   barrier.events += bytes;
+  DT(3, "Barrier arm: core=" << core_->id()
+         << " bar=0x" << std::hex << bar_id << std::dec
+         << " mode=bytes count=" << bytes << " armed=" << barrier.events);
 }
 
 void BarrierUnit::event_release(uint32_t bar_id, uint32_t bytes) {
