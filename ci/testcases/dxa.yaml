@@ -413,17 +413,21 @@ tests:
 # replay slot), so rtlsim retires the same 2005 instructions, delivers every
 # receiver's tile (dxa_copy_mcast-7 is the rtlsim-only twin of this run) and no
 # longer trips VX_bar_unit's release assert. What is left is the SimX/RTL cycle
-# gap, 4344 against 3854 cycles. A timed probe of both legs puts it outside
-# the drain: SimX issues the same 128 SMEM-word writes (one per receiver per
-# word) in 154 cycles, and rtlsim presents 128 SMEM words at its 1-word/cycle
-# drain (312 trace units, two per beat), each releasing all 8 receivers on the
-# last word. SimX instead reaches the transfer ~115 cycles later (launch and
-# group-barrier rendezvous) and spends ~375 cycles more on the post-barrier
-# store-back, the decoupled LSU pending pool the sibling copy cases record.
+# gap, 4344 against 3854 cycles. Timed probes of both legs put it outside the
+# drain: SimX issues the same 128 SMEM-word writes (one per receiver per word)
+# in 154 cycles and rtlsim presents 128 SMEM words at its 1-word/cycle drain
+# (312 trace units, two per beat), both releasing all 8 receivers on the last
+# word. Sweeping the tile's row count splits what is left: simx-rtlsim is 350
+# cycles at 4 rows and 490 at 16, so ~12 cycles per row and ~303 fixed. The
+# copy loop is dcache-store-fill bound on BOTH legs (SimX repeats a constant
+# 184-cycle period per row; rtlsim's whole epilogue is only 375 cycles
+# shorter), so the lever is the fixed part: SimX puts the DXA request ~120
+# cycles later (launch and group-barrier rendezvous) and resumes the warps
+# ~180 cycles later after the release.
 - id: model_parity-copy-mcast-credit
   check: model_parity
   shape: {clusters: 1, cores: 1, threads: 8}
-  known_issue: "cycle-parity gap ~12.7%: the multicast drain already matches (128 words, ~155 cycles on both legs); SimX is ~115 cycles later to issue the transfer and ~375 slower on the store-back (instrs match)"
+  known_issue: "cycle-parity gap ~12.7%: the drain already matches (128 words, ~155 cycles both legs); a row sweep measures ~120 cycles lost before the transfer issues, ~180 after the release and ~12 per copy-loop row, whose dcache-store fills both legs pay (instrs match)"
   via: blackbox
   app: dxa_copy_mcast
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=8
