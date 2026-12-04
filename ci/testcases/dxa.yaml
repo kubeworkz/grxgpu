@@ -409,14 +409,15 @@ tests:
 # armed with its own 512-byte tile, so the drain has to credit every receiver
 # its tile. On SimX this pins the per-receiver credit — with the tile credited
 # to the last replay only, the other receivers never release and the case times
-# out. rtlsim cannot pass it yet: VX_dxa_smem_wr holds one transfer-wide byte
-# accumulator and clears it on each receiver's last drain beat, which for every
-# receiver is the same final replay word, so the first one is credited the
-# whole replay against its 512-byte arm and VX_bar_unit's release assert fires.
+# out. VX_dxa_smem_wr now accumulates the credit per receiver (one entry per
+# replay slot), so rtlsim retires the same 2005 instructions, delivers every
+# receiver's tile (dxa_copy_mcast-7 is the rtlsim-only twin of this run) and no
+# longer trips VX_bar_unit's release assert. What is left is the SimX/RTL cycle
+# gap, 4344 against 3854 cycles, that this file tracks for the other DXA cases.
 - id: model_parity-copy-mcast-credit
   check: model_parity
   shape: {clusters: 1, cores: 1, threads: 8}
-  known_issue: "rtlsim over-credits a byte-counted multicast: the DXA write port holds one transfer-wide byte accumulator, so the first receiver of the final replay word is credited the whole replay against its 512-byte arm (VX_bar_unit release assert); SimX credits each receiver and completes"
+  known_issue: "cycle-parity gap ~12.7%: SimX timing lags the RTL's per-receiver multicast drain (instrs match, every receiver's tile correct)"
   via: blackbox
   app: dxa_copy_mcast
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=8
