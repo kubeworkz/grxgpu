@@ -806,6 +806,22 @@ private:
       req.flags.dxa_notify_done   = 1;
       req.flags.dxa_notify_bar_id = w.req.bar_id + (w.is_multicast ? cta_warp_idx : 0u);
       req.dxa_notify_bytes        = uint16_t(total_bytes);
+      // Probe: what each receiver's barrier is actually credited with.
+      // Compare against the bytes the kernel armed via expect_tx_bytes().
+      DT(3, "DXA notify: core=" << w.req.core->id()
+             << " bar=0x" << std::hex << req.flags.dxa_notify_bar_id << std::dec
+             << " bytes=" << total_bytes
+             << " cta=" << (w.is_multicast ? cta_warp_idx : 0u)
+             << " last_work=" << is_last_work << " last_elem=" << is_last_elem);
+    } else if (is_last_work && is_last_elem) {
+      // Multicast replay that is not the final cta: this receiver writes
+      // bytes but sends no notify, so its byte-counted bar is never credited.
+      DT(3, "DXA notify suppressed: core=" << w.req.core->id()
+             << " bar=0x" << std::hex
+             << (w.req.bar_id + (w.is_multicast ? cta_warp_idx : 0u)) << std::dec
+             << " bytes=" << total_bytes
+             << " cta=" << (w.is_multicast ? cta_warp_idx : 0u)
+             << " (non-final replay: no notify)");
     }
 
     lmem_ch.send(req);
