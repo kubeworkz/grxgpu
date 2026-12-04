@@ -326,14 +326,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     end
     wire [SMEM_WORD_SIZE-1:0] fb_word_byteen = scatter ? km_byteen : rm_byteen;
 
-    // Completion credit for this beat. tx_bytes_r holds the bytes already
-    // committed for the current receiver; the beat being presented must be
-    // added combinationally because its own fire has not happened yet. The
-    // counter is cleared on each receiver's last beat, so a multicast replay
-    // credits receiver N with receiver N's tile only.
+    // Bytes this beat commits to its receiver's barrier.
     wire [7:0] beat_bytes = popcount_bytes(fb_word_byteen);
-    reg [BAR_TX_BYTES_W-1:0] tx_bytes_r;
-    wire [BAR_TX_BYTES_W:0] tx_bytes_total = {1'b0, tx_bytes_r} + {1'b0, BAR_TX_BYTES_W'(beat_bytes)};
 
     // ════════════════════════════════════════════════════════════════════
     // sw-channel accept + load scheduling
@@ -727,6 +721,20 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // && req_ready, so qualifying with req_ready here is redundant.
     wire smem_wr_attr_last = active_notify_smem_done && (
         is_multicast ? (mc_write_valid && is_last_drain) : smem_wr_last_pkt);
+
+    // Per-receiver completion credit. A multicast word is replayed to every
+    // receiver, so one receiver's tile arrives one beat per word across the
+    // whole transfer. A single transfer-wide accumulator would hand every
+    // earlier word's bytes to the last replay word, crediting the first
+    // receiver of that word with the whole transfer. Keep one accumulator per
+    // receiver: the beat being presented is added combinationally (its own
+    // fire has not happened yet) and charged to the receiver that owns it.
+    // replay_next_idx_r is the same index smem_wr_attr_bar selects below, and
+    // stays 0 when there is no multicast.
+    reg [BAR_TX_BYTES_W-1:0] tx_bytes_r [`VX_CFG_NUM_WARPS];
+    integer                  tx_bank_i;
+    wire [BAR_TX_BYTES_W-1:0] tx_bytes_cur = tx_bytes_r[replay_next_idx_r];
+    wire [BAR_TX_BYTES_W:0] tx_bytes_total = {1'b0, tx_bytes_cur} + {1'b0, BAR_TX_BYTES_W'(beat_bytes)};
     wire [BAR_ADDR_W-1:0] smem_wr_attr_bar = is_multicast
         ? BAR_ADDR_W'(active_bar_addr + (BAR_ADDR_W'(replay_next_idx) << NB_BITS))
         : active_bar_addr;
@@ -766,9 +774,11 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     always @(posedge clk) begin
         if (reset || transfer_start) begin
-            tx_bytes_r <= '0;
+            for (tx_bank_i = 0; tx_bank_i < `VX_CFG_NUM_WARPS; ++tx_bank_i)
+                tx_bytes_r[tx_bank_i] <= '0;
         end else if (smem_req_fire) begin
-            tx_bytes_r <= smem_wr_attr_last ? '0 : (tx_bytes_r + BAR_TX_BYTES_W'(beat_bytes));
+            tx_bytes_r[replay_next_idx_r] <= smem_wr_attr_last
+                ? '0 : (tx_bytes_r[replay_next_idx_r] + BAR_TX_BYTES_W'(beat_bytes));
         end
     end
 
