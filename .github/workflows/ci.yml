@@ -458,7 +458,7 @@ jobs:
             -v $EXTRA "${KFILTER[@]}" \
             --junitxml="$GITHUB_WORKSPACE/junit-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}.xml"
       - name: Dump per-case run logs
-        if: failure()
+        if: always()
         run: |
           find . -name run.log -print 2>/dev/null | while read -r f; do
             echo "=== $f (barrier and dxa trace)"
