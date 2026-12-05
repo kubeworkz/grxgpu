@@ -455,7 +455,7 @@ jobs:
             KFILTER=(-k "$CI_CELL_CASES")
           fi
           VX_XLEN=${{ matrix.xlen }} python3 -m pytest ci -m "$EXPR" --strict-markers \
-            -v -s $EXTRA "${KFILTER[@]}" \r
+            -v -s $EXTRA "${KFILTER[@]}" \
             --junitxml="$GITHUB_WORKSPACE/junit-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}.xml"
       - uses: actions/upload-artifact@v4
         if: always()
