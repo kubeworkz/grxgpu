@@ -729,6 +729,18 @@ public:
           // scheduler observes it next cycle.
           if (trace->eop && trace->resume_warp) {
             scheduler_->resume(trace->wid);
+            // The result is final once the unit hands the trace off, so
+            // publish it and drop the destination reservation here as well
+            // as the warp release: holding both until the arbiter drains
+            // parks every warp that reads that register behind traces it
+            // has nothing to do with.
+            if (trace->wb) {
+              operands_.at(iw)->writeback(trace);
+              if (scoreboard_->commit_packet(trace)) {
+                scoreboard_->release(trace);
+              }
+              trace->wb = 0;
+            }
           }
           fu_out.pop();
         }
