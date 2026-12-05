@@ -434,7 +434,7 @@ jobs:
           # from being lost when the cell outruns its time cap.
           EXTRA=""
           case "${{ matrix.category }}" in
-            model_parity|perf_gate) EXTRA="--maxfail=1" ;;
+            model_parity|perf_gate) EXTRA="" ;;
             *) EXPR="$EXPR and not model_parity and not perf_gate" ;;
           esac
           # Sharded categories select their slice via the shardXofY marker
@@ -443,7 +443,7 @@ jobs:
             EXPR="$EXPR and shard${{ matrix.shard }}of${{ matrix.shards }}"
           fi
           VX_XLEN=${{ matrix.xlen }} python3 -m pytest ci -m "$EXPR" --strict-markers \
-            -v $EXTRA \
+            -v -s $EXTRA \
             --junitxml="$GITHUB_WORKSPACE/junit-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}.xml"
       - uses: actions/upload-artifact@v4
         if: always()

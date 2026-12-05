@@ -734,7 +734,8 @@ public:
             // as the warp release: holding both until the arbiter drains
             // parks every warp that reads that register behind traces it
             // has nothing to do with.
-            if (trace->wb) {
+            // Multi-packet traces settle per commit: their peers may still
+            if (trace->wb && trace->num_pkts == 1) {
               operands_.at(iw)->writeback(trace);
               if (scoreboard_->commit_packet(trace)) {
                 scoreboard_->release(trace);
