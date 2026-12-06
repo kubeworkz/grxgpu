@@ -286,6 +286,7 @@ public:
 
     pending_instrs_.clear();
     pending_ifetches_ = 0;
+    busy_buf_ = true;
 
     std::fill(ibuf_inflight_.begin(), ibuf_inflight_.end(), 0);
 
@@ -304,7 +305,18 @@ public:
     this->fetch();
     this->schedule();
 
-    ++perf_stats_.cycles;
+    // MCYCLE mirrors VX_scheduler's `busy`, not raw elapsed time. The RTL
+    // counter advances only while a warp is active, a fetch or issued
+    // instruction is still in flight, or the CTA dispatcher is working; the
+    // one-cycle widening register keeps a falling edge visible for
+    // level-sensitive hosts (VX_scheduler.sv busy_buf). Host-side work that
+    // runs with the core idle -- notably the post-kernel cache flush -- is
+    // therefore outside the count on both models.
+    const bool busy_now = this->running() || (pending_ifetches_ != 0);
+    if (busy_now || busy_buf_) {
+      ++perf_stats_.cycles;
+    }
+    busy_buf_ = busy_now;
     DPN(2, std::flush);
   }
 
@@ -977,6 +989,8 @@ private:
   std::list<instr_trace_t*, PoolAllocator<instr_trace_t*, 64>> pending_instrs_;
 
   uint64_t pending_ifetches_;
+  // Registered widening of the busy level, cf. VX_scheduler.sv busy_buf.
+  bool busy_buf_ = true;
 
   mutable PerfStats perf_stats_;
 

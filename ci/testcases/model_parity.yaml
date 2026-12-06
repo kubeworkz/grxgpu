@@ -27,6 +27,11 @@
 #     via: blackbox
 #     app: my_app
 #     tolerance: 0.10        # this case's cycle gap may reach 10%
+# A case whose subject is the cycle counter itself can pin either leg exactly:
+# `cycles:` (SimX) and `rtl_cycles:` (rtlsim). A pin replaces the gap check
+# (exact identity beats any tolerance) and may not be combined with `tolerance:`.
+# Pin both legs when the gap check is skipped, so neither side loses coverage.
+# See docs/designs/continuous_integration.md §3.3.
 category: model_parity
 defaults:
   # 32-bit only: the SimX timing model is validated against RV32 rtlsim; RV64

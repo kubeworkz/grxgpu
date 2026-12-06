@@ -67,6 +67,16 @@ class Spec:
         self.app = entry.get("app", "")
         self.args = entry.get("args", "")
         self.expected_instrs = entry.get("instrs")
+        # Optional exact pin on the SimX leg's cycle count. SimX is
+        # deterministic, so a pinned count is a stable identity: it lets a case
+        # gate a timing-model behaviour itself (e.g. a counter that must stop
+        # counting while idle) instead of only comparing a gap ratio, where a
+        # tracked xfail or a loose tolerance would hide the change.
+        self.expected_cycles = entry.get("cycles")
+        # Optional exact pin on the rtlsim leg. A pinned-cycles case skips the
+        # gap check, so without this nothing would notice the RTL leg moving at
+        # that shape; pinning it keeps the two models in lockstep explicitly.
+        self.expected_rtl_cycles = entry.get("rtl_cycles")
         # Verbatim extra blackbox flags the structured fields don't model
         # (e.g. --debug=3 --perf=6 --scope --nohup --log=...).
         self.flags = entry.get("flags", "")
@@ -113,6 +123,13 @@ class Spec:
             self.xlens = [32]
         self.tolerance = float(entry.get("tolerance",
                                          defaults.get("tolerance", DEFAULT_PARITY_TOLERANCE)))
+        # A `cycles:` / `rtl_cycles:` pin replaces the gap check with an exact
+        # identity, so a case may not also state a gap tolerance: two answers to
+        # "did this pass" is how a residual gets papered over. cmd_lint rejects
+        # it.
+        self.tolerance_conflict = (("tolerance" in entry)
+                                   and (self.expected_cycles is not None
+                                        or self.expected_rtl_cycles is not None))
         self.authored_drivers = ("driver" in entry) or ("drivers" in entry)
         # make-run / script fields
         self.dir = entry.get("dir", "")
@@ -609,6 +626,14 @@ def cmd_lint(args):
                               "(the runner drives simx and rtlsim)".format(c.id))
             if not (0.0 < c.tolerance < 1.0):
                 errors.append("{}: tolerance must be in (0, 1)".format(c.id))
+            if c.tolerance_conflict:
+                errors.append("{}: 'cycles:'/'rtl_cycles:' pin the legs "
+                              "exactly; drop 'tolerance:' (the pin replaces "
+                              "the gap check)".format(c.id))
+            if (c.expected_cycles is None) != (c.expected_rtl_cycles is None):
+                errors.append("{}: pin both legs ('cycles:' and 'rtl_cycles:') "
+                              "or neither -- a pinned case skips the gap check, "
+                              "so a single pin leaves one side unasserted".format(c.id))
     if errors:
         for e in errors:
             sys.stderr.write("LINT ERROR: " + e + "\n")

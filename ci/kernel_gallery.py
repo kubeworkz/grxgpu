@@ -138,7 +138,11 @@ def main():
             "seconds": secs, "instrs": instrs, "cycles": cycles, "ipc": ipc,
             "cores": [{"core": int(c), "instrs": int(i), "cycles": int(cy), "ipc": float(p)}
                       for c, i, cy, p in cores],
-            "check": case.check, "tolerance": case.tolerance if case.check == "model_parity" else None,
+            "check": case.check,
+            "tolerance": (case.tolerance
+                          if case.expected_cycles is None
+                          and case.expected_rtl_cycles is None else None)
+                         if case.check == "model_parity" else None,
             "known_issue": case.known_issue,
             "log": "logs/{}.log".format(name), "sources": sources,
         })

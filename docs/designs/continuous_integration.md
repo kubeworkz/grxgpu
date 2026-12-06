@@ -191,7 +191,19 @@ RTL) and compares the runtime's final `PERF: instrs=…, cycles=…` summary:
 
 - **instrs must match exactly** — both drivers are deterministic ISA-level
   executions, so any delta is functional divergence, not a timing gap;
-- **cycles must agree within `tolerance`** (default 5%, per-case override).
+- **cycles must agree within `tolerance`** (default 5%, per-case override);
+- optionally, `cycles:` / `rtl_cycles:` **pin a leg exactly and replace the gap
+  check**: `cycles` pins the SimX leg, `rtl_cycles` the rtlsim leg. Both models
+  are deterministic, so a count is a stable identity and a stricter assertion
+  than any tolerance. Use them when the behaviour under test *is* the cycle
+  counter — removing the model change then fails the pin, even though the case's
+  unrelated residual gap could never meet 5% (which is precisely why widening
+  that tolerance is not an option). Pin **both** legs whenever the case skips
+  the gap, or one side loses its cycle coverage. A pinned case may not also set
+  `tolerance:` (lint rejects it), and its measured gap is still printed on the
+  `PARITY:` line next to the gap its pins imply (and a failed pin reports the
+  resulting gap too), so a pin movement shows the divergence trend rather than
+  only the new count. `instrs:` pins the retired count the same way.
 
 Every case also prints a `PARITY:` line with both counts and the measured gap, so
 green runs still leave a trend trail in the logs. The general-pipeline matrix

@@ -50,14 +50,33 @@ def _run_one(case, xlen, driver, command_timeout=None):
     return int(instrs), int(cycles)
 
 
+def _gap_pct(simx_cycles, rtl_cycles):
+    return abs(rtl_cycles - simx_cycles) / float(rtl_cycles)
+
+
 def _model_parity(case, xlen, command_timeout=None):
     simx_instrs, simx_cycles = _run_one(case, xlen, "simx", command_timeout)
     rtl_instrs, rtl_cycles = _run_one(case, xlen, "rtlsim", command_timeout)
-    gap = abs(rtl_cycles - simx_cycles) / float(rtl_cycles)
+    gap = _gap_pct(simx_cycles, rtl_cycles)
+    # The gap the pins imply, so a run that moves a pin reports the divergence
+    # trend (pinned vs resulting) instead of only the new count.
+    pinned_gap = (_gap_pct(int(case.expected_cycles), int(case.expected_rtl_cycles))
+                  if case.expected_cycles is not None
+                  and case.expected_rtl_cycles is not None else None)
+    trend = "" if pinned_gap is None else ", pinned gap={:.2%}".format(pinned_gap)
+    # A `cycles:` / `rtl_cycles:` pin is an exact identity and therefore stricter
+    # than any gap tolerance; a pinned case asserts its pins and skips the gap
+    # check, because the two would otherwise disagree (an unrelated residual can
+    # sit far outside the default 5% while the counters themselves are exactly
+    # right).
+    pins = ["simx={}".format(case.expected_cycles)] if case.expected_cycles is not None else []
+    if case.expected_rtl_cycles is not None:
+        pins.append("rtlsim={}".format(case.expected_rtl_cycles))
     print("PARITY: {}: instrs simx={} rtlsim={}, cycles simx={} rtlsim={}, "
-          "gap={:.2%} (tolerance {:.0%})".format(
-              case.id, simx_instrs, rtl_instrs, simx_cycles, rtl_cycles,
-              gap, case.tolerance))
+          "gap={:.2%} ({}{})".format(
+              case.id, simx_instrs, rtl_instrs, simx_cycles, rtl_cycles, gap,
+              "pinned " + ", ".join(pins) if pins
+              else "tolerance {:.0%}".format(case.tolerance), trend))
     assert simx_instrs == rtl_instrs, \
         "{}: retired-instruction mismatch (simx={}, rtlsim={}) — functional " \
         "divergence, not a timing gap".format(case.id, simx_instrs, rtl_instrs)
@@ -65,9 +84,29 @@ def _model_parity(case, xlen, command_timeout=None):
         assert int(case.expected_instrs) == rtl_instrs, (
             "{}: retired-instruction count changed (expected {}, simx={}, "
             "rtlsim={})".format(case.id, case.expected_instrs, simx_instrs, rtl_instrs))
-    assert gap <= case.tolerance, \
-        "{}: cycle gap {:.2%} exceeds tolerance {:.0%} (simx={}, rtlsim={})".format(
-            case.id, gap, case.tolerance, simx_cycles, rtl_cycles)
+    # Optional exact pin on the SimX leg (deterministic): a case that gates a
+    # timing-model behaviour asserts the count it produces instead of the gap,
+    # so removing that behaviour fails here rather than moving a ratio.
+    if case.expected_cycles is not None:
+        assert int(case.expected_cycles) == simx_cycles, (
+            "{}: SimX cycle count moved (pinned {}, now {}) — gap becomes "
+            "{:.2%}{}; if the timing model changed on purpose, update the pin "
+            "with the model change (rtlsim={})".format(
+                case.id, case.expected_cycles, simx_cycles, gap,
+                " (pinned {:.2%})".format(pinned_gap)
+                if pinned_gap is not None else "", rtl_cycles))
+    if case.expected_rtl_cycles is not None:
+        assert int(case.expected_rtl_cycles) == rtl_cycles, (
+            "{}: rtlsim cycle count moved (pinned {}, now {}) — gap becomes "
+            "{:.2%}{}; an RTL cycle change must land with the matching SimX "
+            "timing-model update and with this pin (simx={})".format(
+                case.id, case.expected_rtl_cycles, rtl_cycles, gap,
+                " (pinned {:.2%})".format(pinned_gap)
+                if pinned_gap is not None else "", simx_cycles))
+    if not pins:
+        assert gap <= case.tolerance, \
+            "{}: cycle gap {:.2%} exceeds tolerance {:.0%} (simx={}, rtlsim={})".format(
+                case.id, gap, case.tolerance, simx_cycles, rtl_cycles)
 
 
 def _perf_gate(case, xlen, update, command_timeout=None):
