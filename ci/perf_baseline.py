@@ -70,6 +70,10 @@ def _source_root():
 BASELINE_DIR = os.path.join(_source_root(), "ci", "perf", "baselines")
 
 
+class BaselineError(Exception):
+    """A baseline directory, file or entry is missing, unreadable or malformed."""
+
+
 def _path(category):
     return os.path.join(BASELINE_DIR, category + ".json")
 
@@ -81,12 +85,49 @@ def config_hash(case):
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
-def load(category):
+def _read(category, required):
+    path = _path(category)
     try:
-        with open(_path(category)) as fh:
+        with open(path) as fh:
             return json.load(fh)
-    except OSError:
+    except FileNotFoundError:
+        if required:
+            raise BaselineError(
+                "no baseline file at {} — the goldens are source data, so a "
+                "missing one is a broken checkout, not an empty gate; restore "
+                "it, or record it with pytest --update-baselines".format(path))
         return {}
+    except OSError as exc:
+        raise BaselineError("cannot read {}: {}".format(path, exc))
+    except ValueError as exc:
+        raise BaselineError("{} is not valid JSON: {}".format(path, exc))
+
+
+def load(category, required=True):
+    """This category's goldens. A missing set is an error by default."""
+    if required and not os.path.isdir(BASELINE_DIR):
+        raise BaselineError(
+            "baseline directory {} does not exist (source root {}) — the "
+            "goldens are source data, so an absent set would silently disable "
+            "the perf gate; restore it, or record it with pytest "
+            "--update-baselines".format(BASELINE_DIR, _source_root()))
+    return _read(category, required)
+
+
+def golden(case, xlen):
+    """The case's recorded entry, validated, or a BaselineError."""
+    path = _path(case.category)
+    entry = load(case.category).get(case.id)
+    if entry is None:
+        raise BaselineError("{}: no entry in {} — record it with pytest "
+                            "--update-baselines".format(case.id, path))
+    ref = entry.get(str(xlen))
+    if not isinstance(ref, dict) or not all(
+            isinstance(ref.get(key), int) for key in ("cycles", "instrs")):
+        raise BaselineError("{}: the xlen {} entry in {} has no integer "
+                            "cycles/instrs — regenerate it with pytest "
+                            "--update-baselines".format(case.id, xlen, path))
+    return entry
 
 
 # --update-baselines accumulates here across the session; conftest flushes once.
@@ -106,7 +147,7 @@ def record(case, xlen, cycles, instrs):
 def flush():
     """Merge pending records into the per-category files (preserving other xlens)."""
     for category, entries in _pending.items():
-        merged = load(category)
+        merged = load(category, required=False)
         for cid, entry in entries.items():
             cur = merged.setdefault(cid, {})
             cur.update(entry)  # entry carries this-run's xlen key + metadata
