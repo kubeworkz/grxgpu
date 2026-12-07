@@ -117,11 +117,10 @@ def _perf_gate(case, xlen, update, command_timeout=None):
         print("PERF-BASELINE: {} xlen={} record cycles={} instrs={}".format(
             case.id, xlen, cycles, instrs))
         return
-    base = pb.golden(case, xlen)
+    base, ref = pb.golden(case, xlen)
     assert base.get("config_hash") == pb.config_hash(case), \
         "{}: baseline stale (run config changed) — regenerate with " \
         "--update-baselines".format(case.id)
-    ref = base[str(xlen)]
     assert instrs == ref["instrs"], \
         "{}: workload changed (instrs {} != baseline {}) — regenerate " \
         "baseline".format(case.id, instrs, ref["instrs"])
