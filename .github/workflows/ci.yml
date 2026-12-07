@@ -288,7 +288,7 @@ jobs:
       - name: Test the repo gates
         run: |
           python3 -m pip install --quiet --target "$RUNNER_TEMP/pytest" pytest
-          PYTHONPATH="$RUNNER_TEMP/pytest" python3 -m pytest ci/test_repo_gates.py ci/test_check_docs.py ci/test_reap_runs.py -q
+          PYTHONPATH="$RUNNER_TEMP/pytest" python3 -m pytest ci/test_repo_gates.py ci/test_check_docs.py ci/test_reap_runs.py ci/test_perf_baseline.py -q
 
   # ---------------------------------------------------------------------------
   # setup — warm the shared toolchain + third_party caches ONCE (prepare=true),
