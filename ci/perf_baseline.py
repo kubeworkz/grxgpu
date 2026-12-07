@@ -8,9 +8,8 @@ never writes them. See docs/designs/continuous_integration.md §3.4.
 The harness runs from a build tree, so the source root is resolved from the
 build tree's config.mk (VORTEX_HOME) — baselines are source data, not copied
 into build/, so an update lands directly on the golden a human then reviews.
-That value is written by whichever shell configured the build, so it is tried
-in each spelling the path can take and only accepted if it is a real source
-tree; see _source_root.
+That value holds the shell that configured the build, so _source_root tries the
+spellings it can take and accepts only one that is a source tree.
 """
 
 import collections
@@ -26,87 +25,46 @@ import re
 TOLERANCE = 0.02
 
 
-# What makes a directory the Vortex source root. config.mk itself probes
-# VX_config.toml to decide whether its VORTEX_HOME is a source tree (see its
-# `ifeq (,$(wildcard $(VORTEX_HOME)/VX_config.toml))` fallback), so we use the
-# same marker plus the test data this module reads.
-_ROOT_MARKERS = ("VX_config.toml", os.path.join("ci", "testcases"))
+def _is_source_root(path):
+    """config.mk's own probe for a VORTEX_HOME that holds a source tree."""
+    return os.path.exists(os.path.join(path, "VX_config.toml"))
 
 
-def _looks_like_source_root(path):
-    try:
-        return all(os.path.exists(os.path.join(path, m)) for m in _ROOT_MARKERS)
-    except (OSError, ValueError):
-        return False
-
-
-def _drive_path_variants(raw):
-    """Equivalent spellings of a drive-anchored path across shells.
-
-    The same absolute location is written /c/Users/me by MSYS (Git Bash, which
-    is what configures the build on Windows), /mnt/c/Users/me by WSL, and
-    C:/Users/me by Windows Python. config.mk holds whichever shell configured
-    the build, so a test run under a different shell needs the translation.
-    """
+def _shell_spellings(raw):
+    """One drive path as MSYS, WSL and Windows Python each write it."""
     posix = raw.replace("\\", "/")
-    variants = [posix]
-    m = re.match(r"^/([A-Za-z])(/.*)$", posix)      # MSYS: /c/Users/me
-    if m:
-        drive, rest = m.group(1).lower(), m.group(2)
-        variants += ["/mnt/" + drive + rest, drive.upper() + ":" + rest]
-    m = re.match(r"^([A-Za-z]):(/.*)$", posix)      # Windows: C:/Users/me
-    if m:
-        drive, rest = m.group(1).lower(), m.group(2)
-        variants += ["/" + drive + rest, "/mnt/" + drive + rest]
-    return variants
+    m = re.match(r"^(?:/([A-Za-z])|([A-Za-z]):)(/.*)?$", posix)
+    if not m:
+        return [posix]
+    drive, rest = (m.group(1) or m.group(2)).lower(), m.group(3) or ""
+    return [posix, "/mnt/" + drive + rest, drive.upper() + ":" + rest]
 
 
-def _config_mk_roots():
-    """Candidate roots spelled by VORTEX_HOME in the build tree's config.mk."""
-    roots = []
+def _source_root():
+    """Source repo root: the config.mk VORTEX_HOME spelling that is a tree.
+
+    config.mk records the VORTEX_HOME of the shell that configured the build, so
+    its path can be meaningless to the run that reads it — an MSYS /c/... path
+    does not exist under WSL — and an unreadable one leaves the baseline set
+    silently empty. Try each spelling, accept only a source tree, and fall back
+    to the build tree's parent for a build configured without config.mk.
+    """
+    candidates = []
     try:
         with open("config.mk") as fh:
             for line in fh:
                 m = re.match(r"\s*VORTEX_HOME\s*(?:\?=|:=|=)\s*(\S+)", line)
-                if not m:
-                    continue
-                value = m.group(1)
-                if "$(" in value:   # make-time fallback expression, not a path
-                    continue
-                roots.extend(_drive_path_variants(value))
+                if m:
+                    candidates += _shell_spellings(m.group(1))
     except OSError:
         pass
-    return roots
-
-
-def _source_root():
-    """Source repo root: the first candidate that is actually a source tree.
-
-    The harness runs from a build tree, so config.mk is the authority on where
-    the source lives — but its VORTEX_HOME is only meaningful to the shell that
-    configured the build. Reading the string and returning it blindly sends
-    baselines to a path that does not exist in the current environment (MSYS
-    spelling under WSL), which makes an update write nowhere useful and a read
-    look like an empty baseline set. So every spelling is tried and only a
-    directory that carries the source tree's markers is accepted; the build
-    tree's own parent and this file's parent are the fallbacks.
-    """
-    here = os.path.dirname(os.path.abspath(__file__))
-    candidates = _config_mk_roots()
-    candidates += [os.getcwd(),
-                   os.path.dirname(os.path.abspath(os.getcwd())),
-                   os.path.dirname(here)]
-    seen = set()
-    for cand in candidates:
+    candidates.append(os.path.dirname(os.path.abspath(os.getcwd())))
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for cand in candidates + [here]:
         root = os.path.normpath(os.path.abspath(cand))
-        if root in seen:
-            continue
-        seen.add(root)
-        if _looks_like_source_root(root):
+        if _is_source_root(root):
             return root
-    # Nothing validated: fall back to the compiled-in layout (ci/ -> repo root)
-    # rather than a build-tree path, so errors still name a source path.
-    return os.path.normpath(os.path.dirname(here))
+    return os.path.normpath(here)
 
 
 BASELINE_DIR = os.path.join(_source_root(), "ci", "perf", "baselines")
