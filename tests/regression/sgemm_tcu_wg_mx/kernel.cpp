@@ -72,7 +72,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   }
 
 #ifdef TCU_MX_TLS
-  if constexpr (std::is_same<vt::ITYPE, vt::nvfp4>::value) {
+  // NVFP4/NVFP6 carry one e4m3 scale per tensor on top of the block scales, and
+  // the TCU applies only the block scales, so C is scaled here. The trait that
+  // says so lives in the host-only tensor_mx.h, hence the explicit types.
+  if constexpr (std::is_same<vt::ITYPE, vt::nvfp4>::value ||
+                std::is_same<vt::ITYPE, vt::nvfp6>::value) {
     float tensor_scale = (*pATensorScale) * (*pBTensorScale);
     for (uint32_t r = 0; r < ctx::fragment_acc::NR; ++r)
       fragC.data[r] *= tensor_scale;
