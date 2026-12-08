@@ -298,6 +298,11 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
   case VX_DCR_MPM_CLASS_CORE: {
     CoreCounters tot;
 
+    // TCU blocks, i.e. FEDP arrays, per core. VX_tcu_unit ties this to the
+    // issue width with a static assert, so the issue width is the hardware's
+    // own block count here rather than an independent guess.
+    const uint64_t tcu_blocks = issue_width;
+
     for (uint32_t core_id = 0; core_id < num_cores; ++core_id) {
       auto &c = cores[core_id];
 
@@ -386,6 +391,18 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
                         ifetch_avg_lt, load_avg_lt, c.loads, c.stores);
 
         perf_print_core(stream, core_id, "instrs=%" PRIu64 ", cycles=%" PRIu64 ", IPC=%.3f", c.instrs, c.cycles, ipc);
+
+        // Estimate of how often the FEDP array is fed: a WMMA/WGMMA tile uop
+        // occupies the whole TC_M x TC_N array for one cycle, so the uop rate
+        // over the array's cycle capacity is its duty cycle. instr_tcu is the
+        // retired TCU-pipe uop count, which is not exactly the feed count:
+        // TCU_LD metadata loads and WGMMA setup uops are dispatched there but
+        // never enqueue, and one TGM uop stands for a whole hardware-issued
+        // MMA loop. The figure is therefore an estimate, not a bound.
+        if (tcu_en) {
+          perf_print_core(stream, core_id, "tcu-fedp: tcu_uops=%" PRIu64 ", array_util~=%d%%",
+                          c.instr_tcu, calc_percent(c.instr_tcu, cycles * tcu_blocks));
+        }
       }
 
       // Accumulate
@@ -469,6 +486,11 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
     const double tot_load_avg_lt = safe_div((double)tot.load_lt, (double)tot.loads);
     perf_print(stream, "memory: ifetch_lat=%.2f, load_lat=%.2f, loads=%" PRIu64 ", stores=%" PRIu64,
                tot_ifetch_avg_lt, tot_load_avg_lt, tot.loads, tot.stores);
+
+    if (tcu_en) {
+      perf_print(stream, "tcu-fedp: total_tcu_uops=%" PRIu64 ", array_util~=%d%%",
+                 tot.instr_tcu, calc_percent(tot.instr_tcu, tot.cycles * tcu_blocks));
+    }
   } break;
 
   // Each cache level is now its own MPM class; --perf selects which to dump.
@@ -643,7 +665,7 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       perf_print(stream, "TCU not supported");
       break;
     }
-    uint64_t tot_tbuf_stalls = 0, tot_tbuf_cache_hits = 0, tot_lmem_reads = 0;
+    uint64_t tot_tbuf_stalls = 0, tot_tbuf_cache_hits = 0, tot_lmem_reads = 0, tot_cycles = 0;
     uint64_t tot_stall_a = 0, tot_stall_b = 0, tot_stall_ab = 0, tot_pend_a = 0, tot_pend_b = 0, tot_samples = 0;
     for (uint32_t core_id = 0; core_id < num_cores; ++core_id) {
       uint64_t tbuf_stalls = 0, tbuf_cache_hits = 0, lmem_reads = 0;
@@ -661,14 +683,15 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
         "tcu: tbuf_stalls=%" PRIu64 ", tbuf_cache_hits=%" PRIu64 ", lmem_reads=%" PRIu64,
         tbuf_stalls, tbuf_cache_hits, lmem_reads);
       perf_print_core(stream, core_id,
-        "tcu-gate: a_only=%" PRIu64 " (%d%%), b_only=%" PRIu64 " (%d%%), both=%" PRIu64 " (%d%%), avg_pend_a=%.1f, avg_pend_b=%.1f, samples=%" PRIu64,
+        "tcu-gate: a_only=%" PRIu64 " (%d%%), b_only=%" PRIu64 " (%d%%), both=%" PRIu64 " (%d%%), avg_pend_a=%.1f, avg_pend_b=%.1f, hold=%" PRIu64 " cycles (%.1f%% of cycles)",
         stall_a, calc_percent(stall_a, tbuf_stalls),
         stall_b, calc_percent(stall_b, tbuf_stalls),
         stall_ab, calc_percent(stall_ab, tbuf_stalls),
         safe_div((double)pend_a, (double)samples),
         safe_div((double)pend_b, (double)samples),
-        samples);
+        tbuf_stalls, safe_div((double)tbuf_stalls * 100.0, (double)cores[core_id].cycles));
       tot_tbuf_stalls  += tbuf_stalls;
+      tot_cycles       += cores[core_id].cycles;
       tot_tbuf_cache_hits += tbuf_cache_hits;
       tot_lmem_reads   += lmem_reads;
       tot_stall_a += stall_a; tot_stall_b += stall_b; tot_stall_ab += stall_ab;
@@ -678,13 +701,13 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       "tcu: total_tbuf_stalls=%" PRIu64 ", total_tbuf_cache_hits=%" PRIu64 ", total_lmem_reads=%" PRIu64,
       tot_tbuf_stalls, tot_tbuf_cache_hits, tot_lmem_reads);
     perf_print(stream,
-      "tcu-gate: total_a_only=%" PRIu64 " (%d%%), total_b_only=%" PRIu64 " (%d%%), total_both=%" PRIu64 " (%d%%), avg_pend_a=%.1f, avg_pend_b=%.1f, samples=%" PRIu64,
+      "tcu-gate: total_a_only=%" PRIu64 " (%d%%), total_b_only=%" PRIu64 " (%d%%), total_both=%" PRIu64 " (%d%%), avg_pend_a=%.1f, avg_pend_b=%.1f, total_hold=%" PRIu64 " cycles (%.1f%% of cycles)",
       tot_stall_a, calc_percent(tot_stall_a, tot_tbuf_stalls),
       tot_stall_b, calc_percent(tot_stall_b, tot_tbuf_stalls),
       tot_stall_ab, calc_percent(tot_stall_ab, tot_tbuf_stalls),
       safe_div((double)tot_pend_a, (double)tot_samples),
       safe_div((double)tot_pend_b, (double)tot_samples),
-      tot_samples);
+      tot_tbuf_stalls, safe_div((double)tot_tbuf_stalls * 100.0, (double)tot_cycles));
   } break;
 
   case VX_DCR_MPM_CLASS_TEX: {
