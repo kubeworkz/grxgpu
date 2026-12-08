@@ -226,8 +226,12 @@ module VX_tcu_tfr_mul_f6 import VX_tcu_pkg::*;
         );
 
         wire [EXP_W-1:0] bias_cpa_sum, bias_cpa_carry;
+        // BIAS_CONST_NVFP6 already carries both scale biases and the 2^-3 each
+        // scale mantissa contributes, so only the scale exponents are summed
+        // here. e8m0 scales carry no mantissa, so their 2*127 is taken out here
+        // instead.
         wire [3*EXP_W-1:0] sf_comp = is_nv
-            ? {EXP_W'(sf_exp_a), EXP_W'(sf_exp_b), -EXP_W'(2 * SF_EXP_BIAS)}
+            ? {EXP_W'(sf_exp_a), EXP_W'(sf_exp_b), EXP_W'(0)}
             : {EXP_W'(sf_a),     EXP_W'(sf_b),     -EXP_W'(254)};
         VX_csa_tree #(
             .N(4),
