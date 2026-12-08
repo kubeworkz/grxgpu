@@ -22,6 +22,7 @@
 #include <common.h>
 #include <vortex2.h>
 #include "vortex2_internal.h"  // Device / to_device — vx_device_mpm_query CP access
+#include "dispatcher.h"       // backend counter coverage
 
 #include <algorithm>
 #include <cinttypes>
@@ -665,6 +666,10 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       perf_print(stream, "TCU not supported");
       break;
     }
+    // The gate breakdown exists only where the backend models it; elsewhere the
+    // CSRs read back as zero, so report the absence rather than a fake idle
+    // gate.
+    const bool gate_counters = vx::dispatcher_has_tcu_gate_counters();
     uint64_t tot_tbuf_stalls = 0, tot_tbuf_cache_hits = 0, tot_lmem_reads = 0, tot_cycles = 0;
     uint64_t tot_stall_a = 0, tot_stall_b = 0, tot_stall_ab = 0, tot_pend_a = 0, tot_pend_b = 0, tot_samples = 0;
     for (uint32_t core_id = 0; core_id < num_cores; ++core_id) {
@@ -673,23 +678,27 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_STALLS, core_id, &tbuf_stalls),  { return err; });
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_CACHE_HITS,  core_id, &tbuf_cache_hits), { return err; });
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_LMEM_READS,    core_id, &lmem_reads),   { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_STALL_A,   core_id, &stall_a),  { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_STALL_B,   core_id, &stall_b),  { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_STALL_AB,  core_id, &stall_ab), { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_PEND_A,    core_id, &pend_a),   { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_PEND_B,    core_id, &pend_b),   { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_STALL_SAMPLES, core_id, &samples), { return err; });
+      if (gate_counters) {
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_STALL_A,   core_id, &stall_a),  { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_STALL_B,   core_id, &stall_b),  { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_STALL_AB,  core_id, &stall_ab), { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_PEND_A,    core_id, &pend_a),   { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_PEND_B,    core_id, &pend_b),   { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_STALL_SAMPLES, core_id, &samples), { return err; });
+      }
       perf_print_core(stream, core_id,
         "tcu: tbuf_stalls=%" PRIu64 ", tbuf_cache_hits=%" PRIu64 ", lmem_reads=%" PRIu64,
         tbuf_stalls, tbuf_cache_hits, lmem_reads);
-      perf_print_core(stream, core_id,
-        "tcu-gate: a_only=%" PRIu64 " (%d%%), b_only=%" PRIu64 " (%d%%), both=%" PRIu64 " (%d%%), avg_pend_a=%.1f, avg_pend_b=%.1f, hold=%" PRIu64 " cycles (%.1f%% of cycles)",
-        stall_a, calc_percent(stall_a, tbuf_stalls),
-        stall_b, calc_percent(stall_b, tbuf_stalls),
-        stall_ab, calc_percent(stall_ab, tbuf_stalls),
-        safe_div((double)pend_a, (double)samples),
-        safe_div((double)pend_b, (double)samples),
-        tbuf_stalls, safe_div((double)tbuf_stalls * 100.0, (double)cores[core_id].cycles));
+      if (gate_counters) {
+        perf_print_core(stream, core_id,
+          "tcu-gate: a_only=%" PRIu64 " (%d%%), b_only=%" PRIu64 " (%d%%), both=%" PRIu64 " (%d%%), avg_pend_a=%.1f, avg_pend_b=%.1f, hold=%" PRIu64 " cycles (%.1f%% of cycles)",
+          stall_a, calc_percent(stall_a, tbuf_stalls),
+          stall_b, calc_percent(stall_b, tbuf_stalls),
+          stall_ab, calc_percent(stall_ab, tbuf_stalls),
+          safe_div((double)pend_a, (double)samples),
+          safe_div((double)pend_b, (double)samples),
+          tbuf_stalls, safe_div((double)tbuf_stalls * 100.0, (double)cores[core_id].cycles));
+      }
       tot_tbuf_stalls  += tbuf_stalls;
       tot_cycles       += cores[core_id].cycles;
       tot_tbuf_cache_hits += tbuf_cache_hits;
@@ -700,14 +709,18 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
     perf_print(stream,
       "tcu: total_tbuf_stalls=%" PRIu64 ", total_tbuf_cache_hits=%" PRIu64 ", total_lmem_reads=%" PRIu64,
       tot_tbuf_stalls, tot_tbuf_cache_hits, tot_lmem_reads);
-    perf_print(stream,
-      "tcu-gate: total_a_only=%" PRIu64 " (%d%%), total_b_only=%" PRIu64 " (%d%%), total_both=%" PRIu64 " (%d%%), avg_pend_a=%.1f, avg_pend_b=%.1f, total_hold=%" PRIu64 " cycles (%.1f%% of cycles)",
-      tot_stall_a, calc_percent(tot_stall_a, tot_tbuf_stalls),
-      tot_stall_b, calc_percent(tot_stall_b, tot_tbuf_stalls),
-      tot_stall_ab, calc_percent(tot_stall_ab, tot_tbuf_stalls),
-      safe_div((double)tot_pend_a, (double)tot_samples),
-      safe_div((double)tot_pend_b, (double)tot_samples),
-      tot_tbuf_stalls, safe_div((double)tot_tbuf_stalls * 100.0, (double)tot_cycles));
+    if (gate_counters) {
+      perf_print(stream,
+        "tcu-gate: total_a_only=%" PRIu64 " (%d%%), total_b_only=%" PRIu64 " (%d%%), total_both=%" PRIu64 " (%d%%), avg_pend_a=%.1f, avg_pend_b=%.1f, total_hold=%" PRIu64 " cycles (%.1f%% of cycles)",
+        tot_stall_a, calc_percent(tot_stall_a, tot_tbuf_stalls),
+        tot_stall_b, calc_percent(tot_stall_b, tot_tbuf_stalls),
+        tot_stall_ab, calc_percent(tot_stall_ab, tot_tbuf_stalls),
+        safe_div((double)tot_pend_a, (double)tot_samples),
+        safe_div((double)tot_pend_b, (double)tot_samples),
+        tot_tbuf_stalls, safe_div((double)tot_tbuf_stalls * 100.0, (double)tot_cycles));
+    } else {
+      perf_print(stream, "tcu-gate: unavailable (driver models no gate counters)");
+    }
   } break;
 
   case VX_DCR_MPM_CLASS_TEX: {

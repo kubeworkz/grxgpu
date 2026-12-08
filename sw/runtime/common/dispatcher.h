@@ -26,4 +26,11 @@ namespace vx {
 // the same table without reloading.
 vx_result_t dispatcher_get_callbacks(const callbacks_t** out);
 
+// Whether the loaded backend models the TCU gate-breakdown MPM counters (held
+// cycles and per-operand pending depth). The RTL does not decode those CSRs,
+// so its drivers read them back as zero, which is indistinguishable from a gate
+// that never stalled; a report must say the counters are absent rather than
+// print that zero.
+bool dispatcher_has_tcu_gate_counters();
+
 } // namespace vx
