@@ -190,6 +190,21 @@ tests:
   app: sgemm_tcu_wg_mx
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
     -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_FEDP2K -DITYPE=nvfp4 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_RS -DTCU_MX_TLS
+# MX FP6 through the WGMMA delivery probe with two resident CTAs per core
+# (M/16 x N/16 = 2 CTAs on each of 4 cores; 8 warps/core = 2 x 4-warp CTAs). A
+# second resident WGMMA CTA is what exercises the CTA-slot claim/release pair:
+# a slot claimed by a uop type that never releases it strands the slot and the
+# run hangs instead of failing, so one CTA per core cannot see the bug.
+- id: sgemm_tcu_wg_mx-fp6-2cta
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_tcu_wg_mx
+  args: -k512 -m 64 -n 32
+  shape: {clusters: 1, cores: 4}
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_WGMMA_ENABLE
+    -DVX_CFG_TCU_MX_ENABLE -DOTYPE=fp32 -DWGMMA_NRC=16 -DVX_CFG_TCU_MXFP6_ENABLE -DITYPE=mxfp6
+
 # SimX<->rtlsim cycle parity on the WGMMA int8 datapath: same config on both
 # drivers, cycles must agree within tolerance (see model_parity.yaml).
 - id: model_parity-wgmma-int8
