@@ -827,6 +827,14 @@ inline bool tcu_is_tgm(TcuType t) {
   return t == TcuType::TGM;
 }
 
+// Helper: op types that take the CTA lockstep slot, i.e. that share the B
+// buffer's single-CTA occupancy window. Only these may claim the slot at
+// issue, because each one releases it on its own retire path; anything else
+// (metadata loads, WMMA) would strand the slot for the next CTA.
+inline bool tcu_is_cta_lockstep(TcuType t) {
+  return tcu_is_wgmma(t) || tcu_is_tgm(t);
+}
+
 inline bool tcu_is_wmma(TcuType t) {
   return t == TcuType::WMMA || t == TcuType::WMMA_SP;
 }

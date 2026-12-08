@@ -792,6 +792,9 @@ public:
           input.pop();
           fsm.has_prefetch = false;
           fsm.phase = TgmFsmState::IDLE;
+          // A TGM never reaches the per-block retire path, so its lockstep
+          // admission slot is released here, when the trace leaves the FSM.
+          this->release_cta_slot();
         }
         // else: commit path not ready — stay in DONE and retry next tick.
         // Never reset to IDLE while the trace is still in the input queue,
@@ -1089,12 +1092,7 @@ public:
           }
           // Release the WGMMA admission slot once every admitted warp has
           // retired its final uop.
-          if (wgmma_admitted_warps_ > 0) {
-            --wgmma_admitted_warps_;
-            if (wgmma_admitted_warps_ == 0) {
-              wgmma_cta_owner_ = -1;
-            }
-          }
+          this->release_cta_slot();
         }
       #endif
       #ifdef TCU_META_ENABLE
@@ -1438,6 +1436,15 @@ public:
   }
 
 private:
+  void release_cta_slot() {
+    if (wgmma_admitted_warps_ > 0) {
+      --wgmma_admitted_warps_;
+      if (wgmma_admitted_warps_ == 0) {
+        wgmma_cta_owner_ = -1;
+      }
+    }
+  }
+
   uint32_t elem_bits(uint32_t fmt_s) const {
     switch (fmt_s) {
     case vt::fp32::id:

@@ -576,8 +576,7 @@ public:
           // acquires the per-lane FU lock prevents a deferred CTA from holding
           // that lock against the CTA it is waiting for (TCU deadlock).
           if (fu == (int)FUType::TCU && uop_fu_lock &&
-              (tcu_is_wgmma(std::get<TcuType>(uop_trace->instr_ptr->get_op_type())) ||
-               std::get<TcuType>(uop_trace->instr_ptr->get_op_type()) == TcuType::TGM) &&
+              tcu_is_cta_lockstep(std::get<TcuType>(uop_trace->instr_ptr->get_op_type())) &&
               tcu_unit_->wgmma_cta_blocked(wid)) {
             continue;
           }
@@ -644,8 +643,12 @@ public:
             }
           }
         #ifdef VX_CFG_EXT_TCU_ENABLE
-          // Admit the CTA once its WGMMA head uop actually issues.
-          if (uop_trace->fu_type == FUType::TCU && uop_trace->instr_ptr->get_fu_lock()) {
+          // Admit the CTA once a lockstep head uop actually issues. Only the
+          // op types that release the slot in TcuUnit may claim it: the fu_lock
+          // bit defaults to set, so metadata loads (TCU_LD) and WMMA uops carry
+          // it too, and claiming on those would leave the slot owned forever.
+          if (uop_trace->fu_type == FUType::TCU && uop_trace->instr_ptr->get_fu_lock() &&
+              tcu_is_cta_lockstep(std::get<TcuType>(uop_trace->instr_ptr->get_op_type()))) {
             tcu_unit_->wgmma_cta_admit(uop_trace->wid);
           }
         #endif

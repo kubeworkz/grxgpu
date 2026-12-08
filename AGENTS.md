@@ -146,6 +146,8 @@ Use `--perf=1` for detailed performance counters such as scheduler utilization, 
 
 - **Align with mainstream CUDA, HIP, OpenCL, and Vulkan API and driver stacks.** For any design question — driver surface, command-processor model, memory model, scheduling — pick the solution those stacks would use. This keeps Vortex's externals familiar to mainstream software and avoids one-off abstractions.
 
+- **A resource claimed at issue needs a release path that every claiming uop reaches.** `Instr::fu_lock` defaults to *set*, so metadata loads (`TCU_LD`) and WMMA uops carry it as well; a slot, counter or owner claimed on `fu_lock` alone is pinned forever by the first uop type that never releases it, and the symptom is a warp or CTA that silently stops issuing rather than an abort. Claim on the op-type predicate that the release site uses, and check both ends when adding a new uop type.
+
 - **SimX Cardinal Rule — modules communicate *only* through channels.** A `SimObject` may observe or mutate another module's state *only* via its bound `SimChannel` ports (`MemReq`/`MemRsp`, `result_if`, …). **Never reach across the ownership hierarchy** to touch another object directly (`core_->processor()->memsim()`, `parent()->child()->field`, a leaf unit grabbing the global `Memory`). See [docs/simobject.md](docs/simobject.md#the-cardinal-rule).
 
 ---
