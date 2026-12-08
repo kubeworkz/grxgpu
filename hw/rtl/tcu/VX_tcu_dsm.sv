@@ -85,6 +85,20 @@ module VX_tcu_dsm import VX_tcu_pkg::*; #(
                         vld_mask_per_k[k][e * 2 +: 2] = {2{a_i8_nz[e] && b_i8_nz[e]}};
                     end
                 end
+            `ifdef VX_CFG_TCU_MXFP6_ENABLE
+                TCU_MXFP6_ID: begin
+                    for (int e = 0; e < 4; ++e) begin
+                        vld_mask_per_k[k][e * 2 +: 2] = {2{a_i8_nz[e] && b_i8_nz[e]}};
+                    end
+                end
+            `endif
+            `ifdef VX_CFG_TCU_NVFP6_ENABLE
+                TCU_NVFP6_ID: begin
+                    for (int e = 0; e < 4; ++e) begin
+                        vld_mask_per_k[k][e * 2 +: 2] = {2{a_i8_nz[e] && b_i8_nz[e]}};
+                    end
+                end
+            `endif
             `ifdef VX_CFG_TCU_FP4_ENABLE
             `ifdef VX_CFG_TCU_MXFP4_ENABLE
                 TCU_MXFP4_ID: begin

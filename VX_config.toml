@@ -282,6 +282,9 @@ VX_CFG_TCU_INT4_ENABLE = false
 VX_CFG_TCU_MX_ENABLE = false
 VX_CFG_TCU_MXFP4_ENABLE = false
 VX_CFG_TCU_NVFP4_ENABLE = false
+# FP6 elements are stored one per byte (padded), see sw/common/tensor_cfg.h.
+VX_CFG_TCU_MXFP6_ENABLE = false
+VX_CFG_TCU_NVFP6_ENABLE = false
 VX_CFG_TCU_SPARSE_ENABLE = false
 VX_CFG_TCU_DSM_ENABLE = false
 VX_CFG_TCU_WGMMA_ENABLE = true

@@ -131,6 +131,22 @@ uint8_t rv_ftonvfp4_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
 uint32_t rv_e2m1tof_s(uint8_t a, uint32_t frm, uint32_t* fflags);
 uint8_t rv_ftoe2m1_s(uint32_t a, uint32_t frm, uint32_t* fflags);
 
+// e3m2 <--> fp32 conversions
+uint32_t rv_e3m2tof_s(uint8_t a, uint32_t frm, uint32_t* fflags);
+uint8_t rv_ftoe3m2_s(uint32_t a, uint32_t frm, uint32_t* fflags);
+
+// e2m3 <--> fp32 conversions
+uint32_t rv_e2m3tof_s(uint8_t a, uint32_t frm, uint32_t* fflags);
+uint8_t rv_ftoe2m3_s(uint32_t a, uint32_t frm, uint32_t* fflags);
+
+// mxfp6 (e3m2 with e8m0 scale) <--> fp32 conversions
+uint32_t rv_mxfp6tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
+uint8_t rv_ftomxfp6_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
+
+// nvfp6 (e2m3 with e4m3 scale) <--> fp32 conversions
+uint32_t rv_nvfp6tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
+uint8_t rv_ftonvfp6_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
+
 #ifdef __cplusplus
 }
 #endif

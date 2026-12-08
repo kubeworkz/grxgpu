@@ -35,6 +35,9 @@ package VX_tcu_pkg;
     localparam TCU_MXBF8_ID = 9;
     localparam TCU_MXFP4_ID = 10;
     localparam TCU_NVFP4_ID = 11;
+    // FP6 is stored padded to 8 bits: six bits do not tile the 32-bit word.
+    localparam TCU_MXFP6_ID = 12;
+    localparam TCU_NVFP6_ID = 13;
     // Supported integer-point types (prefer setting unsigned versions to even)
     localparam TCU_I32_ID   = 16;
     localparam TCU_I8_ID    = 17;
@@ -194,6 +197,12 @@ package VX_tcu_pkg;
     `ifdef VX_CFG_TCU_NVFP4_ENABLE
         max_sf = `MAX(max_sf, mx_fedp_sf_count(4, 16));
     `endif
+    `ifdef VX_CFG_TCU_MXFP6_ENABLE
+        max_sf = `MAX(max_sf, mx_fedp_sf_count(8, 32));
+    `endif
+    `ifdef VX_CFG_TCU_NVFP6_ENABLE
+        max_sf = `MAX(max_sf, mx_fedp_sf_count(8, 16));
+    `endif
         return max_sf;
     endfunction
 
@@ -228,6 +237,8 @@ package VX_tcu_pkg;
             TCU_FP8_ID:  return 4;
             TCU_BF8_ID:  return 5;
             TCU_TF32_ID: return 8;
+            TCU_MXFP6_ID: return 3;
+            TCU_NVFP6_ID: return 2;
             default:     return 0;
         endcase
     endfunction
@@ -240,6 +251,8 @@ package VX_tcu_pkg;
             TCU_FP8_ID:  return 3;
             TCU_BF8_ID:  return 2;
             TCU_TF32_ID: return 10;
+            TCU_MXFP6_ID: return 2;
+            TCU_NVFP6_ID: return 3;
             default:     return 0;
         endcase
     endfunction
@@ -252,6 +265,8 @@ package VX_tcu_pkg;
             TCU_FP8_ID:  return 7;
             TCU_BF8_ID:  return 7;
             TCU_TF32_ID: return 18;
+            TCU_MXFP6_ID: return 5;
+            TCU_NVFP6_ID: return 5;
             default:     return 0;
         endcase
     endfunction
@@ -267,7 +282,9 @@ package VX_tcu_pkg;
             TCU_I8_ID,
             TCU_U8_ID,
             TCU_MXFP8_ID,
-            TCU_MXBF8_ID:
+            TCU_MXBF8_ID,
+            TCU_MXFP6_ID,
+            TCU_NVFP6_ID:
                 return 8;
             TCU_FP32_ID,
             TCU_I32_ID,
@@ -292,7 +309,8 @@ package VX_tcu_pkg;
 
     function automatic logic tcu_fmt_is_mx(input logic [TCU_FMT_WIDTH-1:0] fmt);
         case (fmt)
-            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID, TCU_NVFP4_ID:
+            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID, TCU_NVFP4_ID,
+            TCU_MXFP6_ID, TCU_NVFP6_ID:
                 return 1'b1;
             default:
                 return 1'b0;
@@ -301,8 +319,8 @@ package VX_tcu_pkg;
 
     function automatic int unsigned mx_scale_block_size(input logic [TCU_FMT_WIDTH-1:0] fmt);
         case (fmt)
-            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID: return 32;
-            TCU_NVFP4_ID:                                          return 16;
+            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID, TCU_MXFP6_ID: return 32;
+            TCU_NVFP4_ID, TCU_NVFP6_ID:                             return 16;
             default:                                               return 1;
         endcase
     endfunction
@@ -349,6 +367,8 @@ package VX_tcu_pkg;
             TCU_MXBF8_ID: `TRACE(level, ("mxbf8"))
             TCU_MXFP4_ID: `TRACE(level, ("mxfp4"))
             TCU_NVFP4_ID: `TRACE(level, ("nvfp4"))
+            TCU_MXFP6_ID: `TRACE(level, ("mxfp6"))
+            TCU_NVFP6_ID: `TRACE(level, ("nvfp6"))
             TCU_I32_ID:   `TRACE(level, ("i32"))
             TCU_I8_ID:    `TRACE(level, ("i8"))
             TCU_U8_ID:    `TRACE(level, ("u8"))

@@ -92,6 +92,13 @@ tests:
   app: sgemm_tcu_mx
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DITYPE=mxfp4 -DOTYPE=fp32
   args: "-k128"
+- id: sgemm_tcu_mx-simx-mxfp6-nt4
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_tcu_mx
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DITYPE=mxfp6 -DOTYPE=fp32
+  args: "-k32"
 - id: sgemm_tcu_mx-simx-nvfp4-nt4
   via: blackbox
   drivers:
@@ -120,6 +127,13 @@ tests:
   app: sgemm_tcu_mx
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DITYPE=nvfp4 -DOTYPE=fp32 -DTCU_MX_TLS
   args: "-k128"
+- id: sgemm_tcu_mx-simx-nvfp6-nt4
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_tcu_mx
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DITYPE=nvfp6 -DOTYPE=fp32 -DTCU_MX_TLS
+  args: "-k32"
 - id: sgemm_tcu_mx-rtlsim-mxfp8-nt4
   via: blackbox
   drivers:
@@ -246,6 +260,20 @@ tests:
   app: sgemm_tcu_mx
   configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DITYPE=nvfp4 -DOTYPE=fp32 -DVX_CFG_TCU_TYPE_DPI -DTCU_MX_TLS
   args: "-k32"
+- id: sgemm_tcu_mx-rtlsim-mxfp6-nt4
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: sgemm_tcu_mx
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_MXFP6_ENABLE -DITYPE=mxfp6 -DOTYPE=fp32 -DVX_CFG_TCU_TYPE_DPI
+  args: "-k32"
+- id: sgemm_tcu_mx-rtlsim-nvfp6-nt4
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: sgemm_tcu_mx
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP6_ENABLE -DITYPE=nvfp6 -DOTYPE=fp32 -DVX_CFG_TCU_TYPE_DPI -DTCU_MX_TLS
+  args: "-k32"
 
 # SimX<->rtlsim cycle parity on the MX datapath: same config on both drivers,
 # cycles must agree within tolerance (see model_parity.yaml).
@@ -255,6 +283,24 @@ tests:
   via: blackbox
   app: sgemm_tcu_mx
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DITYPE=mxfp8 -DOTYPE=fp32 -DVX_CFG_TCU_TYPE_DPI
+  args: "-k32"
+
+# FP6 occupies the FP8 lane shape (one element per byte, four per word). NT=4
+# mirrors the FP6 rtlsim cases so both legs share that build; the *_FP6_ENABLE
+# macros gate the RTL decode ids, and nvfp6 also carries the e4m3 block scale.
+- id: model_parity-mxfp6
+  check: model_parity
+  shape: {clusters: 1, cores: 4}
+  via: blackbox
+  app: sgemm_tcu_mx
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_MXFP6_ENABLE -DITYPE=mxfp6 -DOTYPE=fp32 -DVX_CFG_TCU_TYPE_DPI
+  args: "-k32"
+- id: model_parity-nvfp6
+  check: model_parity
+  shape: {clusters: 1, cores: 4}
+  via: blackbox
+  app: sgemm_tcu_mx
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP6_ENABLE -DITYPE=nvfp6 -DOTYPE=fp32 -DVX_CFG_TCU_TYPE_DPI -DTCU_MX_TLS
   args: "-k32"
 
 # Perf-regression twin of the model_parity-mxfp8 benchmark (same run, cycles-vs-baseline).

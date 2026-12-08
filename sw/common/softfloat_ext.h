@@ -28,6 +28,10 @@ typedef struct { uint8_t v, sf; } nvfloat4_t;  // e2m1 with e4m3 scale
 typedef struct { uint8_t sf; }    sfexp8_t;    // e8m0 scale factor
 typedef struct { uint8_t sf; }    sffloat8_t;  // e4m3 scale factor
 typedef struct { uint8_t v; }     float4_t;    // e2m1
+typedef struct { uint8_t v; }     float6_t;    // e3m2
+typedef struct { uint8_t v; }     bfloat6_t;   // e2m3
+typedef struct { uint8_t v, sf; } mxfloat6_t;  // e3m2 with e8m0 scale
+typedef struct { uint8_t v, sf; } nvfloat6_t;  // e2m3 with e4m3 scale
 
 uint_fast16_t f16_classify(float16_t);
 float16_t f16_rsqrte7(float16_t);
@@ -64,6 +68,18 @@ float32_t  nvfp4_to_f32(nvfloat4_t);
 
 float4_t  f32_to_f4e2m1(float32_t);
 float32_t f4e2m1_to_f32(float4_t);
+
+float6_t  f32_to_f6e3m2(float32_t);
+float32_t f6e3m2_to_f32(float6_t);
+
+bfloat6_t f32_to_f6e2m3(float32_t);
+float32_t f6e2m3_to_f32(bfloat6_t);
+
+mxfloat6_t f32_to_mxfp6(float32_t, sfexp8_t);
+float32_t  mxfp6_to_f32(mxfloat6_t);
+
+nvfloat6_t f32_to_nvfp6(float32_t, sffloat8_t);
+float32_t  nvfp6_to_f32(nvfloat6_t);
 
 uint32_t cvt_f32_to_custom(float value, uint32_t exp_bits, uint32_t sig_bits,
                            uint32_t frm, uint32_t *fflags);

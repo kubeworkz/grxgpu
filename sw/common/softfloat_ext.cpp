@@ -1071,6 +1071,137 @@ float4_t f32_to_f4e2m1(float32_t a) {
   return res;
 }
 
+// FP6 has no Infinity and no NaN: every one of the 64 codes is a number, so
+// the format is a fixed 32-entry magnitude table per encoding and conversion
+// is a table lookup plus a nearest-even search. cvt_f32_to_custom() cannot
+// serve here -- it maps an all-ones exponent to Inf for every format but e4m3.
+static const float F6_E3M2_CODES[32] = {
+  0.0f,  0.0625f, 0.125f, 0.1875f, 0.25f, 0.3125f, 0.375f, 0.4375f,
+  0.5f,  0.625f,  0.75f,  0.875f,  1.0f,  1.25f,   1.5f,   1.75f,
+  2.0f,  2.5f,    3.0f,   3.5f,    4.0f,  5.0f,    6.0f,   7.0f,
+  8.0f,  10.0f,   12.0f,  14.0f,   16.0f, 20.0f,   24.0f,  28.0f
+};
+
+static const float F6_E2M3_CODES[32] = {
+  0.0f,   0.125f, 0.25f,  0.375f, 0.5f,   0.625f, 0.75f,  0.875f,
+  1.0f,   1.125f, 1.25f,  1.375f, 1.5f,   1.625f, 1.75f,  1.875f,
+  2.0f,   2.25f,  2.5f,   2.75f,  3.0f,   3.25f,  3.5f,   3.75f,
+  4.0f,   4.5f,   5.0f,   5.5f,   6.0f,   6.5f,   7.0f,   7.5f
+};
+
+static uint8_t f32_to_f6_code(const float* codes, float value, uint32_t* fflags) {
+  const uint32_t FLAG_NX = 1u << 0; // inexact
+  const uint32_t FLAG_NV = 1u << 4; // invalid
+  uint32_t flags = 0;
+  uint8_t sign = std::signbit(value) ? 0x20 : 0x00;
+  float av = std::fabs(value);
+  uint8_t code;
+  if (std::isnan(value)) {
+    flags |= FLAG_NV;
+    code = 31;
+  } else if (av >= codes[31]) {
+    if (!std::isinf(av)) {
+      flags |= FLAG_NX;
+    }
+    code = 31;
+  } else {
+    uint32_t idx = 0;
+    while (codes[idx + 1] <= av) {
+      ++idx;
+    }
+    if (codes[idx] != av) {
+      // Round to nearest, ties to even: an even code has an even mantissa in
+      // both encodings, since their mantissa fields are the low bits.
+      float mid = (codes[idx] + codes[idx + 1]) * 0.5f;
+      if ((av > mid) || ((av == mid) && (idx & 1))) {
+        ++idx;
+      }
+      flags |= FLAG_NX;
+    }
+    code = static_cast<uint8_t>(idx);
+  }
+  if (fflags) {
+    *fflags |= flags;
+  }
+  return sign | code;
+}
+
+static float f6_code_to_f32(const float* codes, uint8_t value) {
+  float magnitude = codes[value & 0x1f];
+  return (value & 0x20) ? -magnitude : magnitude;
+}
+
+float32_t f6e3m2_to_f32(float6_t a) {
+  float32_t res;
+  res.v = vortex::bit_cast<uint32_t>(f6_code_to_f32(F6_E3M2_CODES, a.v));
+  return res;
+}
+
+float6_t f32_to_f6e3m2(float32_t a) {
+  uint32_t fflags = 0;
+  uint8_t code = f32_to_f6_code(F6_E3M2_CODES, vortex::bit_cast<float>(a.v), &fflags);
+  softfloat_exceptionFlags |= fflags;
+  float6_t res;
+  res.v = code & 0x3f;
+  return res;
+}
+
+float32_t f6e2m3_to_f32(bfloat6_t a) {
+  float32_t res;
+  res.v = vortex::bit_cast<uint32_t>(f6_code_to_f32(F6_E2M3_CODES, a.v));
+  return res;
+}
+
+bfloat6_t f32_to_f6e2m3(float32_t a) {
+  uint32_t fflags = 0;
+  uint8_t code = f32_to_f6_code(F6_E2M3_CODES, vortex::bit_cast<float>(a.v), &fflags);
+  softfloat_exceptionFlags |= fflags;
+  bfloat6_t res;
+  res.v = code & 0x3f;
+  return res;
+}
+
+float32_t mxfp6_to_f32(mxfloat6_t a) {
+  float base_value = vortex::bit_cast<float>(f6e3m2_to_f32({static_cast<uint8_t>(a.v & 0x3f)}).v);
+  int32_t scale_exp = static_cast<int32_t>(a.sf) - 127;
+  float32_t res;
+  res.v = vortex::bit_cast<uint32_t>(base_value * std::ldexp(1.0f, scale_exp));
+  return res;
+}
+
+mxfloat6_t f32_to_mxfp6(float32_t a, sfexp8_t scale_factor) {
+  int32_t scale_exp = static_cast<int32_t>(scale_factor.sf) - 127;
+  float scaled_value = vortex::bit_cast<float>(a.v) / std::ldexp(1.0f, scale_exp);
+  float32_t scaled_f32 = {vortex::bit_cast<uint32_t>(scaled_value)};
+  return {static_cast<uint8_t>(f32_to_f6e3m2(scaled_f32).v & 0x3f), scale_factor.sf};
+}
+
+float32_t nvfp6_to_f32(nvfloat6_t a) {
+  uint32_t fflags = 0;
+  float base_value = vortex::bit_cast<float>(f6e2m3_to_f32({static_cast<uint8_t>(a.v & 0x3f)}).v);
+  auto scale_factor = cvt_custom_to_f32(a.sf, 4, 3, softfloat_roundingMode, &fflags);
+  float32_t res;
+  res.v = vortex::bit_cast<uint32_t>(base_value * scale_factor);
+  softfloat_exceptionFlags |= fflags;
+  return res;
+}
+
+nvfloat6_t f32_to_nvfp6(float32_t a, sffloat8_t scale_factor) {
+  uint32_t fflags = 0;
+  float scale = cvt_custom_to_f32(scale_factor.sf, 4, 3, softfloat_roundingMode, &fflags);
+  if (!std::isfinite(scale) || scale == 0.0f) {
+    scale = 1.0f;
+  }
+  float scaled_value = vortex::bit_cast<float>(a.v) / scale;
+  float32_t scaled_f32 = {vortex::bit_cast<uint32_t>(scaled_value)};
+  auto out = f32_to_f6e2m3(scaled_f32).v;
+  softfloat_exceptionFlags |= fflags;
+  nvfloat6_t res;
+  res.v = out & 0x3f;
+  res.sf = scale_factor.sf;
+  return res;
+}
+
 #ifdef __cplusplus
 }
 #endif

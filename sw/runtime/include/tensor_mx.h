@@ -164,6 +164,43 @@ struct mx_format_t<nvfp4> {
   }
 };
 
+template <>
+struct mx_format_t<mxfp6> {
+  using storage_type = uint8_t;
+  static constexpr bool needs_tensor_scale = false;
+
+  static uint8_t select_scale(float max_abs) {
+    return select_e8m0_scale(max_abs, 28.0f);
+  }
+
+  static storage_type convert(float v, uint8_t sf) {
+    return rv_ftomxfp6_s(bit_cast<uint32_t>(v), sf, 0, nullptr) & 0x3f;
+  }
+};
+
+template <>
+struct mx_format_t<nvfp6> {
+  using storage_type = uint8_t;
+  static constexpr bool needs_tensor_scale = true;
+
+  static uint8_t select_scale(float max_abs) {
+    if (!(max_abs > 0.0f) || !std::isfinite(max_abs)) {
+      return rv_ftoe4m3_s(bit_cast<uint32_t>(1.0f), 0, nullptr);
+    }
+    float target = max_abs / 7.5f;
+    uint8_t sf = rv_ftoe4m3_s(bit_cast<uint32_t>(target), 0, nullptr);
+    float sf_val = bit_cast<float>(rv_e4m3tof_s(sf, 0, nullptr));
+    if (sf == 0 || !std::isfinite(sf_val) || !(sf_val > 0.0f)) {
+      sf = rv_ftoe4m3_s(bit_cast<uint32_t>(1.0f), 0, nullptr);
+    }
+    return sf;
+  }
+
+  static storage_type convert(float v, uint8_t sf) {
+    return rv_ftonvfp6_s(bit_cast<uint32_t>(v), sf, 0, nullptr) & 0x3f;
+  }
+};
+
 template <typename FormatT>
 inline void write_mx_value(typename mx_format_t<FormatT>::storage_type* quantized,
                            uint32_t offset,

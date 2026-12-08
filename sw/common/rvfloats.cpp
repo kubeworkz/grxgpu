@@ -692,6 +692,84 @@ uint8_t rv_ftonvfp4_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
   return nvfp4.v;
 }
 
+uint32_t rv_e3m2tof_s(uint8_t a, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  float6_t f6;
+  f6.v = a;
+  float32_t f32 = f6e3m2_to_f32(f6);
+  if (fflags) { *fflags = softfloat_exceptionFlags; }
+  return f32.v;
+}
+
+uint8_t rv_ftoe3m2_s(uint32_t a, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  float32_t f32;
+  f32.v = a;
+  float6_t f6 = f32_to_f6e3m2(f32);
+  if (fflags) { *fflags = softfloat_exceptionFlags; }
+  return f6.v;
+}
+
+uint32_t rv_e2m3tof_s(uint8_t a, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  bfloat6_t f6;
+  f6.v = a;
+  float32_t f32 = f6e2m3_to_f32(f6);
+  if (fflags) { *fflags = softfloat_exceptionFlags; }
+  return f32.v;
+}
+
+uint8_t rv_ftoe2m3_s(uint32_t a, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  float32_t f32;
+  f32.v = a;
+  bfloat6_t f6 = f32_to_f6e2m3(f32);
+  if (fflags) { *fflags = softfloat_exceptionFlags; }
+  return f6.v;
+}
+
+uint32_t rv_mxfp6tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  mxfloat6_t mxfp6;
+  mxfp6.v = a;
+  mxfp6.sf = sf;
+  float32_t f32 = mxfp6_to_f32(mxfp6);
+  if (fflags) { *fflags = softfloat_exceptionFlags; }
+  return f32.v;
+}
+
+uint8_t rv_ftomxfp6_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  float32_t f32;
+  f32.v = a;
+  sfexp8_t scale_factor;
+  scale_factor.sf = sf;
+  mxfloat6_t mxfp6 = f32_to_mxfp6(f32, scale_factor);
+  if (fflags) { *fflags = softfloat_exceptionFlags; }
+  return mxfp6.v;
+}
+
+uint32_t rv_nvfp6tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  nvfloat6_t nvfp6;
+  nvfp6.v = a;
+  nvfp6.sf = sf;
+  float32_t f32 = nvfp6_to_f32(nvfp6);
+  if (fflags) { *fflags = softfloat_exceptionFlags; }
+  return f32.v;
+}
+
+uint8_t rv_ftonvfp6_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  float32_t f32;
+  f32.v = a;
+  sffloat8_t scale_factor;
+  scale_factor.sf = sf;
+  nvfloat6_t nvfp6 = f32_to_nvfp6(f32, scale_factor);
+  if (fflags) { *fflags = softfloat_exceptionFlags; }
+  return nvfp6.v;
+}
+
 uint32_t rv_e2m1tof_s(uint8_t a, uint32_t frm, uint32_t* fflags) {
   rv_init(frm);
   float4_t f4;

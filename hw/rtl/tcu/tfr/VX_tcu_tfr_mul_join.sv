@@ -34,6 +34,12 @@ module VX_tcu_tfr_mul_join import VX_tcu_pkg::*; #(
 `define TFR_JOIN_F16_ENABLE
 `endif
 
+`ifdef VX_CFG_TCU_MXFP6_ENABLE
+`define TFR_JOIN_F6_ENABLE
+`elsif VX_CFG_TCU_NVFP6_ENABLE
+`define TFR_JOIN_F6_ENABLE
+`endif
+
 `ifdef TFR_JOIN_F16_ENABLE
     input wire [TCK-1:0][24:0]      sig_f16,
     input wire [TCK-1:0][EXP_W-1:0] exp_f16,
@@ -59,6 +65,12 @@ module VX_tcu_tfr_mul_join import VX_tcu_pkg::*; #(
 `endif
 `ifdef VX_CFG_TCU_INT4_ENABLE
     input wire [TCK-1:0][24:0]      sig_int4,
+`endif
+
+`ifdef TFR_JOIN_F6_ENABLE
+    input wire [TCK-1:0][24:0]      sig_f6,
+    input wire [TCK-1:0][EXP_W-1:0] exp_f6,
+    input fedp_excep_t [TCK-1:0]    exc_f6,
 `endif
 
     output logic [TCK:0][24:0]      sig_out,
@@ -124,6 +136,23 @@ module VX_tcu_tfr_mul_join import VX_tcu_pkg::*; #(
         `endif
         `endif
 
+        `ifdef VX_CFG_TCU_MX_ENABLE
+        `ifdef VX_CFG_TCU_MXFP6_ENABLE
+            TCU_MXFP6_ID: begin
+                sig_sel = sig_f6;
+                exp_sel = exp_f6;
+                exc_sel = exc_f6;
+            end
+        `endif
+        `ifdef VX_CFG_TCU_NVFP6_ENABLE
+            TCU_NVFP6_ID: begin
+                sig_sel = sig_f6;
+                exp_sel = exp_f6;
+                exc_sel = exc_f6;
+            end
+        `endif
+        `endif
+
         `ifdef VX_CFG_TCU_INT8_ENABLE
             TCU_I8_ID, TCU_U8_ID
             : begin
@@ -184,4 +213,8 @@ endmodule
 
 `ifdef TFR_JOIN_F16_ENABLE
 `undef TFR_JOIN_F16_ENABLE
+`endif
+
+`ifdef TFR_JOIN_F6_ENABLE
+`undef TFR_JOIN_F6_ENABLE
 `endif

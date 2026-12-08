@@ -351,6 +351,14 @@ void dpi_f2f(bool enable, int dst_fmt, int src_fmt, int64_t a, const svBitVecVal
     case 7: // nvfp4
       *result = nan_box(rv_e2m1tof_s(check_boxing4(a, 0xFF), *frm, fflags));
       break;
+    // FP6 defines no Inf/NaN encoding, so a malformed boxing has no NaN code to
+    // fall back on and reads as zero instead.
+    case 8: // mxfp6 (e3m2)
+      *result = nan_box(rv_e3m2tof_s(check_boxing8(a, 0x00), *frm, fflags));
+      break;
+    case 9: // nvfp6 (e2m3)
+      *result = nan_box(rv_e2m3tof_s(check_boxing8(a, 0x00), *frm, fflags));
+      break;
     default:
       std::abort();
     }
