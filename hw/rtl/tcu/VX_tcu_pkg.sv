@@ -177,36 +177,54 @@ package VX_tcu_pkg;
 
     localparam TCU_MAX_INPUTS = TCU_TC_K * TCU_MAX_ELT_RATIO;
 
-    function automatic int unsigned mx_fedp_sf_count(
-        input int unsigned data_bits,
-        input int unsigned block_elems
-    );
-        automatic int unsigned sparse_ratio = `VX_CFG_TCU_SPARSE_ENABLED ? 2 : 1;
-        automatic int unsigned fedp_elems = TCU_WG_FEDP_K * (32 / data_bits) * sparse_ratio;
-        return (fedp_elems + block_elems - 1) / block_elems;
-    endfunction
+    // Scale factors consumed per FEDP step, per element width: ceil(fedp_elems /
+    // block_elems). These stay plain constant expressions: a function call in a
+    // package parameter is re-expanded at every use site, and inside a generate
+    // scope that expansion carries the instance path, which stops elaboration.
+    localparam TCU_MX_SPARSE_RATIO  = `VX_CFG_TCU_SPARSE_ENABLED ? 2 : 1;
+    localparam TCU_MX_FEDP_ELEMS_8B = TCU_WG_FEDP_K * (32 / 8) * TCU_MX_SPARSE_RATIO;
+    localparam TCU_MX_FEDP_ELEMS_4B = TCU_WG_FEDP_K * (32 / 4) * TCU_MX_SPARSE_RATIO;
 
-    function automatic int unsigned mx_max_fedp_sf();
-        automatic int unsigned max_sf = 1;
+    // Selected by the same ifdefs the datapath uses: the *_ENABLED mirrors in
+    // VX_config.vh come from the toml baseline and do not follow -D overrides.
+    localparam TCU_MX_SF_FP8 =
     `ifdef VX_CFG_TCU_FP8_ENABLE
-        max_sf = `MAX(max_sf, mx_fedp_sf_count(8, 32));
+        (TCU_MX_FEDP_ELEMS_8B + 31) / 32;
+    `else
+        1;
     `endif
-    `ifdef VX_CFG_TCU_MXFP4_ENABLE
-        max_sf = `MAX(max_sf, mx_fedp_sf_count(4, 32));
-    `endif
-    `ifdef VX_CFG_TCU_NVFP4_ENABLE
-        max_sf = `MAX(max_sf, mx_fedp_sf_count(4, 16));
-    `endif
-    `ifdef VX_CFG_TCU_MXFP6_ENABLE
-        max_sf = `MAX(max_sf, mx_fedp_sf_count(8, 32));
-    `endif
-    `ifdef VX_CFG_TCU_NVFP6_ENABLE
-        max_sf = `MAX(max_sf, mx_fedp_sf_count(8, 16));
-    `endif
-        return max_sf;
-    endfunction
 
-    localparam TCU_MX_MAX_SF = mx_max_fedp_sf();
+    localparam TCU_MX_SF_MXFP6 =
+    `ifdef VX_CFG_TCU_MXFP6_ENABLE
+        (TCU_MX_FEDP_ELEMS_8B + 31) / 32;
+    `else
+        1;
+    `endif
+
+    localparam TCU_MX_SF_NVFP6 =
+    `ifdef VX_CFG_TCU_NVFP6_ENABLE
+        (TCU_MX_FEDP_ELEMS_8B + 15) / 16;
+    `else
+        1;
+    `endif
+
+    localparam TCU_MX_SF_MXFP4 =
+    `ifdef VX_CFG_TCU_MXFP4_ENABLE
+        (TCU_MX_FEDP_ELEMS_4B + 31) / 32;
+    `else
+        1;
+    `endif
+
+    localparam TCU_MX_SF_NVFP4 =
+    `ifdef VX_CFG_TCU_NVFP4_ENABLE
+        (TCU_MX_FEDP_ELEMS_4B + 15) / 16;
+    `else
+        1;
+    `endif
+
+    localparam TCU_MX_MAX_SF = `MAX(`MAX(TCU_MX_SF_FP8, TCU_MX_SF_MXFP6),
+                                `MAX(`MAX(TCU_MX_SF_NVFP6, TCU_MX_SF_MXFP4),
+                                     `MAX(TCU_MX_SF_NVFP4, 1)));
 
     `ifdef VX_CFG_TCU_TF32_ENABLE
         localparam TCU_EXP_BITS = 10;
