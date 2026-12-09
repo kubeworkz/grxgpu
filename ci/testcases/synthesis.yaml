@@ -19,3 +19,16 @@ tests:
     via: script
     configs: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_EXT_AMO_ENABLE -DVX_CFG_EXT_RVC_ENABLE"
     run: "make -C hw/syn/yosys NUM_CORES=4 PREFIX=build-tcu-sparse-amo-rvc"
+  # MX adds TCU package constants and scale-factor widths that no non-MX build
+  # instantiates, so a constant that sv2v re-expands as a package function call
+  # (yosys rejects that at read time) can only break a build carrying
+  # VX_CFG_TCU_MX_ENABLE. This case reads the generated netlist for every MX
+  # block-scale format at one core and stops after the hierarchy check: it covers
+  # that the MX configs elaborate, not that their arithmetic is right.
+  - id: tcu-mx-elaborate
+    via: script
+    configs: >-
+      -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE
+      -DVX_CFG_TCU_MXFP6_ENABLE -DVX_CFG_TCU_NVFP6_ENABLE -DVX_CFG_TCU_FP4_ENABLE
+      -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE
+    run: "make -C hw/syn/yosys NUM_CORES=1 PREFIX=build-tcu-mx-elaborate elaborate"

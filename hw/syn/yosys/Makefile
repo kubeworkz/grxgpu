@@ -129,6 +129,20 @@ gen-sources: $(BUILD_DIR)/sources.txt
 $(BUILD_DIR)/sources.txt: $(BUILD_DIR)/project.v
 	echo $(realpath $(BUILD_DIR)/project.v) > $(BUILD_DIR)/sources.txt
 
+# Front end only: read the generated netlist into yosys, resolve the hierarchy
+# and convert the processes, then stop. This is the stage a package constant
+# breaks when sv2v re-expands it as a call at every use site (yosys then rejects
+# the netlist at read time), and it costs minutes where the mapping below costs
+# an hour, so a config whose extension paths are only exercised here stays
+# cheap to gate.
+elaborate: $(BUILD_DIR)/sources.txt
+	cd $(BUILD_DIR); TOP=$(TOP_LEVEL_ENTITY) \
+	SRC_FILE=sources.txt \
+	BB_MODULES="VX_dp_ram_asic,VX_sp_ram_asic" \
+	TOOL_DIR=$(SCRIPT_DIR) \
+	RUN_SYNTH=0 RUN_PROC=1 RUN_MAP=0 RUN_STA=0 \
+	$(SRC_DIR)/run_synth.sh
+
 synthesis: $(BUILD_DIR)/sources.txt
 	cd $(BUILD_DIR); TOP=$(TOP_LEVEL_ENTITY) \
 	SRC_FILE=sources.txt \
