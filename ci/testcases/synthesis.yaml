@@ -32,3 +32,14 @@ tests:
       -DVX_CFG_TCU_MXFP6_ENABLE -DVX_CFG_TCU_NVFP6_ENABLE -DVX_CFG_TCU_FP4_ENABLE
       -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE
     run: "make -C hw/syn/yosys NUM_CORES=1 PREFIX=build-tcu-mx-elaborate elaborate"
+  # The elaboration case above stops before the passes that cost the hours, so
+  # an MX build has never been mapped or timed. This one carries MX and FP8
+  # through synth, techmap and STA: the only place a format-gated path meets a
+  # real liberty cell and a clock. It pins the smallest shape because at the 4x4
+  # default the passes before mapping alone ran past the cell's per-command cap;
+  # one warp of one thread still instantiates the MX datapath and its package
+  # constants, and the whole flow finishes in about forty minutes.
+  - id: tcu-mx-fp8
+    via: script
+    configs: "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_NUM_WARPS=1 -DVX_CFG_NUM_THREADS=1"
+    run: "make -C hw/syn/yosys NUM_CORES=1 PREFIX=build-tcu-mx-fp8 timing"
