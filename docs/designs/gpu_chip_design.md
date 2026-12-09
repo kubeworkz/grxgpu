@@ -6,7 +6,8 @@ execution, memory hierarchy, interconnect, and the CUDA-style programming
 model — for a new device codenamed **G100**.
 **Baseline reference:** the compute/memory blueprint of NVIDIA's Volta →
 Hopper generation (V100 / A100 / H100) as summarized in the NAS KB article
-*Basics on NVIDIA GPU Hardware Architecture*
+*Basics on NVIDIA GPU Hardware Architecture*, with Blackwell (B200) as the
+shipping point it is measured against today
 ([Article ID 704](https://www.nas.nasa.gov/hecc/support/kb/entry/704/), last
 updated 2025-09-25).
 **Implementation substrate:** the Vortex RISC-V GPGPU stack. Wherever the
@@ -64,29 +65,34 @@ Design principles for G100:
 
 ---
 
-## 2. Design targets — comparison with V100 / A100 / H100
+## 2. Design targets — comparison with V100 / A100 / H100 / B200
 
-Flagship configuration (see §11 for the config table). Numbers for
-V100/A100/H100 are from the article.
+Flagship configuration (see §11 for the config table). V100 and A100 numbers
+are from the article; H100 SXM5 numbers are from the H100 whitepaper's
+Table 1; B200 numbers are from the Blackwell technical brief's per-GPU HGX
+B200 column. All tensor figures are dense unless marked.
 
-| Resource | V100 | A100 | H100 (GH200) | **G100 (target)** |
-|---|---|---|---|---|
-| Streaming Multiprocessors | 80 | 108 | 132 | **128** (8 clusters × 16 cores) |
-| FP32 CUDA cores / SM | 64 | 64 | 128 | **128** |
-| FP64 CUDA cores / SM | 32 | 32 | 64 | **64** |
-| Tensor cores / SM (gen) | 8 (1st) | 4 (3rd) | 4 (4th) | **4 (5th)** |
-| Registers / SM | 65,536 (256 KB) | 65,536 (256 KB) | 65,536 (256 KB) | **65,536 (256 KB)** |
-| Combined L1/shared / SM | 128 KB (96 KB smem) | 192 KB (164 KB smem) | 256 KB (228 KB smem) | **256 KB (228 KB smem)** |
-| L2 (shared) | 6,144 KB | 40 MB | 60 MB | **64 MB** (8 × 8 MB slices) |
-| Device memory | HBM2 40 GB, 900 GB/s | HBM2e 80 GB, ~2 TB/s | HBM3 96 GB, 3.35–4 TB/s | **HBM3e 128 GB, ~6.4 TB/s** |
-| NVLink | 6× 300 GB/s | 12× 600 GB/s | 18× 900 GB/s | **18× ~1.8 TB/s** |
-| Host interface | PCIe 3.0 x16 (32 GB/s) | PCIe 4.0 x16 (64 GB/s) | PCIe 5.0 x16 (128 GB/s) / NVLink-C2C (900 GB/s) | **PCIe 6.0 x16 (256 GB/s) or NVLink-C2C** |
-| Clock | 1530 MHz | 1410 MHz | 1980 MHz | **~2.0 GHz** |
-| Compute capability | 7.0 | 8.0 | 9.0 | **10.0 (design target)** |
+| Resource | V100 | A100 | H100 SXM5 | B200 (HGX) | **G100 (target)** |
+|---|---|---|---|---|---|
+| Streaming Multiprocessors | 80 | 108 | 132 | 148 (two dies) | **128** (8 clusters × 16 cores) |
+| FP32 CUDA cores / SM | 64 | 64 | 128 | 128 | **128** |
+| FP64 CUDA cores / SM | 32 | 32 | 64 | 64 | **64** |
+| Tensor cores / SM (gen) | 8 (1st) | 4 (3rd) | 4 (4th) | 4 (5th) | **4 (5th)** |
+| Registers / SM | 65,536 (256 KB) | 65,536 (256 KB) | 65,536 (256 KB) | 256 KB ¹ | **65,536 (256 KB)** |
+| Combined L1/shared / SM | 128 KB (96 KB smem) | 192 KB (164 KB smem) | 256 KB (228 KB smem) | 256 KB + 256 KB tensor memory ¹ | **256 KB (228 KB smem)** |
+| L2 (shared) | 6,144 KB | 40 MB | 50 MB | not published | **64 MB** (8 × 8 MB slices) |
+| Device memory | HBM2 40 GB, 900 GB/s | HBM2e 80 GB, ~2 TB/s | HBM3 80 GB, 3.35 TB/s | HBM3e 180 GB, 7.7 TB/s | **HBM3e 128 GB, ~6.4 TB/s** |
+| GPU link | 6× 300 GB/s | 12× 600 GB/s | 900 GB/s | 1.8 TB/s | **18× ~1.8 TB/s** |
+| Host interface | PCIe 3.0 x16 (32 GB/s) | PCIe 4.0 x16 (64 GB/s) | PCIe 5.0 x16 (128 GB/s) | PCIe 5.0 x16 (128 GB/s) | **PCIe 6.0 x16 (256 GB/s) or NVLink-C2C** |
+| Dense FP16 tensor | 125 TFLOPS | 312 TFLOPS | 989 TFLOPS | 2,250 TFLOPS | **1.05 PFLOPS** |
+| Dense FP8 tensor | — | — | 1,979 TFLOPS | 4,500 TFLOPS | **2.1 PFLOPS** |
+| Dense FP4 tensor | — | — | — | 9,000 TFLOPS | not specified (MX path only) |
+| Clock | 1530 MHz | 1410 MHz | 1,830 MHz tensor / 1,980 MHz FP32 | not published | **~2.0 GHz** |
+| TDP | 300 W | 400 W | up to 700 W | 1,000 W | not specified |
+| Compute capability | 7.0 | 8.0 | 9.0 | 10.0 | **10.0 (design target)** |
 
-The G100 sits at H100-class scale with a next-generation memory/interconnect
-budget: 128 SMs at 2.0 GHz (vs 132 at 1.98 GHz), HBM3e at ~2× H100's
-bandwidth, and NVLink-class chip-to-chip bandwidth.
+¹ NVIDIA's brief publishes system-level Blackwell numbers only; the per-SM
+cache, register and tensor-memory sizes come from third-party analysis.
 
 **This table is a paper target for an advanced node, not a 28 nm tapeout
 configuration.** The tapeout plan's "128-core G100" is a different machine:
@@ -96,6 +102,44 @@ against 160 MB here. This table's register files, L1/shared and L2 alone need
 4–5× that plan's entire die. See
 [the G100 production baseline](../proposals/g100_production_baseline.md) §2–§5
 for the reconciliation.
+
+**Compute parity with H100, behind B200.** 4,096 dense FP16 FLOP/clk/SM is
+exactly H100's rate (989 TFLOPS over 132 SMs at 1.83 GHz), so the 1.05 PFLOPS
+FP16 and 2.1 PFLOPS FP8 in §12 are H100's per-SM rate at 128 SMs and 2.0 GHz,
+not an advance on it. B200 doubles the per-SM tensor rate and adds FP4:
+4,500 dense FP8 is 2.1× the target and 9,000 dense FP4 is 4.3×. The target's
+lead is in capacity, not throughput — 64 MB L2 against 50 MB, and 128 GB
+HBM3e — and even there B200's 7.7 TB/s is 1.2× the target's 6.4 TB/s and its
+1.8 TB/s NVLink equals the target's.
+
+### 2.1 What exists today, and why this table is a target
+
+Nothing in the G100 column is implemented. Two numbers set the distance:
+
+- **The RTL's tensor rate.** `VX_tcu_pkg.sv` sizes one TCU block as
+  `TC_M × TC_N` outputs with a `K = TC_K` dot product per FEDP, so a block
+  issues `TC_M × TC_N × TC_K` MACs per cycle: 8 at the 4-thread block
+  (2×2×2) and 128 at the 32-thread block (8×4×4). With `ISSUE_WIDTH = 4`
+  blocks per core, 128 cores and 2.0 GHz that is 16 TFLOPS FP16 at 4 threads
+  and a 262 TFLOPS upper bound at 32 threads — 3.8× below H100 SXM5 and 8.6×
+  below B200, before clock or power. That 262 TFLOPS is the FEDP datapath's
+  ceiling, not a sustainable rate: the one measured GEMM is 100% blocked on
+  operand fetch (next bullet), so no run reaches it until the fetch path
+  changes. The 1.05 PFLOPS row needs 4,096 FLOP/clk/SM, four times what the
+  32-thread geometry provides.
+- **The one measured tensor workload.** The K=512, 512³ fp16 GEMM in
+  [grxgpu_tensor_engine](../proposals/grxgpu_tensor_engine.md) §1 takes
+  28,080,063 cycles on the 8×16 configuration in SimX: 2·512³ / 28.08e6 =
+  9.6 FLOP/cycle, about 19 GFLOPS at 2 GHz, or 0.007% of the RTL peak above.
+  Every WGMMA group waits on the B tile (100% `b_only` gate stall). This is a
+  SimX figure, not silicon, and it is the only end-to-end tensor rate the
+  project has.
+
+So the comparison has three levels: B200 at 4,500 TFLOPS dense FP8 is the
+shipping point; the G100 specification at 2.1 PFLOPS is H100-class paper
+arithmetic; the RTL's datapath ceiling at the widest warp is a quarter of that
+specification, and operand fetch keeps every measured run below the ceiling.
+Any claim that G100 "beats H100" rests on the memory table, not on compute.
 
 ---
 
@@ -408,7 +452,8 @@ RISC-V ISA extension (TMC/WSPAWN/SPLIT/JOIN/PRED/BAR, TCU).
 - **4 fifth-generation tensor cores per SM** (up from 8×1st-gen V100,
   4×3rd-gen A100, 4×4th-gen H100).
 - Each core: **512 FP16 FMA/clock** → 2,048 FMA/clock/SM (4,096 FLOP/clock/
-  SM) — 2× the per-SM FP16 rate the article cites for A100.
+  SM) — 2× the per-SM FP16 rate the article cites for A100, equal to H100's
+  and half of B200's (see §2.1 for what the RTL provides).
 - Formats: FP16, BF16, TF32, FP64, FP8 (e4m3), INT8/INT4, and block-scaled
   MX (mxfp8/mxfp4) — the Vortex TCU already implements these format paths
   (`VX_CFG_TCU_*_ENABLE`), with **new** FP8/TF32/FP64 enabled in the
@@ -464,6 +509,10 @@ At 2.0 GHz, 128 SMs. FLOP counts are FMA×2.
 | FP8 (tensor, dense) | 8192 | **2.1 PFLOPS** |
 | FP8 (tensor, 2:4 sparse) | 16384 | **4.2 PFLOPS** |
 | INT8 (tensor) | 8192 | **2.1 POPS** |
+
+These are geometry × per-SM rate, not measured throughput: H100 SXM5 ships
+989/1,979 TFLOPS and B200 2,250/4,500 dense FP16/FP8, while the RTL and the
+one measured GEMM are far below all of them (§2.1).
 
 Memory/interconnect bandwidth: HBM3e **~6.4 TB/s**, NVLink **~1.8 TB/s**
 bidirectional, PCIe 6.0 x16 **256 GB/s** bidirectional.
@@ -540,7 +589,10 @@ Phases land on the Vortex stack; each phase keeps SimX↔RTL parity green
   numbers cited throughout).
 - NVIDIA *Tesla V100 GPU Architecture* white paper.
 - NVIDIA *A100 Tensor Core GPU Architecture* white paper.
-- NVIDIA *H100 Tensor Core GPU Architecture* white paper.
+- NVIDIA *H100 Tensor Core GPU Architecture* white paper (Table 1: H100
+  SXM5 peaks and clocks).
+- NVIDIA *Blackwell Architecture Technical Overview*, Table 3 (per-GPU HGX
+  B200 peaks, memory, NVLink and TDP).
 - Vortex: *Extending the RISC-V ISA for GPGPU and 3D-Graphics* (MICRO'21).
 - Vortex design docs: [microarchitecture](microarchitecture.md),
   [tensor_core_wgmma_engine](tensor_core_wgmma_engine.md),
