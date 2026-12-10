@@ -59,6 +59,92 @@
    and oneAPI SDKs. Source-tree paths (`$VORTEX_HOME`) and build-tree
    paths (`$VORTEX_BUILD_DIR`) are not exposed to those consumers.
 
+## aarch64 build host (SimX only)
+
+Verified on an Ubuntu 26.04 aarch64 host (16 vCPU Neoverse-N1, 30 GB) whose
+tool dir was populated by hand: `~/tools` holds `riscv32-gnu-toolchain`,
+`llvm-vortex`, `libc32` and `libcrt32`, so `ci/toolchain_install.sh` is not
+needed. A SimX-only build of this tree takes under 500 MB.
+
+1. Carry the tree over as a tar. A Windows checkout has no rsync path to the
+   host, and `build/` dirs plus `.git` only add size:
+
+   ```
+   tar czf - --exclude=./build --exclude=./build32 --exclude=./build64 \
+     --exclude=./scratchpad --exclude=./.git . \
+     | ssh <host> 'mkdir -p ~/vx && tar xzf - -C ~/vx'
+   ```
+
+2. Configure with an OS version the script accepts:
+
+   ```
+   cd ~/vx && mkdir -p build32 && cd build32
+   ../configure --xlen=32 --tooldir=$HOME/tools --osversion=ubuntu/focal
+   ```
+
+   `detect_osversion` maps the `/etc/os-release` codename through a table that
+   knows bionic, focal, jammy and noble only; anything newer resolves to
+   `unsupported` and configure exits with `Error: Unsupported OS.` before it
+   copies a file. `--osversion` is otherwise just a path component for the
+   prebuilt toolchain bundles (`<repo>/<tool>/$OSVERSION/...` in
+   `ci/toolchain_install.sh.in`), so any accepted value works when the tool dir
+   is populated by hand.
+
+3. Rebuild the native libraries. `third_party` ships prebuilt x86-64 archives,
+   so an aarch64 link fails with `Relocations in generic ELF (EM: 62)` for
+   softfloat, or `skipping incompatible .../libramulator.so` for ramulator:
+
+   ```
+   cd ~/vx/third_party
+   make softfloat
+   rm -rf ramulator/build ramulator/libramulator.so
+   mkdir -p ramulator/build && cd ramulator/build && cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ..
+   cd ~/vx/third_party && make ramulator
+   rm -f cocogfx/libcocogfx.a && make cocogfx
+   ```
+
+   The softfloat archive keeps its `Linux-x86_64-GCC` output directory name; that
+   is a fixed path in the Makefile, not a statement about the architecture, and
+   the host compiler fills it with aarch64 objects. CMake 4.x drops compatibility
+   with `cmake_minimum_required(VERSION <3.5)`, which ramulator's bundled
+   yaml-cpp still declares; the policy flag lands in the CMake cache, so later
+   `make ramulator` runs keep working.
+
+4. Build only what a SimX run loads. The default `make` also elaborates the
+   Verilator rtlsim model, several minutes and about 1.4 GB that SimX never
+   opens:
+
+   ```
+   cd ~/vx/build32
+   for t in sim/simx sw/kernel sw/runtime/stub sw/runtime/simx \
+            tests/regression/sgemm_tcu_wg_dxa; do
+     make -s -C $t || break
+   done
+   ```
+
+   Disk, measured on that host:
+
+   | Part | Size |
+   |---|---|
+   | Source tree, no build dirs | 414 MB |
+   | `build32`, SimX only | 19 MB |
+   | `third_party/ramulator/build` | 64 MB |
+   | Whole tree after this build | 439 MB |
+   | Verilator rtlsim model, if built | about 1.4 GB |
+
+5. Run an app:
+
+   ```
+   cd ~/vx/build32/tests/regression/sgemm_tcu_wg_dxa
+   LD_LIBRARY_PATH=$PWD/../../sw/runtime:$PWD/../../sw/runtime/simx \
+     VORTEX_DRIVER=simx ./sgemm_tcu_wg_dxa -m 512 -n 512 -k 512
+   ```
+
+   A simulated cycle count also depends on the device compiler: when the host's
+   `riscv32-unknown-elf-gcc` version differs from the one that produced a
+   reference result, the generated `kernel.vxbin` differs and the cycle count can
+   move with it. Compare the archive hashes before comparing cycles.
+
 ## RHEL 8
 Note: depending on the system, some of the toolchain may need to be recompiled for non-Ubuntu Linux. The source for the tools can be found [here](https://github.com/vortexgpgpu/).
 
