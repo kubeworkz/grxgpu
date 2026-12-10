@@ -59,7 +59,7 @@ not restate them.
 | 11 ★ | Integer ALU has no min/max: 14 of 16 four-bit `INST_ALU_*` codes used (0001, 0110 free), sub-decoded by `op[3:2]`; `rs3_data` exists in the execute bundle (used by WGATHER) | F4 reuses `rs3` and the free codes |
 | 12 | `VX_alu_unit.sv` is a lane-dispatch/PE-switch wrapper with a fixed result path and no per-op latency table | F4 keeps the existing result path |
 | 13 | DSMEM exists in SimX and the kernel API only; `grep -i dsmem hw/rtl` is empty | F3's cooperation benches are SimX-only until DSMEM reaches RTL |
-| 14 | TCU covers TF32/FP16/BF16/FP8 and MXFP8/MXBF8/MXFP4 with per-block scales | Transformer-Engine FP8 is already ahead of H100; not proposed |
+| 14 | TCU covers TF32/FP16/BF16/FP8 and MXFP8/MXBF8/MXFP4 with per-block scales | The *formats* are ahead of H100, which has FP8 but no FP4 or microscaling. The *rate* is not: see [gpu_chip_design](../designs/gpu_chip_design.md) §2. Format support is not proposed here |
 
 Multi-cluster benches use `hw/unittest/t0_cluster/README.md` (Verilator 5.046,
 AArch64 host, 257 s to elaborate and emit, then a linked boot check).
@@ -339,7 +339,12 @@ produce its parity case is not ready to land.
   only useful if kernels can express producer/consumer structure, but that is a
   programming-model change.
 - **Transformer Engine software (FP8 scaling policy, dynamic recast).** The TCU
-  already has FP8 and microscaling; what is missing is the kernel-library layer.
+  already has the FP8 and microscaling data paths; what is missing is the
+  kernel-library layer. Having the narrower formats is not the same as having
+  the throughput: the tensor ceiling at the widest warp is 262 TFLOPS against
+  H100's 989 dense FP16, and no measured run reaches the ceiling because
+  operand fetch blocks it ([gpu_chip_design](../designs/gpu_chip_design.md)
+  §2.1).
 - **MIG, confidential computing, in-network reduction.** System features; G100
   has no partitioning or fabric to hang them on.
 - **New swizzle or interleave modes.** Those fields exist in the descriptor meta
