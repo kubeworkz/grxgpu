@@ -964,12 +964,15 @@ kernel's WGMMA tile makes the same step, 4×8×8 (256 MACs) to 16×16×16
 the filed run's shape, and the 32-thread run in flight measures how much of that
 ceiling the kernel keeps.
 
-**Gap 2 — utilization, 1.9%.** The filed run retires 19.46 FLOP/cycle. One
-2 GHz core issues 1,024 FLOP/cycle at the wide geometry, so the run holds 1.9%
-of one core's tensor datapath, which is 0.015% of all 128 cores (262 TFLOPS, the
-comparison §2.1 makes). The missing 98% goes to operand delivery, not to math:
-62% of the instruction stream is ALU setup, `scrb` stalls 92% of core cycles and
-`sfu` 96% (§8.3). The tensor unit itself never stalls — `tcu` is 0% (§8.2).
+**Gap 2 — utilization, 1.9%.** The filed run retires 19.46 FLOP/cycle for the
+whole chip. One 2 GHz core issues 1,024 FLOP/cycle at the wide geometry, so the
+whole chip can issue 128 × 1,024 = 131,072 FLOP/cycle. The run is 19.46 / 1,024
+= 1.9% of one wide core, and 19.46 / 131,072 = 0.015% of the chip — the same
+ratio scaled by the 128 cores, which is the 0.015% of the 262 TFLOPS ceiling
+that §2.1 quotes. Read 1.9% as the chip's rate in one core's units. The 98% that
+one core's rate is missing goes to operand delivery, not to math: 62% of the
+instruction stream is ALU setup, `scrb` stalls 92% of core cycles and `sfu` 96%
+(§8.3). The tensor unit itself never stalls — `tcu` is 0% (§8.2).
 
 | Order | Lever | Gap closed | Budget | Cost |
 |---|---|---|---|---|
