@@ -208,11 +208,13 @@ using otype_t = typename vt::OTYPE::dtype;
 
 // fp32-accumulating FEDP rounds the running sum every accumulation step, so
 // the deviation from an exact dot product grows like sqrt(K). The RTL FEDP
-// rounds more aggressively than the simx model: for the standard data set the
-// rtlsim tail reaches ~26 ULP at K=256 and ~65 ULP at K=512 (4096 elements),
-// while simx stays within 12 ULP. 5*sqrt(K) ULP (~1.4e-5 relative at K=512)
-// covers the observed tail with margin at large output counts, yet a missing
-// tile or dropped product still lands hundreds-to-thousands of ULP above it.
+// rounds more aggressively than the simx model: the reported rtlsim tail is
+// ~26 ULP at K=256 and ~65 ULP at K=512 (4096 elements), against ~12 ULP on
+// simx. Those tails are unfiled -- no log under docs/evidence/ records a
+// device ULP figure, and this test prints only PASSED! -- so they are
+// reported, not reproduced. 5*sqrt(K) ULP (~1.4e-5 relative at K=512) covers
+// them with margin at large output counts, yet a missing tile or dropped
+// product still lands hundreds-to-thousands of ULP above it.
 static int fp32_ulp_budget(uint32_t K) {
   int b = (int)std::ceil(5.0 * std::sqrt((double)K));
   if (b < FLOAT_ULP_MIN) {
