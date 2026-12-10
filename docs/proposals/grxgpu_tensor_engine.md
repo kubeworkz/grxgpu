@@ -55,6 +55,14 @@ pipeline-depth. None moved the stall:
 | 7 | Triple-buffer pipeline | 100% | 1.8 | 1,329,452 | +101.5% | ❌ no gate change |
 | 8 | 1024² scale test | 100% | 1.8 | 111,140,698 | 4.006× (linear) | ✅ scaling confirmed |
 
+**Unfiled:** no log under `docs/evidence/` records any count in this table, so the
+cycles are reported, not reproducible. The K=512 column also does not agree with
+itself: the baseline is 659,656 cycles, yet the 1024² row is 111,140,698 at
+“4.006× (linear)”, which implies a baseline near 27.7 M, and the header quotes
+28,080,063 for the same K=512 baseline. Two experiments also carry the same
+1,329,452. Read the column as a ranking of experiments, not as a cycle
+measurement.
+
 **The 100% b_only gate stall with avg_pend_b=1.8 is an irreducible
 architectural constant** of the current DXA+L2 memory subsystem.
 
