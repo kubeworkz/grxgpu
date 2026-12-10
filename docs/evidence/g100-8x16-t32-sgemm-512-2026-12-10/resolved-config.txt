@@ -1,0 +1,45 @@
+# Resolved configuration — G100 8x16, 32-thread geometry, SimX, 512-cubed GEMM (2026-12-10)
+# Source: build32_t32/sw/VX_config.h (sha256 333086dc99131f3f3a8199f95e4aa897d85e0d0c11cc36c41650a85389c8d63f)
+# plus the CONFIGS define set of the build: the header holds the toml defaults,
+# and -DVX_CFG_NUM_THREADS=32 was passed on the compile line for sim/simx,
+# sw/runtime and the app. No values were edited by hand.
+
+## Key resolved values
+
+VX_CFG_NUM_CLUSTERS=8
+VX_CFG_NUM_CORES=16
+VX_CFG_NUM_WARPS=4
+VX_CFG_NUM_THREADS=32            # CONFIGS override; header default is 4
+VX_CFG_ISSUE_WIDTH=4
+VX_CFG_SIMD_WIDTH=VX_CFG_NUM_THREADS
+VX_CFG_XLEN=32
+VX_CFG_TCU_TYPE=TFR
+VX_CFG_TCU_WGMMA_ENABLED=1
+VX_CFG_TCU_FP16_ENABLED=1
+VX_CFG_EXT_TCU_ENABLED=1
+VX_CFG_EXT_DXA_ENABLED=1
+VX_CFG_NUM_DXA_CORES=2
+VX_CFG_DXA_QUEUE_SIZE=16
+VX_CFG_DXA_MAX_INFLIGHT=8
+VX_CFG_L2_ENABLED=0
+VX_CFG_L3_ENABLED=0
+VX_CFG_LMEM_LOG_SIZE=14
+VX_CFG_PLATFORM_CLOCK_RATE=400
+VX_CFG_NUM_TCU_LANES=VX_CFG_NUM_THREADS
+VX_CFG_NUM_TCU_BLOCKS=VX_CFG_ISSUE_WIDTH
+
+## Derived datapath at this geometry
+
+- TCU block: TC_M x TC_N x TC_K = 8 x 4 x 4 = 128 MACs per cycle
+- Blocks per core: 4 (issue width)
+- Per core: 4 x 128 x 2 = 1,024 FLOP/cycle
+- Whole chip: 128 cores x 1,024 = 131,072 FLOP/cycle
+- At the 2 GHz design clock: 262 TFLOPS, the FEDP datapath ceiling
+- Kernel WGMMA tile: M=16, N=16, K=16 = 4,096 MACs
+
+## Referenced header lines
+
+The header lines above come from build32_t32/sw/VX_config.h. That file is the
+configure-generated default set: VX_CFG_NUM_THREADS is 4 there, and the 32 in
+this run came from the CONFIGS define, so the header hash matches the 4-thread
+build tree and the thread count is a compile-line fact, not a header fact.

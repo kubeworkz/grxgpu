@@ -961,8 +961,10 @@ block (8×4×4). With 4 blocks per core, 128 cores and 2 GHz that is 16 TFLOPS
 and 262 TFLOPS ([gpu_chip_design](../designs/gpu_chip_design.md) §2.1). The
 kernel's WGMMA tile makes the same step, 4×8×8 (256 MACs) to 16×16×16
 (4,096). Gap 1 is a config value: 16 × 19.46 = 311 FLOP/cycle is the ceiling for
-the filed run's shape, and the 32-thread run in flight measures how much of that
-ceiling the kernel keeps.
+the filed run's shape. The 32-thread run keeps 27% of it: 84.0 FLOP/cycle
+([g100-8x16-t32-sgemm-512-2026-12-10](../evidence/g100-8x16-t32-sgemm-512-2026-12-10/run-record.md)).
+Cycles fall 4.32×, not 16×, because IPC falls from 2.238 to 0.300: the feed
+limit of gap 2 is still there at the wide geometry.
 
 **Gap 2 — utilization, 1.9%.** The filed run retires 19.46 FLOP/cycle for the
 whole chip. One 2 GHz core issues 1,024 FLOP/cycle at the wide geometry, so the
@@ -976,7 +978,7 @@ instruction stream is ALU setup, `scrb` stalls 92% of core cycles and `sfu` 96%
 
 | Order | Lever | Gap closed | Budget | Cost |
 |---|---|---|---|---|
-| 1 | 32-thread geometry (config) | 1 — 16× | 19.46 → up to 311 FLOP/cycle | one config value |
+| 1 | 32-thread geometry (config) | 1 — 16× | 19.46 → 84.0 measured; 311 ceiling | one config value |
 | 2 | Phase 2 self-pipelining FSM (§10) | 2 | −96% instructions, `scrb` 92 → 40–50%, cycles −7 to −22% | SimX model + kernel |
 | 3 | Tensor-dedicated memory path (§2.5) | 2 | dual-ported B fetch under the wide tile | L2 slice, RTL ports |
 | 4 | Size-symmetric tiles (§2.3) | 2 | removes the `b_only` class (A 4×8 against B 8×8) | descriptor check |
@@ -985,7 +987,9 @@ instruction stream is ALU setup, `scrb` stalls 92% of core cycles and `sfu` 96%
 Lever 5 is the only one that reaches 989 TFLOPS, and the only one that needs new
 hardware instead of a better-fed datapath: at 4,096 FLOP/clk/SM the chip would
 match H100's per-SM rate ([gpu_chip_design](../designs/gpu_chip_design.md) §2.1).
-Levers 1–4 decide whether that datapath is fed at all. Today it is fed at 1.9%.
+Levers 1–4 decide whether that datapath is fed at all. Today it is fed at
+8.2% at the wide geometry (84.0 of 1,024 FLOP/cycle) and at 1.9% in the filed
+4-thread run.
 
 **The PTA cannot raise GPU TFLOPS.** It is a weight-stationary analog tile of
 8×8, 6-bit, 5.09% rms error, one shot = `PTA_TS+2` cycles, reachable only from
