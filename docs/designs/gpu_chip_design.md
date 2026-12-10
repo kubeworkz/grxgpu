@@ -133,7 +133,9 @@ Nothing in the G100 column is implemented. Two numbers set the distance:
   19.5 FLOP/cycle, about 39 GFLOPS at 2 GHz, or 0.015% of the RTL peak above.
   Every WGMMA group waits on the B tile (100% `b_only` gate stall). **Unfiled:**
   no log under `docs/evidence/` records this run, so the cycle count is
-  reported, not reproducible, and the 39 GFLOPS above inherits that caveat.
+  reported, not reproducible, and the 39 GFLOPS above inherits that caveat. That
+  rate is about 25,000× below H100's 989 TFLOPS, about 58,000× below B200's
+  2,250, and about 6,700× below the 262 TFLOPS ceiling above.
   This is a SimX figure, not silicon, and it is the only end-to-end tensor
   rate the project has.
 
