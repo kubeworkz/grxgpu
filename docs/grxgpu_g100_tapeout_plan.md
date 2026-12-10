@@ -206,11 +206,13 @@ Key scaling findings:
 
 **No 128-core result is taken from that sweep.** No log is filed for it, so
 neither its five passes nor any count from it can be reproduced. Its K=512
-figure (54,609 cycles) is about 250× below the 13,760,999 cycles
+figure (54,609 cycles) is about 250× below the 13,796,500 cycles
 [grxgpu_tensor_engine](proposals/grxgpu_tensor_engine.md) §1 reports for a
-512×512×512 GEMM on the same 8 clusters × 16 cores, where the WGMMA gate is
-100% blocked on the B tile; that figure has no filed log either. Both are
-SimX, so they are not the same workload. The tensor counts this plan relies
+512×512×512 GEMM on the same 8 clusters × 16 cores, where every WGMMA gate
+waits on the B tile. That 512³ count is filed
+([log and run record](evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md));
+the 54,609-cycle sweep figure is not. Both are SimX, so they are not the same
+workload. The tensor counts this plan relies
 on are the filed 1-cluster × 4-core runs (`m 64 n 64`, K=512: 153,968
 instructions, 98,812 cycles on rtlsim, 85,346 on SimX).
 

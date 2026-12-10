@@ -5,10 +5,12 @@
 **Scope:** `sim/simx/dxa/`, `sim/simx/tcu/`, `hw/rtl/dxa/`,
 `sw/kernel/include/vx_dxa.h`, `sw/kernel/include/vx_tensor.h`,
 `tests/regression/sgemm_tcu_wg_dxa/`
-**Current 512³ result (unfiled):** 512×512×512 fp16 GEMM, G100 config (8 clusters × 16 cores):
-13,760,999 cycles, IPC 2.244, 30,881,792 retired instructions (§8.1, current HEAD).
-TCU gate 100% B-only stall, scrb 92%, sfu 96%. No log under `docs/evidence/`
-records this run, so the counts are reported, not reproducible.
+**Current 512³ result (filed 2026-12-10):** 512×512×512 fp16 GEMM, G100 config (8 clusters × 16 cores):
+13,796,500 cycles, IPC 2.238, 30,881,792 retired instructions (§8.1, current HEAD),
+`PASSED!` with profiling on. TCU gate 100% B-only. The log and run record are in
+[g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md),
+so the cycles, IPC, instruction count and gate share are reproducible. The CORE
+profile figures (scrb 92%, sfu 96%) come from a separate run with no filed log (§8.3).
 **Related:** [mmu_optimization_proposal.md](mmu_optimization_proposal.md)
 
 ---
@@ -53,7 +55,7 @@ pipeline-depth. None moved the stall:
 | 5 | DXA bypass port attempt | — | — | — | — | ❌ wrong bottleneck |
 | 6 | Reverse tick order (B before A) | — | — | killed (4h47m) | +56% wall | ❌ hurts badly |
 | 7 | Triple-buffer pipeline | 100% | 1.8 | 1,329,452 | +101.5% | ❌ no gate change |
-| 8 | 1024² scale test | 100% | 1.8 | 111,140,698 → 55,253,809 | 4.006× → 4.015× | ✅ scaling confirmed |
+| 8 | 1024² scale test | 100% | 1.8 | 111,140,698 → 55,253,809 | 4.006× → 4.005× | ✅ scaling confirmed |
 
 **Unfiled:** no log under `docs/evidence/` records any count in this table, so the
 cycles are reported, not reproducible. The column describes a “64x64 grid” run at
@@ -62,7 +64,7 @@ operation count is recorded, and it is not the 512³ run in the header. Its base
 is 674,449 cycles before the fusion and 659,656 after. Row 8 is the exception.
 Its counts belong to the 512³ series, so the 4.006× is against the old
 27,747,759-cycle run, and its second value, 55,253,809, is the 1024² result of the
-current 512³ run, 4.015× of 13,760,999 (§8.4). Two experiments also carry the
+current 512³ run, 4.005× of the filed 13,796,500 (§8.4). Two experiments also carry the
 same 1,329,452. Read the column as a ranking of experiments, not as a cycle
 measurement.
 
@@ -281,7 +283,7 @@ multicast).
 | Barrier events per stage | 2 | 2 | Two sibling releases (opens once both tiles land) |
 | DXA instructions (kernel) | ~62% ALU mix | ↓ | Fewer setup-uops |
 | b_only gate stall | 100% | ↓ | B reads start with A's |
-| Cycles (512³) | 13,760,999 (unfiled) | ↓ | Fewer stalls, fewer instrs |
+| Cycles (512³) | 13,796,500 | ↓ | Fewer stalls, fewer instrs |
 
 The honest caveat from our prior experiments: instruction-count reductions
 (fused ALU: −2.7% instrs, scrb 92→76%) did **not** move cycles because
@@ -296,7 +298,7 @@ FSM removes the DXA-issue serialization entirely.
 ## 5. Validation plan
 
 1. **K=64 smoke:** correctness (PASSED/FAILED) + IPC sanity (~0.77).
-2. **K=512 full:** cycles vs 13,760,999; IPC vs 2.244.
+2. **K=512 full:** cycles vs 13,796,500; IPC vs 2.238.
 3. **TCU profile (`VORTEX_PROFILING=11`):** b_only %, avg_pend_b,
    tbuf_stalls vs baseline.
 4. **CORE profile (`VORTEX_PROFILING=1`):** scrb %, sfu %, instruction
@@ -346,8 +348,12 @@ the fused descriptor (Phase 1) is the enabling contract for everything after.
 
 ## 8. Measured results (SimX, G100 config, 512×512×512 fp16)
 
-No log under `docs/evidence/` records any count in this section; they are
-reported, not reproducible.
+The 512³ current-HEAD count in §8.1 and the per-core gate counters quoted at
+the end of §8.2 are filed in
+[g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md).
+The other counts in this section have no filed log and are reported, not
+reproducible: the four historical rows of §8.1, the per-core table of §8.2,
+all of §8.3, and the 1024² column of §8.4.
 
 ### 8.1 Fused A+B dual-pipe (current HEAD on main)
 
@@ -357,11 +363,11 @@ reported, not reproducible.
 | Fused A+B single-worker | 28,203,780 | 1.304 | 0% |
 | Fused A+B dual-pipe (2 workers) | 27,747,759 | 1.325 | −1.62% |
 | 4-worker (no benefit) | 28,430,761 | 1.293 | +0.8% |
-| **Two-release pair (current HEAD)** | **13,760,999** | **2.244** | **−51.2%** |
+| **Two-release pair (current HEAD, filed)** | **13,796,500** | **2.238** | **−51.1%** |
 
 > ⚠️ The top four rows predate the fp16-in/fp32-out path and the
 > config-derivation fix, so their instruction count (36,767,744) is stale —
-> the current HEAD run issues 30,881,792 instructions at IPC 2.244. The win
+> the current HEAD run issues 30,881,792 instructions at IPC 2.238. The win
 > in the last row is NOT from the two-release alignment; it reflects the
 > kernel/config stack that has since landed.
 >
@@ -372,9 +378,9 @@ reported, not reproducible.
 > are **bit-identical** before and after the alignment, on both simx and the
 > Verilated rtlsim driver.
 
-### 8.2 TCU gate-stall profile (VORTEX_PROFILING=11, current HEAD)
+### 8.2 TCU gate-stall profile (VORTEX_PROFILING=11)
 
-**Per-core (all 128 cores identical):**
+**Per-core (all 128 cores identical) in the earlier reported run, no filed log:**
 
 | Metric | Value | Interpretation |
 |--------|-------|----------------|
@@ -388,6 +394,16 @@ reported, not reproducible.
 | lmem_reads | 8,192 | LMEM reads per core |
 
 **Aggregate (128 cores):** total_b_only = 3,145,728, avg_pend_b = 1.8.
+
+**Filed run (2026-12-10, same config and profiler, 512³):** per core
+`b_only` = 7,168 (100% of gate events), `avg_pend_b` = 2.4, `tbuf_stalls` =
+7,168, `tbuf_cache_hits` = 0, `lmem_reads` = 3,072; totals 917,504 gate stalls,
+393,216 LMEM reads, 917,504 held cycles, printed as 0.1% of cycles. The counter
+values differ from the table above, so the table is not evidence from that log;
+the 100% b_only share and the zero cache hits are the same in both. The held
+cycles also show that `100% b_only` is a share of gate events, not of time:
+the gates are not where most of the 13.8M cycles go. Log and record:
+[g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md).
 
 ### 8.3 CORE profile (VORTEX_PROFILING=1, pre-alignment baseline)
 
@@ -409,22 +425,28 @@ bottleneck has moved from DXA workers to the **memory subsystem**.
 **The 100% b_only gate stall with avg_pend_b=1.8 is confirmed as an
 irreducible architectural constant** of the current DXA+L2 memory
 subsystem — unchanged across config evolution, kernel changes, and the
-the two-release alignment.
+the two-release alignment. The filed 512³ log puts avg_pend_b at 2.4 at the
+same 100% share.
 
-### 8.4 Scale test: 1024×1024×512 (32K CTAs)
+### 8.4 Scale test: 1024×1024×512 (8,192 CTAs)
 
-| Metric | 512² (8K CTAs) | 1024² (32K CTAs) | Ratio |
+| Metric | 512³ (2,048 CTAs, filed) | 1024² (8,192 CTAs) | Ratio |
 |--------|----------------|------------------|-------|
 | Instrs | 30,881,792 | 123,521,024 | 3.999× ✅ |
-| Cycles | 13,760,999 | 55,253,809 | 4.015× ✅ |
-| IPC | 2.244 | 2.236 | 0.996× (≈identical) |
+| Cycles | 13,796,500 | 55,253,809 | 4.005× ✅ |
+| IPC | 2.238 | 2.236 | 1.000× (≈identical) |
 | Correctness | PASSED | PASSED | — |
 
+> The CTA counts come from the grid shape: the filed log prints `grid: 64x32`
+> for the 512³ run, which is 2,048 CTAs of 16×8 output elements, and 1024² is
+> four times that grid. Earlier revisions of this table said 8K and 32K, four
+> times too many.
+>
 > The 1024² result was measured on the current HEAD (two-release pair,
-> fp16+config-derivation fixes, VORTEX_PROFILING=11). IPC is essentially
-> identical (2.236 vs 2.244), confirming the pipeline scales linearly.
-> The b_only gate count is 4.00× (12,585,408 / 3,145,728), confirming
-> the gate stall is perfectly linear and occupancy-independent.
+> fp16+config-derivation fixes, VORTEX_PROFILING=11) but has no filed log. IPC
+> is essentially identical (2.236 vs 2.238), consistent with linear scaling.
+> The reported b_only gate count ratio is 4.00× (12,585,408 / 3,145,728) on
+> those unfiled counters; the filed 512³ log counts 917,504 gate stalls.
 
 **The gate stall pattern is perfectly linear and occupancy-independent.**
 Every core shows the exact same signature: 100% b_only, avg_pend_b=1.8,

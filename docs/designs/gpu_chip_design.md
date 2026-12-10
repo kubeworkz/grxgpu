@@ -123,19 +123,21 @@ Nothing in the G100 column is implemented. Two numbers set the distance:
   blocks per core, 128 cores and 2.0 GHz that is 16 TFLOPS FP16 at 4 threads
   and a 262 TFLOPS upper bound at 32 threads — 3.8× below H100 SXM5 and 8.6×
   below B200, before clock or power. That 262 TFLOPS is the FEDP datapath's
-  ceiling, not a sustainable rate: the one profiled GEMM is 100% blocked on
-  operand fetch (next bullet), so no run reaches it until the fetch path
-  changes. The 1.05 PFLOPS row needs 4,096 FLOP/clk/SM, four times what the
+  ceiling, not a sustainable rate: in the one profiled GEMM every WGMMA gate
+  that fires waits on the B tile (next bullet), so no run reaches it until the
+  fetch path changes. The 1.05 PFLOPS row needs 4,096 FLOP/clk/SM, four times what the
   32-thread geometry provides.
 - **The one profiled tensor workload.** The K=512, 512³ fp16 GEMM in
   [grxgpu_tensor_engine](../proposals/grxgpu_tensor_engine.md) §1 takes
-  13,760,999 cycles on the 8×16 configuration in SimX: 2·512³ / 13.76e6 =
-  19.5 FLOP/cycle, about 39 GFLOPS at 2 GHz, or 0.015% of the RTL peak above.
-  Every WGMMA group waits on the B tile (100% `b_only` gate stall). **Unfiled:**
-  no log under `docs/evidence/` records this run, so the cycle count is
-  reported, not reproducible, and the 39 GFLOPS above inherits that caveat. That
-  rate is about 25,000× below H100's 989 TFLOPS, about 58,000× below B200's
-  2,250, and about 6,700× below the 262 TFLOPS ceiling above.
+  13,796,500 cycles on the 8×16 configuration in SimX: 2·512³ / 13.80e6 =
+  19.46 FLOP/cycle, about 39 GFLOPS at the 2 GHz design clock, or 0.015% of the
+  RTL peak above. Every WGMMA gate that fires waits on the B tile (100%
+  `b_only`); those holds are 7,168 cycles per core, 0.1% of its run, so the
+  cycles go to operand delivery around the tensor unit rather than to FEDP
+  work. The log and run record are filed in
+  [g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md).
+  That rate is about 25,000× below H100's 989 TFLOPS, about 58,000× below
+  B200's 2,250, and about 6,700× below the 262 TFLOPS ceiling above.
   This is a SimX figure, not silicon, and it is the only end-to-end tensor
   rate the project has.
 

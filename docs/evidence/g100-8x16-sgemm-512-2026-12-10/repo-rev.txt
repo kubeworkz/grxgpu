@@ -1,0 +1,24 @@
+# Repository revision for the 2026-12-10 8x16 SimX 512-cubed run
+
+- Repository: https://github.com/kubeworkz/grxgpu
+- Branch: dxa-credit-fix
+- HEAD at run time: e4c2fc8c702285718358a1a7db9a031a76a662e2
+- HEAD message: docs-only change (39 GFLOPS ratios sentence) on top of 72cf12800
+- Worktree: C:\Users\kubew\.freebuff\worktrees\47822b9e\grxgpu
+  (built through WSL at /mnt/c/Users/kubew/.freebuff/worktrees/47822b9e/grxgpu)
+- Build tree: build32 inside that worktree, configure --xlen=32
+
+## Submodules (git submodule status)
+
+ e5a599b8c002ec9d792bbb691ac8563bb3fa7372 third_party/cocogfx
+ 355c388ed0899643d41194aed22d3bd2c09e84b3 third_party/cvfpu
+ aaf5736dffa521603b681fd5853760c671446c85 third_party/hardfloat
+ e62c84a6f0e06566ba6e182d308434b4532068a5 third_party/ramulator
+ b51ef8f3201669b2288104c28546fc72532a1ea4 third_party/softfloat
+
+## Worktree state at run time
+
+- Tracked changes: none. HEAD is the tree the build used.
+- Untracked: scratchpad/ (not part of the build).
+- third_party/cocogfx showed a modified-worktree flag. The run does not build
+  or read cocogfx.
