@@ -123,22 +123,24 @@ Nothing in the G100 column is implemented. Two numbers set the distance:
   blocks per core, 128 cores and 2.0 GHz that is 16 TFLOPS FP16 at 4 threads
   and a 262 TFLOPS upper bound at 32 threads — 3.8× below H100 SXM5 and 8.6×
   below B200, before clock or power. That 262 TFLOPS is the FEDP datapath's
-  ceiling, not a sustainable rate: the one measured GEMM is 100% blocked on
+  ceiling, not a sustainable rate: the one profiled GEMM is 100% blocked on
   operand fetch (next bullet), so no run reaches it until the fetch path
   changes. The 1.05 PFLOPS row needs 4,096 FLOP/clk/SM, four times what the
   32-thread geometry provides.
-- **The one measured tensor workload.** The K=512, 512³ fp16 GEMM in
+- **The one profiled tensor workload.** The K=512, 512³ fp16 GEMM in
   [grxgpu_tensor_engine](../proposals/grxgpu_tensor_engine.md) §1 takes
   28,080,063 cycles on the 8×16 configuration in SimX: 2·512³ / 28.08e6 =
   9.6 FLOP/cycle, about 19 GFLOPS at 2 GHz, or 0.007% of the RTL peak above.
-  Every WGMMA group waits on the B tile (100% `b_only` gate stall). This is a
-  SimX figure, not silicon, and it is the only end-to-end tensor rate the
-  project has.
+  Every WGMMA group waits on the B tile (100% `b_only` gate stall). **Unfiled:**
+  no log under `docs/evidence/` records this run, so the cycle count is
+  reported, not reproducible, and the 19 GFLOPS above inherits that caveat.
+  This is a SimX figure, not silicon, and it is the only end-to-end tensor
+  rate the project has.
 
 So the comparison has three levels: B200 at 4,500 TFLOPS dense FP8 is the
 shipping point; the G100 specification at 2.1 PFLOPS is H100-class paper
 arithmetic; the RTL's datapath ceiling at the widest warp is a quarter of that
-specification, and operand fetch keeps every measured run below the ceiling.
+specification, and operand fetch keeps the profiled run below the ceiling.
 Any claim that G100 "beats H100" rests on the memory table, not on compute.
 
 ---

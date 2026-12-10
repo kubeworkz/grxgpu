@@ -5,8 +5,10 @@
 **Scope:** `sim/simx/dxa/`, `sim/simx/tcu/`, `hw/rtl/dxa/`,
 `sw/kernel/include/vx_dxa.h`, `sw/kernel/include/vx_tensor.h`,
 `tests/regression/sgemm_tcu_wg_dxa/`
-**Baseline:** K=512 GEMM, 512×512×512 fp16, G100 config (8 clusters × 16 cores):
-28,080,063 cycles, IPC 1.345, TCU gate 100% B-only stall, scrb 92%, sfu 96%.
+**Baseline (unfiled):** K=512 GEMM, 512×512×512 fp16, G100 config (8 clusters × 16
+cores): 28,080,063 cycles, IPC 1.345, TCU gate 100% B-only stall, scrb 92%, sfu
+96%. No log under `docs/evidence/` records this run, so the counts are reported,
+not reproducible.
 **Related:** [mmu_optimization_proposal.md](mmu_optimization_proposal.md)
 
 ---
@@ -268,7 +270,7 @@ multicast).
 | Barrier events per stage | 2 | 2 | Two sibling releases (opens once both tiles land) |
 | DXA instructions (kernel) | ~62% ALU mix | ↓ | Fewer setup-uops |
 | b_only gate stall | 100% | ↓ | B reads start with A's |
-| Cycles (K=512) | 28,080,063 | ↓ | Fewer stalls, fewer instrs |
+| Cycles (K=512) | 28,080,063 (unfiled) | ↓ | Fewer stalls, fewer instrs |
 
 The honest caveat from our prior experiments: instruction-count reductions
 (fused ALU: −2.7% instrs, scrb 92→76%) did **not** move cycles because
