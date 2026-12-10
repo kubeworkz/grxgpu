@@ -211,6 +211,14 @@ Key scaling findings:
 | 256 | 246,464 | 30,017 | 8.211 | 30.7s | PASSED |
 | 512 | 483,008 | 54,609 | 8.845 | 50.0s | PASSED |
 
+The table records neither the GEMM output shape nor the thread count per core,
+and the run command was not filed, so neither can be recovered from it.
+[tensor_core_wgmma_engine](designs/tensor_core_wgmma_engine.md) §7.5 lists the
+same instruction counts from K=64 up for a 64×64 fp16 GEMM, but that table is a
+16-core run against this one's 128 cores, and the filed 1-cluster × 4-core
+`m 64 n 64` runs in `docs/evidence/` report different counts (21,808 at K=64,
+153,968 at K=512). The shape is therefore unrecorded.
+
 These are the `vx_device_dump_perf` global figures, not per-core ones: `instrs`
 is summed over all 128 cores and `IPC` divides that sum by the slowest core's
 cycles (`sw/runtime/common/perf.cpp`), so 8.845 at K=512 is 0.069 per core
@@ -219,10 +227,9 @@ retires more instructions per cycle. It is **not** evidence that the FSM hides
 operand latency: the counter for that is the WGMMA gate stall, which is 100%
 `b_only` at K=512 on the same 128-core configuration (28,080,063 cycles for a
 512×512×512 GEMM, [grxgpu_tensor_engine](proposals/grxgpu_tensor_engine.md)
-§1). No log for this K sweep is filed under `docs/evidence/`, so the table is
-an unreproduced SimX report. What it does show is that cycles grow 6.6× from
-K=16→512 while instructions grow 19.6×, so DXA bandwidth (2 cores serving 128
-compute cores) is the saturation point; the 2-core run reports the same
+§1). What this table does show is that cycles grow 6.6× from K=16→512 while
+instructions grow 19.6×, so DXA bandwidth (2 cores serving 128 compute cores)
+is the saturation point; the 2-core run reports the same
 aggregate at 0.758.
 
 > **Scope notes:** (1) `VX_core` instantiates `VX_execute` → `VX_tcu_unit`/`VX_dxa_unit`, so the measured 434K µm²/core **includes** the TCU + DXA tensor logic (verified present in the 613K reference, absent from the stubbed BB runs — the orphan TCU module definitions Yosys drops contribute 0 cells). (2) The 8-cluster G100 row assumes no extra inter-cluster fabric (L3/NoC); add interconnect margin when sizing the full die.
