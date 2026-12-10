@@ -352,7 +352,7 @@ the fused descriptor (Phase 1) is the enabling contract for everything after.
 > **The two-release alignment itself is perf-neutral.** It is a pure
 > correctness/semantics change in SimX (each pair half releases its barrier
 > once, same observable timing). Confirmed by the 64×64 A/B: DB kernel
-> K=64 (69,056 instrs, IPC 1.428) and K=512 (483,008 instrs, IPC 1.741)
+> K=64 (21,808 instrs, IPC 1.380) and K=512 (153,968 instrs, IPC 1.558)
 > are **bit-identical** before and after the alignment, on both simx and the
 > Verilated rtlsim driver.
 
@@ -450,12 +450,16 @@ two sibling requests through the existing single-request pipeline with a
 small 3-state FSM (A → B → SFU rsp) and one SFU writeback; simx drops its
 `pair_pending_` last-only release gate so each half releases independently.
 
-**Verified on rtlsim (1-cluster × 4-core), bit-identical to simx:**
+**Verified on rtlsim (1-cluster × 4-core, 8 threads); retired instructions
+match simx, cycles do not:**
 
 | Test | Result | Instrs / Cycles / IPC |
 |------|--------|----------------------|
-| DB kernel K=64 | **PASSED** | 69,056 / 48,349 / 1.428 |
-| DB kernel K=512 | **PASSED** | 483,008 / 277,492 / 1.741 |
+| DB kernel K=64 | **PASSED** | 21,808 / 15,807 / 1.380 |
+| DB kernel K=512 | **PASSED** | 153,968 / 98,812 / 1.558 |
+
+SimX reports 13,984 and 85,346 cycles for the same two runs, so cycle parity
+is not claimed. Logs: `docs/evidence/g100-discovery-2026-10-13/`.
 
 Build note: the rtlsim Makefile pins `-O1` — the new RTL triggers a
 Verilator `V3FuncOpt` crash at default `-O2` (a known flaky Verilator bug),

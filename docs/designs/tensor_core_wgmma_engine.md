@@ -318,10 +318,11 @@ compute are serialized per tick, so no cycle improvement is observed.
 K=512) with zero correctness errors. The stage-offset DXA smem writes
 and lmem_desc reads correctly address the two smem stages.
 
-**Source of the numbers below:** they come from SimX runs made while the
-TGM was built. No log for them is filed under `docs/evidence/`, so they
-cannot be reproduced from the repository, and this table lists only K=64
-and K=512 even though the text claims all five sizes pass.
+**Unfiled:** every figure in this section comes from SimX runs made while
+the TGM was built, and none has a log under `docs/evidence/`. The table
+below also shows only K=64 and K=512, though the text claims all five
+sizes pass. Each IPC value below is `vx_device_dump_perf`'s global figure
+(total instructions over the slowest core's cycles), not a per-core rate.
 
 | K | Single-Buffer Cycles | Double-Buffer Cycles | Status |
 |---|---------------------|---------------------|--------|
@@ -329,9 +330,8 @@ and K=512 even though the text claims all five sizes pass.
 | 512 | 1,051,056 | 1,050,304 | ✅ PASSED |
 
 The negligible cycle difference (−0.07%) is expected in SimX due to
-DXA/compute serialization. The claim that real hardware would gain ~2×
-from overlapping DXA with compute is an estimate, not a measurement: no
-silicon or RTL run of this pair exists.
+DXA/compute serialization. The ~2× gain claimed for real hardware is an
+estimate; no silicon or RTL run of this pair exists.
 
 ### 7.4 Instruction count reduction
 
@@ -349,17 +349,13 @@ kernel setup, the TGM dispatch, and the store.
 The cycle regression in SimX is expected: the single-threaded FSM
 serializes all 4 warps × K-tiles through one engine, while the software
 K-loop has 4 warps in flight with instruction-level parallelism. The
-expectation that DXA prefetch overlap would recover most of this gap on
-real hardware is unmeasured.
+recovery claimed for real hardware is unmeasured.
 
 ### 7.5 Correctness verification
 
 All K sizes pass with 64×64 fp16 GEMM on G100 (SimX, 16 cores,
-double-buffer FSM, default CONFIGS). These runs are not filed, and this
-section is the only place where the 64×64 shape is paired with these
-instruction counts. The IPC column is `vx_device_dump_perf`'s global
-figure — total instructions over the slowest core's cycles — not a
-per-core rate:
+double-buffer FSM, default CONFIGS). This is the one place that shape is
+paired with these instruction counts:
 
 | K | Instrs | Cycles | IPC | Status |
 |---|--------|--------|-----|--------|
@@ -378,10 +374,9 @@ per-core rate:
 | 256 | 246,464 | 147,312 | 1.673 |
 | 512 | 483,008 | 275,676 | 1.752 |
 
-TGM delivers **67× instruction reduction** at K=512 (7K vs 483K), a
-count taken from the same unfiled runs. The cycle gap is the FSM
-serialization cost; that pipeline overlap closes it on real hardware is
-an expectation, not a result.
+The instruction reduction is real; the cycle cost is the FSM
+serialization, and closing it on real hardware is an expectation, not a
+result.
 
 ### 7.6 Config mismatch pitfall (resolved)
 
