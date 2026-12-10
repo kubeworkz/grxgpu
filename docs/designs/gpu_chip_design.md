@@ -130,16 +130,24 @@ Nothing in the G100 column is implemented. Two numbers set the distance:
 - **The one profiled tensor workload.** The K=512, 512³ fp16 GEMM in
   [grxgpu_tensor_engine](../proposals/grxgpu_tensor_engine.md) §1 takes
   13,796,500 cycles on the 8×16 configuration in SimX: 2·512³ / 13.80e6 =
-  19.46 FLOP/cycle, about 39 GFLOPS at the 2 GHz design clock, or 0.015% of the
-  RTL peak above. Every WGMMA gate that fires waits on the B tile (100%
+  19.46 FLOP/cycle, about 39 GFLOPS at the 2 GHz design clock. State that rate
+  on one wide core's scale: a core at the 32-thread geometry issues 1,024
+  FLOP/cycle (4 blocks × 128 MACs × 2), so the whole chip can issue 128 × 1,024
+  = 131,072 FLOP/cycle. The run is 19.46 / 1,024 = 1.9% of one wide core, and
+  19.46 / 131,072 = 0.015% of the chip — the same ratio scaled by the 128
+  cores, so the 1.9% and the 0.015% of the RTL peak above are one statement.
+  Every WGMMA gate that fires waits on the B tile (100%
   `b_only`); those holds are 7,168 cycles per core, 0.1% of its run, so the
   cycles go to operand delivery around the tensor unit rather than to FEDP
-  work. The log and run record are filed in
+  work. That is why the missing 98% of one wide core's rate is a feed problem,
+  not a math problem. The log and run record are filed in
   [g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md).
   That rate is about 25,000× below H100's 989 TFLOPS, about 58,000× below
   B200's 2,250, and about 6,700× below the 262 TFLOPS ceiling above.
   This is a SimX figure, not silicon, and it is the only end-to-end tensor
-  rate the project has.
+  rate the project has. [grxgpu_tensor_engine](../proposals/grxgpu_tensor_engine.md)
+  §11 ("Path to an H100-class rate") uses this same 1,024 FLOP/cycle basis and
+  lists the ordered levers that close each gap.
 
 So the comparison has three levels: B200 at 4,500 TFLOPS dense FP8 is the
 shipping point; the G100 specification at 2.1 PFLOPS is H100-class paper
