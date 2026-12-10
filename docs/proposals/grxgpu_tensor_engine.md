@@ -43,7 +43,7 @@ We ran **9 independent experiments** attacking the 100% b_only gate stall
 from every angle — kernel-level, dispatch-level, memory-subsystem, and
 pipeline-depth. None moved the stall:
 
-| # | Experiment | b_only gate | avg_pend_b | Cycles (64×64×512) | Δ vs baseline | Verdict |
+| # | Experiment | b_only gate | avg_pend_b | Cycles (K=512, 64×64 grid) | Δ vs baseline | Verdict |
 |---|-----------|------------|------------|----------------|---------------|---------|
 | 0 | **Baseline (A-first dual-pipe)** | 100% | 1.8 | 659,656 | — | — |
 | 1 | B-first dispatch swap | 100% | 1.8 | 660,894 | +0.19% | ❌ no help |
@@ -56,9 +56,10 @@ pipeline-depth. None moved the stall:
 | 8 | 1024² scale test | 100% | 1.8 | 111,140,698 → 55,253,809 | 4.006× → 4.015× | ✅ scaling confirmed |
 
 **Unfiled:** no log under `docs/evidence/` records any count in this table, so the
-cycles are reported, not reproducible. The column is the 64×64×512 shape from the
-fused-descriptor commit, not the 512³ run in the header: its counts are that
-64×64 grid run (674,449 before the fusion, 659,656 after). Row 8 is the exception.
+cycles are reported, not reproducible. The column describes a “64x64 grid” run at
+K=512, the wording of the fused-descriptor commit: neither the matrix shape nor the
+operation count is recorded, and it is not the 512³ run in the header. Its baseline
+is 674,449 cycles before the fusion and 659,656 after. Row 8 is the exception.
 Its counts belong to the 512³ series, so the 4.006× is against the old
 27,747,759-cycle run, and its second value, 55,253,809, is the 1024² result of the
 current 512³ run, 4.015× of 13,760,999 (§8.4). Two experiments also carry the
