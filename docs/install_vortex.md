@@ -140,10 +140,17 @@ needed. A SimX-only build of this tree takes under 500 MB.
      VORTEX_DRIVER=simx ./sgemm_tcu_wg_dxa -m 512 -n 512 -k 512
    ```
 
-   A simulated cycle count also depends on the device compiler: when the host's
-   `riscv32-unknown-elf-gcc` version differs from the one that produced a
-   reference result, the generated `kernel.vxbin` differs and the cycle count can
-   move with it. Compare the archive hashes before comparing cycles.
+   A simulated cycle count also depends on the device compiler, and that compiler
+   is clang from `llvm-vortex`, not the GNU toolchain: `tests/kernel/common.mk`
+   sets `CC = $(LLVM_PATH)/bin/clang`, and `riscv32-unknown-elf-gcc` only provides
+   the sysroot. Two hosts whose clang revisions differ (here `4c836512a6` against
+   `f44a6bb2af`) link different `kernel.vxbin` files, and the cycle count moves
+   with them: the same 128³ run gave 304,168 cycles / 512,768 instrs on one host
+   and 282,608 / 511,232 on the other, a 7.1% gap. Copying the first host's
+   `kernel.vxbin` to the second and rerunning reproduced 304,168 cycles and
+   512,768 instrs exactly, so the SimX model is identical on both hosts and only
+   the device binary differs. Match the `llvm-vortex` clang revision, then compare
+   `kernel.vxbin` hashes before you compare cycles.
 
 ## RHEL 8
 Note: depending on the system, some of the toolchain may need to be recompiled for non-Ubuntu Linux. The source for the tools can be found [here](https://github.com/vortexgpgpu/).
