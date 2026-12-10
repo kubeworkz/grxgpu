@@ -203,15 +203,27 @@ Key scaling findings:
 
 - **TGM double-buffer correctness battery — full sweep (Sept 2026)** — rebuilt simx with the 128-core flagship config (8 clusters × 16 cores, 4 warps, 4 threads, 4 issue width, `NUM_DXA_CORES=2`) and ran the `sgemm_tcu_wg_dxa` GEMM across K=16→512. **All 5 sizes PASSED.** Critical finding: `WGMMA_DXA_DOUBLE_BUFFER` requires `NUM_DXA_CORES ≥ 2` — the fused A+B pair needs 2 DXA workers; with `NUM_DXA_CORES=1` the TGM FSM deadlocks (stuck at "wait for completion"). With `NUM_DXA_CORES=2` the design is fully functional:
 
-| K | Instrs | Cycles | IPC | Wall Time | Status |
-|---|--------|--------|-----|-----------|--------|
+| K | Instrs | Cycles | IPC (all cores) | Wall Time | Status |
+|---|--------|--------|-----------------|-----------|--------|
 | 16 | 24,704 | 8,253 | 2.993 | 6.9s | PASSED |
 | 64 | 69,056 | 12,553 | 5.501 | 11.1s | PASSED |
 | 128 | 128,192 | 18,969 | 6.758 | 15.7s | PASSED |
 | 256 | 246,464 | 30,017 | 8.211 | 30.7s | PASSED |
 | 512 | 483,008 | 54,609 | 8.845 | 50.0s | PASSED |
 
-IPC scales from 3.0 at K=16 to 8.8 at K=512, confirming the double-buffer FSM effectively hides DXA latency at scale. Cycles grow 6.6× from K=16→512 while instructions grow 19.6×, indicating DXA bandwidth (2 cores serving 128 compute cores) is the saturation point. The 2-core config shows the same correctness with lower IPC (0.758 at K=512), confirming the DXA bandwidth bottleneck.
+These are the `vx_device_dump_perf` global figures, not per-core ones: `instrs`
+is summed over all 128 cores and `IPC` divides that sum by the slowest core's
+cycles (`sw/runtime/common/perf.cpp`), so 8.845 at K=512 is 0.069 per core
+against a 4-wide issue limit. The rise with K only says that a taller K-loop
+retires more instructions per cycle. It is **not** evidence that the FSM hides
+operand latency: the counter for that is the WGMMA gate stall, which is 100%
+`b_only` at K=512 on the same 128-core configuration (28,080,063 cycles for a
+512×512×512 GEMM, [grxgpu_tensor_engine](proposals/grxgpu_tensor_engine.md)
+§1). No log for this K sweep is filed under `docs/evidence/`, so the table is
+an unreproduced SimX report. What it does show is that cycles grow 6.6× from
+K=16→512 while instructions grow 19.6×, so DXA bandwidth (2 cores serving 128
+compute cores) is the saturation point; the 2-core run reports the same
+aggregate at 0.758.
 
 > **Scope notes:** (1) `VX_core` instantiates `VX_execute` → `VX_tcu_unit`/`VX_dxa_unit`, so the measured 434K µm²/core **includes** the TCU + DXA tensor logic (verified present in the 613K reference, absent from the stubbed BB runs — the orphan TCU module definitions Yosys drops contribute 0 cells). (2) The 8-cluster G100 row assumes no extra inter-cluster fabric (L3/NoC); add interconnect margin when sizing the full die.
 
