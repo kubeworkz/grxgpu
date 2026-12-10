@@ -945,3 +945,53 @@ reduction enables future optimizations:
 4. **Self-tuning pipeline depth.** The FSM can dynamically adjust
    prefetch depth based on DXA latency measurements — deep pipeline
    for high-latency GMEM, shallow for cache-resident tiles.
+
+---
+
+## 11. Path to an H100-class rate
+
+The filed 512³ run is 38.9 GFLOPS at the 2 GHz design clock; H100 dense FP16 is
+989 TFLOPS. The 25,400× between them comes from two gaps, and each gap has its
+own levers. Take them in this order: geometry first, then the feed, then the
+width.
+
+**Gap 1 — datapath geometry, 16×.** One tensor block issues `TC_M × TC_N ×
+TC_K` MACs per cycle: 8 at the 4-thread block (2×2×2) and 128 at the 32-thread
+block (8×4×4). With 4 blocks per core, 128 cores and 2 GHz that is 16 TFLOPS
+and 262 TFLOPS ([gpu_chip_design](../designs/gpu_chip_design.md) §2.1). The
+kernel's WGMMA tile makes the same step, 4×8×8 (256 MACs) to 16×16×16
+(4,096). Gap 1 is a config value: 16 × 19.46 = 311 FLOP/cycle is the ceiling for
+the filed run's shape, and the 32-thread run in flight measures how much of that
+ceiling the kernel keeps.
+
+**Gap 2 — utilization, 1.9%.** The filed run retires 19.46 FLOP/cycle. One
+2 GHz core issues 1,024 FLOP/cycle at the wide geometry, so the run holds 1.9%
+of one core's tensor datapath, which is 0.015% of all 128 cores (262 TFLOPS, the
+comparison §2.1 makes). The missing 98% goes to operand delivery, not to math:
+62% of the instruction stream is ALU setup, `scrb` stalls 92% of core cycles and
+`sfu` 96% (§8.3). The tensor unit itself never stalls — `tcu` is 0% (§8.2).
+
+| Order | Lever | Gap closed | Budget | Cost |
+|---|---|---|---|---|
+| 1 | 32-thread geometry (config) | 1 — 16× | 19.46 → up to 311 FLOP/cycle | one config value |
+| 2 | Phase 2 self-pipelining FSM (§10) | 2 | −96% instructions, `scrb` 92 → 40–50%, cycles −7 to −22% | SimX model + kernel |
+| 3 | Tensor-dedicated memory path (§2.5) | 2 | dual-ported B fetch under the wide tile | L2 slice, RTL ports |
+| 4 | Size-symmetric tiles (§2.3) | 2 | removes the `b_only` class (A 4×8 against B 8×8) | descriptor check |
+| 5 | 4× datapath width | neither — it is the ceiling | 262 → 1,048 TFLOPS, H100 parity | silicon |
+
+Lever 5 is the only one that reaches 989 TFLOPS, and the only one that needs new
+hardware instead of a better-fed datapath: at 4,096 FLOP/clk/SM the chip would
+match H100's per-SM rate ([gpu_chip_design](../designs/gpu_chip_design.md) §2.1).
+Levers 1–4 decide whether that datapath is fed at all. Today it is fed at 1.9%.
+
+**The PTA cannot raise GPU TFLOPS.** It is a weight-stationary analog tile of
+8×8, 6-bit, 5.09% rms error, one shot = `PTA_TS+2` cycles, reachable only from
+the host over CXL at about 64 GB/s per link, with no ISA extension and no
+instruction that reaches it ([pta_chiplet_host_path](pta_chiplet_host_path.md)).
+Its priced effect is on load traffic, not on MACs: 32× at best, 25× at
+`Tw` = 100,000, 2.11× at 1,000
+([pta_weight_set_policies](pta_weight_set_policies.md)). Load traffic is gap 2's
+mechanism, and gap 2 caps the run at the 1.9% it holds, so the PTA can only
+compete with the DXA for operand delivery. It adds no multiply to the tensor
+datapath, and it changes no number measured here: there is no PTA RTL and no
+SimX model.
