@@ -204,14 +204,15 @@ Key scaling findings:
 - **TGM double-buffer correctness battery — full sweep (Sept 2026)** — rebuilt simx with the 128-core flagship config (8 clusters × 16 cores, 4 warps, 4 threads, 4 issue width, `NUM_DXA_CORES=2`) and ran the `sgemm_tcu_wg_dxa` GEMM across K=16→512. **All 5 sizes PASSED.** Critical finding: `WGMMA_DXA_DOUBLE_BUFFER` requires `NUM_DXA_CORES ≥ 2` — the fused A+B pair needs 2 DXA workers; with `NUM_DXA_CORES=1` the TGM FSM deadlocks (stuck at "wait for completion"); with
 `NUM_DXA_CORES=2` it runs.
 
-**No 128-core cycle count is taken from that sweep.** No log is filed for it,
-and its K=512 figure (54,609 cycles) is about 500× below the 28,080,063 cycles
-[grxgpu_tensor_engine](proposals/grxgpu_tensor_engine.md) §1 measures for a
+**No 128-core result is taken from that sweep.** No log is filed for it, so
+neither its five passes nor any count from it can be reproduced. Its K=512
+figure (54,609 cycles) is about 500× below the 28,080,063 cycles
+[grxgpu_tensor_engine](proposals/grxgpu_tensor_engine.md) §1 reports for a
 512×512×512 GEMM on the same 8 clusters × 16 cores, where the WGMMA gate is
-100% blocked on the B tile. Both are SimX, so they are not the same workload.
-The tensor cycles this plan cites are the filed 1-cluster × 4-core runs
-(`m 64 n 64`, K=512: 153,968 instructions, 98,812 cycles on rtlsim, 85,346 on
-SimX).
+100% blocked on the B tile; that figure has no filed log either. Both are
+SimX, so they are not the same workload. The tensor counts this plan relies
+on are the filed 1-cluster × 4-core runs (`m 64 n 64`, K=512: 153,968
+instructions, 98,812 cycles on rtlsim, 85,346 on SimX).
 
 > **Scope notes:** (1) `VX_core` instantiates `VX_execute` → `VX_tcu_unit`/`VX_dxa_unit`, so the measured 434K µm²/core **includes** the TCU + DXA tensor logic (verified present in the 613K reference, absent from the stubbed BB runs — the orphan TCU module definitions Yosys drops contribute 0 cells). (2) The 8-cluster G100 row assumes no extra inter-cluster fabric (L3/NoC); add interconnect margin when sizing the full die.
 
@@ -377,7 +378,7 @@ RTL (SystemVerilog)
 | **DXA fetch** | GMEM→LMEM DMA | Correct tile transfer |
 | **Multi-core** | Barrier test | All 128 cores sync |
 | **Graphics pipeline** | Rasterizer test | Fragment output |
-| **Full SGEMM** | K=16→512 battery | All 5 sizes PASSED on 128-core SimX; the sweep's cycle counts are not cited, since its log is not filed (§2) |
+| **Full SGEMM** | K=16→512 battery | All 5 sizes PASSED on 128-core SimX, in an unfiled sweep: no log records it, so neither the passes nor the cycle counts can be reproduced (§2) |
 
 ---
 
