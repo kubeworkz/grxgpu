@@ -5,10 +5,10 @@
 **Scope:** `sim/simx/dxa/`, `sim/simx/tcu/`, `hw/rtl/dxa/`,
 `sw/kernel/include/vx_dxa.h`, `sw/kernel/include/vx_tensor.h`,
 `tests/regression/sgemm_tcu_wg_dxa/`
-**Baseline (unfiled):** K=512 GEMM, 512×512×512 fp16, G100 config (8 clusters × 16
-cores): 28,080,063 cycles, IPC 1.345, TCU gate 100% B-only stall, scrb 92%, sfu
-96%. No log under `docs/evidence/` records this run, so the counts are reported,
-not reproducible.
+**Current 512³ result (unfiled):** 512×512×512 fp16 GEMM, G100 config (8 clusters × 16 cores):
+13,760,999 cycles, IPC 2.244, 30,881,792 retired instructions (§8.1, current HEAD).
+TCU gate 100% B-only stall, scrb 92%, sfu 96%. No log under `docs/evidence/`
+records this run, so the counts are reported, not reproducible.
 **Related:** [mmu_optimization_proposal.md](mmu_optimization_proposal.md)
 
 ---
@@ -43,7 +43,7 @@ We ran **9 independent experiments** attacking the 100% b_only gate stall
 from every angle — kernel-level, dispatch-level, memory-subsystem, and
 pipeline-depth. None moved the stall:
 
-| # | Experiment | b_only gate | avg_pend_b | Cycles (K=512) | Δ vs baseline | Verdict |
+| # | Experiment | b_only gate | avg_pend_b | Cycles (64×64×512) | Δ vs baseline | Verdict |
 |---|-----------|------------|------------|----------------|---------------|---------|
 | 0 | **Baseline (A-first dual-pipe)** | 100% | 1.8 | 659,656 | — | — |
 | 1 | B-first dispatch swap | 100% | 1.8 | 660,894 | +0.19% | ❌ no help |
@@ -53,14 +53,16 @@ pipeline-depth. None moved the stall:
 | 5 | DXA bypass port attempt | — | — | — | — | ❌ wrong bottleneck |
 | 6 | Reverse tick order (B before A) | — | — | killed (4h47m) | +56% wall | ❌ hurts badly |
 | 7 | Triple-buffer pipeline | 100% | 1.8 | 1,329,452 | +101.5% | ❌ no gate change |
-| 8 | 1024² scale test | 100% | 1.8 | 111,140,698 | 4.006× (linear) | ✅ scaling confirmed |
+| 8 | 1024² scale test | 100% | 1.8 | 111,140,698 → 55,253,809 | 4.006× → 4.015× | ✅ scaling confirmed |
 
 **Unfiled:** no log under `docs/evidence/` records any count in this table, so the
-cycles are reported, not reproducible. The K=512 column also does not agree with
-itself: the baseline is 659,656 cycles, yet the 1024² row is 111,140,698 at
-“4.006× (linear)”, which implies a baseline near 27.7 M, and the header quotes
-28,080,063 for the same K=512 baseline. Two experiments also carry the same
-1,329,452. Read the column as a ranking of experiments, not as a cycle
+cycles are reported, not reproducible. The column is the 64×64×512 shape from the
+fused-descriptor commit, not the 512³ run in the header: its counts are that
+64×64 grid run (674,449 before the fusion, 659,656 after). Row 8 is the exception.
+Its counts belong to the 512³ series, so the 4.006× is against the old
+27,747,759-cycle run, and its second value, 55,253,809, is the 1024² result of the
+current 512³ run, 4.015× of 13,760,999 (§8.4). Two experiments also carry the
+same 1,329,452. Read the column as a ranking of experiments, not as a cycle
 measurement.
 
 **The 100% b_only gate stall with avg_pend_b=1.8 is an irreducible
@@ -278,7 +280,7 @@ multicast).
 | Barrier events per stage | 2 | 2 | Two sibling releases (opens once both tiles land) |
 | DXA instructions (kernel) | ~62% ALU mix | ↓ | Fewer setup-uops |
 | b_only gate stall | 100% | ↓ | B reads start with A's |
-| Cycles (K=512) | 28,080,063 (unfiled) | ↓ | Fewer stalls, fewer instrs |
+| Cycles (512³) | 13,760,999 (unfiled) | ↓ | Fewer stalls, fewer instrs |
 
 The honest caveat from our prior experiments: instruction-count reductions
 (fused ALU: −2.7% instrs, scrb 92→76%) did **not** move cycles because
@@ -293,7 +295,7 @@ FSM removes the DXA-issue serialization entirely.
 ## 5. Validation plan
 
 1. **K=64 smoke:** correctness (PASSED/FAILED) + IPC sanity (~0.77).
-2. **K=512 full:** cycles vs 28,080,063 baseline; IPC vs 1.345.
+2. **K=512 full:** cycles vs 13,760,999; IPC vs 2.244.
 3. **TCU profile (`VORTEX_PROFILING=11`):** b_only %, avg_pend_b,
    tbuf_stalls vs baseline.
 4. **CORE profile (`VORTEX_PROFILING=1`):** scrb %, sfu %, instruction
@@ -342,6 +344,9 @@ the fused descriptor (Phase 1) is the enabling contract for everything after.
 ---
 
 ## 8. Measured results (SimX, G100 config, 512×512×512 fp16)
+
+No log under `docs/evidence/` records any count in this section; they are
+reported, not reproducible.
 
 ### 8.1 Fused A+B dual-pipe (current HEAD on main)
 

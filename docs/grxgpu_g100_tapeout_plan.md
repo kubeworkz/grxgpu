@@ -206,7 +206,7 @@ Key scaling findings:
 
 **No 128-core result is taken from that sweep.** No log is filed for it, so
 neither its five passes nor any count from it can be reproduced. Its K=512
-figure (54,609 cycles) is about 500× below the 28,080,063 cycles
+figure (54,609 cycles) is about 250× below the 13,760,999 cycles
 [grxgpu_tensor_engine](proposals/grxgpu_tensor_engine.md) §1 reports for a
 512×512×512 GEMM on the same 8 clusters × 16 cores, where the WGMMA gate is
 100% blocked on the B tile; that figure has no filed log either. Both are

@@ -129,11 +129,11 @@ Nothing in the G100 column is implemented. Two numbers set the distance:
   32-thread geometry provides.
 - **The one profiled tensor workload.** The K=512, 512³ fp16 GEMM in
   [grxgpu_tensor_engine](../proposals/grxgpu_tensor_engine.md) §1 takes
-  28,080,063 cycles on the 8×16 configuration in SimX: 2·512³ / 28.08e6 =
-  9.6 FLOP/cycle, about 19 GFLOPS at 2 GHz, or 0.007% of the RTL peak above.
+  13,760,999 cycles on the 8×16 configuration in SimX: 2·512³ / 13.76e6 =
+  19.5 FLOP/cycle, about 39 GFLOPS at 2 GHz, or 0.015% of the RTL peak above.
   Every WGMMA group waits on the B tile (100% `b_only` gate stall). **Unfiled:**
   no log under `docs/evidence/` records this run, so the cycle count is
-  reported, not reproducible, and the 19 GFLOPS above inherits that caveat.
+  reported, not reproducible, and the 39 GFLOPS above inherits that caveat.
   This is a SimX figure, not silicon, and it is the only end-to-end tensor
   rate the project has.
 
