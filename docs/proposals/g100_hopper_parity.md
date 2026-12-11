@@ -89,13 +89,13 @@ not restate them.
 | 12 | `VX_alu_unit.sv` is a lane-dispatch/PE-switch wrapper with a fixed result path and no per-op latency table | F4 keeps the existing result path |
 | 13 | DSMEM exists in SimX and the kernel API only; `grep -i dsmem hw/rtl` is empty | F3's cooperation benches are SimX-only until DSMEM reaches RTL |
 | 14 | TCU covers TF32/FP16/BF16/FP8 and MXFP8/MXBF8/MXFP4 with per-block scales | The *formats* are ahead of H100, which has FP8 but no FP4 or microscaling; the *rate* is not ([gpu_chip_design](../designs/gpu_chip_design.md) §2) |
-| 15 | The only memory-side logic is `VX_mem_bank_adapter.sv` (word→byte address, bank interleave, buffering) and the `*_to_axi.sv` bridges | There is no command scheduler, no row/bank state, no refresh, no ECC on the memory path. F5 is a controller design, not a wrapper |
+| 15 | The only memory-side RTL is `VX_mem_bank_adapter.sv` — word→byte address mapping, bank select with optional interleave, a read-tag buffer and a port-to-bank crossbar — plus the `*_to_axi.sv` bridges | It routes and re-tags. It has no command scheduler, no row or bank state, no refresh and no ECC. F5 is a controller design, not a wrapper |
 | 16 | The shared L2 is real RTL: `VX_cache_wrap` instantiated in `VX_cluster.sv` as `l2cache`, sized by `VX_CFG_L2_SIZE`, with `VX_CFG_L2_MEM_PORTS` and `VX_CFG_L2_NUM_BANKS` | A last-level cache exists and its capacity and port count are config values. Capacity is the one H100 table row G100 can change without new logic — at SRAM area cost |
 | 17 | `VX_CFG_L2_ENABLE = false` in `VX_config.toml`; the 8×16 builds enable it at 8 MB | Any bandwidth claim must state which build it came from, because the default build has no L2 |
 | 18 | T0 has no DRAM, HBM, L2, IOMMU or hardware coherency: a 256 KB test SRAM at `0x8000_0000`, reached over JTAG, and no PCIe/DDR/HBM/NVLink pins | F5 and F6 cannot be demonstrated on the T0 die at all |
 | 19 | [gpu_chip_design](../designs/gpu_chip_design.md) §2 and §7 carry HBM3e 128 GB at ~6.4 TB/s and 18 × ~1.8 TB/s NVLink as *targets*; the [product brief](../grxgpu_g100_product_brief.md) row G100-E06 says HBM3e is not established for the candidate; the [G0 record](../grxgpu_g100_g0_authorization.md) authorizes neither | F5 and F6 are proposals to create the capability, not descriptions of one. No document may quote 128 GB or 6.4 TB/s as a G100 property |
-| 20 | `third_party/ramulator/` is vendored and builds LPDDR5, HBM2, HBM3 and DRAM models (see the discovery build log in `docs/evidence/g100-discovery-2026-10-13/`) | A timing-accurate DRAM model can be attached to the simulator before any PHY exists; that link is not established here |
-| 21 | [vortex_gem5_integration](../designs/vortex_gem5_integration.md) maps a 4 GB BAR window onto `SimpleMemory` as "VRAM" | Device memory exists as a software contract in simulation, with no bandwidth or latency model |
+| 20 | `third_party/ramulator/` is vendored, carries LPDDR5, HBM2 and HBM3 models, and built at the discovery pin — `libramulator.so` is in the build record of `docs/evidence/g100-discovery-2026-10-13/` | SimX already links it. `sim/common/dram_sim.cpp` builds an HBM2 system (8 Gb, 2 Gbps, FR-FCFS, all-bank refresh) and `sim/simx/mem/memory.cpp` returns every response from that model. The standard is hard-coded; the RTL has no counterpart |
+| 21 | [vortex_gem5_integration](../designs/vortex_gem5_integration.md) exposes a BAR window onto in-process `simx::RAM`; `pin_size` defaults to 0, and backing VRAM through gem5 `SimpleMemory` is listed there as not built | The host sees device memory as a plain RAM array. The 4 GB figure is a host-runtime setting, not a device property |
 | 22 | The filed 32-thread GEMM keeps 84.0 of 1,024 FLOP/cycle (8.2%) and stalls on the B tile in 100% of fired WGMMA groups | F7's target is the feed, not the FEDP datapath; the datapath is not the constraint at either geometry |
 
 Multi-cluster benches use `hw/unittest/t0_cluster/README.md` (Verilator 5.046,
@@ -359,8 +359,8 @@ tensor units are fed from it, and the capacity sets which model fits.
 
 ### 7.2 What G100 has, and what it does not
 
-Row 16 gives a real L2. Row 15 gives a bank adapter and an AXI bridge. Nothing
-reads a DRAM command truth table. There is no row buffer, no bank group, no
+Row 16 gives a real L2. Row 15 gives a bank adapter and an AXI bridge. In the
+RTL, nothing reads a DRAM command truth table. There is no row buffer, no bank group, no
 refresh timer, no write-leveling, no ECC on the memory path, and no PHY,
 package or pin-out (row 18). The 128 GB figure in the architecture document is
 a target for a die that does not exist, at a node the tapeout line does not
@@ -388,28 +388,30 @@ B is a datasheet entry.
 | File or block | Change |
 |---------------|--------|
 | new `hw/rtl/mem/VX_dram_ctrl.sv` | Command scheduler, bank/row state, refresh, ECC generate/check, write buffering. Genuinely new logic, the largest single block in this document |
-| `hw/rtl/libs/VX_mem_bank_adapter.sv` | Today it maps a word address to a byte address and interleaves banks. It becomes the client of a real bank/rank/bank-group decode, not the owner of it |
+| `hw/rtl/libs/VX_mem_bank_adapter.sv` | It maps word to byte addresses, selects a bank, re-tags reads and crossbars port to bank. It becomes the client of a real bank/rank/bank-group decode, not the owner of it |
 | `hw/rtl/{libs,mem}/*_to_axi.sv` | The AXI seam stays; the controller sits behind it, so the core-side buses do not change |
 | `hw/rtl/VX_gpu_pkg.sv` | Physical address map: where DRAM sits relative to the L2 and the test SRAM, and the interleave granularity |
 | `VX_config.toml` | A `VX_CFG_MEM_TYPE`-style option, so a build without a controller still elaborates. The T0 configuration must keep working |
-| `sim/simx/mem/` | A bandwidth-and-latency model instead of a flat array: fixed latency plus a per-bank throughput limit is enough to make a streaming kernel honest |
-| `third_party/ramulator/` | Row 20: the LPDDR5 and HBM models are in the tree. Wiring one to the simulator is the measurement step, and it is not done |
+| `sim/simx/mem/`, `sim/common/dram_sim.cpp` | The timing model exists and is already in the response path. What is missing is a selectable standard: the HBM2 preset sits in the constructor, so no case can state a different part |
+| `third_party/ramulator/` | Row 20: the models and the link into SimX exist. Making the standard a config value, and adding an LPDDR5 or HBM3 preset beside the HBM2 one, is the work |
 | PHY, package, pin list | Not in the tree and not writable here. Supplier IP, a package substrate and a pin-out decision |
 
 ### 7.5 What it would prove
 
-That a streaming kernel's time is bounded by memory bandwidth rather than by
-simulated latency, and that the design can hold a working set larger than its
-SRAM. The measurable claims are achieved GB/s against the controller's
-specification, and time-to-solution for a GEMM whose operands do not fit in L2.
-A capacity number is not a result; a measured stream rate on a known
-configuration is.
+That the RTL path to device memory carries a stream at the rate its controller
+and its DRAM standard allow, and that the design can hold a working set larger
+than its SRAM. The simulator already models that timing (row 20), so the claim
+here is about the RTL and the controller. The measurable claims are achieved
+GB/s at a stated standard, and time-to-solution for a GEMM whose operands do
+not fit in L2. A capacity number is not a result; a measured stream rate on a
+known configuration is.
 
 ### 7.6 Verification plan
 
-1. **Model case** — a copy and a stream kernel in SimX against the modelled
-   channel, reported as GB/s at a stated configuration. Bandwidth is computed
-   from beats and cycles, not assumed from the datasheet.
+1. **Model case** — a copy and a stream kernel in SimX, with the DRAM standard
+   named and the rate computed from beats and cycles rather than taken from a
+   datasheet. The model already has HBM2 timing, so this case reports what that
+   model reaches; it does not prove the RTL path.
 2. **Controller bench** — `hw/unittest/dram_ctrl/`: a DRAM behaviour model
    behind the controller (an open model, or the vendored ramulator through a
    bus-functional wrapper), a protocol checker on the command bus, and cases
@@ -436,7 +438,8 @@ to other GPUs, with peer-to-peer copies, atomics and multicast across them.
 ### 8.2 What G100 has
 
 No link, no PHY, no pins (row 18). The host path today is JTAG and the SBA; the
-simulator presents a 4 GB BAR window (row 21). The architecture document agrees:
+simulator exposes a BAR window onto in-process RAM, with `pin_size` off by
+default (row 21). The architecture document agrees:
 its §8.1 states that the NVLink transport and PHY RTL are not in the tree, and
 describes the link layer and memory-side adapter as the design to write
 ([gpu_chip_design](../designs/gpu_chip_design.md) §8.1). So the 18 × ~1.8 TB/s
