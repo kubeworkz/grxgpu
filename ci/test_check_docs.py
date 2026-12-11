@@ -65,8 +65,8 @@ def test_success_summary_uses_singular_file():
 
 def test_truncated_paragraph_range_fails(tmp_path):
     text, doc = tree(tmp_path, D1, "d1_bad")
-    assert text.count("`g100_production_baseline.md:299-302`") == 1
-    doc.write_text(text.replace(":299-302", ":299-301"), encoding="utf-8")
+    assert text.count("`g100_production_baseline.md:302-305`") == 1
+    doc.write_text(text.replace(":302-305", ":302-304"), encoding="utf-8")
     result = run(tmp_path, "docs/proposals/d1_bad.md")
     assert result.returncode == 1, result.stdout
     assert "range does not contain the quoted text" in result.stdout
@@ -85,7 +85,7 @@ def test_off_by_two_range_fails(tmp_path):
 def test_inline_quote_outside_range_fails(tmp_path):
     tree(tmp_path, D1, "unused")
     write(tmp_path, "docs/proposals/quote.md",
-          'See `g100_production_baseline.md:300` ("raises a fault the debug path can read").\n')
+          'See `g100_production_baseline.md:303` ("raises a fault the debug path can read").\n')
     result = run(tmp_path, "docs/proposals/quote.md")
     assert result.returncode == 1, result.stdout
     assert "range does not contain the quoted text" in result.stdout
@@ -94,7 +94,7 @@ def test_inline_quote_outside_range_fails(tmp_path):
 def test_inline_quote_inside_range_passes(tmp_path):
     tree(tmp_path, D1, "unused")
     write(tmp_path, "docs/proposals/quote.md",
-          'See `g100_production_baseline.md:301` ("raises a fault the debug path can read").\n')
+          'See `g100_production_baseline.md:304` ("raises a fault the debug path can read").\n')
     result = run(tmp_path, "docs/proposals/quote.md")
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -102,7 +102,7 @@ def test_inline_quote_inside_range_passes(tmp_path):
 def test_quote_across_wrapped_lines_passes(tmp_path):
     tree(tmp_path, D1, "unused")
     write(tmp_path, "docs/proposals/quote.md",
-          'See `g100_production_baseline.md:300-301` ("A correctable error increments a counter; '
+          'See `g100_production_baseline.md:303-304` ("A correctable error increments a counter; '
           'an uncorrectable one raises a fault").\n')
     result = run(tmp_path, "docs/proposals/quote.md")
     assert result.returncode == 0, result.stdout + result.stderr
@@ -149,14 +149,14 @@ def test_range_past_end_fails(tmp_path):
 def test_shorthand_inherits_path(tmp_path):
     tree(tmp_path, D1, "unused")
     write(tmp_path, "docs/proposals/short.md",
-          "See `g100_production_baseline.md:207` and `:211`, then `:46`.\n")
+          "See `g100_production_baseline.md:210` and `:214`, then `:49`.\n")
     result = run(tmp_path, "docs/proposals/short.md")
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_bare_shorthand_is_ignored(tmp_path):
     tree(tmp_path, D1, "unused")
-    write(tmp_path, "docs/proposals/short.md", "See `:301` only, with no path on the line.\n")
+    write(tmp_path, "docs/proposals/short.md", "See `:304` only, with no path on the line.\n")
     result = run(tmp_path, "docs/proposals/short.md")
     assert result.returncode == 0, result.stdout + result.stderr
 
