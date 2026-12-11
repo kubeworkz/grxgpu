@@ -95,12 +95,12 @@ not restate them.
 | 9 ★ | The accumulator and the mode bit persist across attaches and credits: `acc_r` and `tx_mode_r` live in the barrier's state, and the mode clears when the barrier releases | F2 added state to the barrier, not to the store |
 | 10 ★ | `gbar_req_t` is `{id, size_m1, core_id}`; `VX_gbar_unit.sv` keeps one mask per id (`barrier_masks` over `NUM_BARRIERS` rows of `NUM_GCORES` bits) and releases when the count before the arrival equals `size_m1`; `VX_bar_unit.sv` hard-assigns `core_id = CORE_ID`, commented "device-wide" | No scope field; two clusters on the same id share one mask |
 | 11 ★ | The integer ALU carries the eight DPX forms: `INST_ALU_DPX = 4'hC` with the sub-op in `imm20`, decoded from an R4-type `INST_EXT3` with `rs1`, `rs2` and `rs3` | F4 landed without widening `INST_ALU_BITS` |
-| 12 | `VX_alu_unit.sv` is a dispatch wrapper: `dispatch_if` in, `commit_if` out, a fixed result path and no per-op latency table | F4 keeps the existing result path |
+| 12 | `VX_alu_unit.sv` is a wrapper of `VX_lane_dispatch`, one `VX_pe_switch` per block and `VX_lane_gather`; the per-op path in `VX_alu_int` is single-cycle with no latency table | F4 keeps the existing result path |
 | 13 | DSMEM exists in SimX and the kernel API only; `grep -i dsmem hw/rtl` is empty | F3's cooperation benches are SimX-only until DSMEM reaches RTL |
 | 14 | TCU covers TF32/FP16/BF16/FP8 and MXFP8/MXBF8/MXFP4 with per-block scales | The *formats* are ahead of H100, which has FP8 but no FP4 or microscaling; the *rate* is not ([gpu_chip_design](../designs/gpu_chip_design.md) §2) |
 | 15 | The only memory-side RTL is `VX_mem_bank_adapter.sv` — word→byte address mapping, bank select with optional interleave, a read-tag buffer and a port-to-bank crossbar — plus the `*_to_axi.sv` bridges | It routes and re-tags. It has no command scheduler, no row or bank state, no refresh and no ECC. F5 is a controller design, not a wrapper |
 | 16 | The shared L2 is real RTL: `VX_cache_wrap` instantiated in `VX_cluster.sv` as `l2cache`, sized by `VX_CFG_L2_SIZE`, with `VX_CFG_L2_MEM_PORTS` and `VX_CFG_L2_NUM_BANKS` | A last-level cache exists and its capacity and port count are config values. Capacity is the one H100 table row G100 can change without new logic — at SRAM area cost |
-| 17 | `VX_CFG_L2_ENABLE = false` in `VX_config.toml`, and the filed 8×16 run resolved to `VX_CFG_L2_ENABLED=0` with a 1 MB `VX_CFG_L2_SIZE` that nothing used | Every measured number in this tree came from a build with no L2, so a bandwidth claim must name its build |
+| 17 | `VX_CFG_L2_ENABLE = false` in `VX_config.toml`, and the filed 8×16 run resolved to `VX_CFG_L2_ENABLED=0`, with `VX_CFG_L2_SIZE=1048576` in the same configuration | Every measured number in this tree came from a build with no L2, so a bandwidth claim must name its build |
 | 18 | T0 has no DRAM, HBM, L2, IOMMU or hardware coherency: a 256 KB test SRAM at `0x8000_0000`, reached over JTAG, and no PCIe/DDR/HBM/NVLink pins | F5 and F6 cannot be demonstrated on the T0 die at all |
 | 19 | [gpu_chip_design](../designs/gpu_chip_design.md) §2 and §7 carry HBM3e 128 GB at ~6.4 TB/s and 18 × ~1.8 TB/s NVLink as *targets*; the [product brief](../grxgpu_g100_product_brief.md) row G100-E06 says HBM3e is not established for the candidate; the [G0 record](../grxgpu_g100_g0_authorization.md) authorizes neither | F5 and F6 are proposals to create the capability, not descriptions of one. No document may quote 128 GB or 6.4 TB/s as a G100 property |
 | 20 | `third_party/ramulator/` is vendored, carries LPDDR5, HBM2 and HBM3 models, and built at the discovery pin — `libramulator.so` is in the build record of `docs/evidence/g100-discovery-2026-10-13/` | SimX already links it. `sim/common/dram_sim.cpp` builds an HBM2 system (8 Gb, 2 Gbps, FR-FCFS, all-bank refresh) and `sim/simx/mem/memory.cpp` returns every response from that model. The standard is hard-coded; the RTL has no counterpart |
@@ -246,10 +246,11 @@ shared memory can rendezvous without a grid-wide barrier.
 
 ### 5.2 What is actually missing
 
-Two of the three scopes exist: `group_barrier` shares one bar slot across CTAs
-on a core (its address is `(id << 8) + get_local_group_id()`) and is the
-documented rendezvous that makes the DXA-multicast `expect_tx` ordering safe; `gbarrier` reaches
-`VX_gbar_unit` device-wide (row 10). Missing is the scope between them — cores
+Two of the three scopes exist. `barrier` addresses a slot as
+`(id << 8) + get_local_group_id()`, `group_barrier` as `(id << 8)`, and
+`group_barrier` is the documented rendezvous that makes the DXA-multicast
+`expect_tx` ordering safe. `gbarrier` marks itself with bit 31
+(`(id << 8) | 0x80000000`) and reaches `VX_gbar_unit` device-wide (row 10). Missing is the scope between them — cores
 within one cluster — and row 10 also means the mask is keyed by barrier id
 alone, so two clusters on the same id and `size_m1` can satisfy each other's
 barrier. With the mailbox SimX-only (row 13), the alternative in RTL is a
