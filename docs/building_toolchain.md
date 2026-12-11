@@ -266,7 +266,9 @@ only after a clean rebuild of the device dirs; see the
   need `LD_LIBRARY_PATH=$LLVM_PREFIX/lib` at runtime. The aarch64 build
   above leaves the flag off, so it installs `libLLVM*.a` and needs no
   `LD_LIBRARY_PATH` for LLVM itself; a tool that links against it links
-  the archives.
+  the archives. The x86_64 laptop's `~/tools/llvm-vortex` is the
+  shared kind: same `4c836512a6` commit, `llvm-config --shared-mode`
+  says `shared`, and the lib dir holds 109 `libLLVM*.so`.
 
 ### SPIRV-LLVM-Translator (optional, required for chipStar / SPIR-V code path)
 
