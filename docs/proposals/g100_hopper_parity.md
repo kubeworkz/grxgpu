@@ -368,10 +368,10 @@ have.
 
 ### 7.3 Two paths, and why the order is forced
 
-**Path A — HBM3e, 128 GB, ~6.4 TB/s.** Needs an advanced node, a silicon
-interposer, 6–8 stacks and their PHYs, plus a package team. This is the row
-that makes the G100 table look ahead of H100 on capacity. It is also the row
-furthest from anything the project can build or check today.
+**Path A — the architecture table's HBM3e target of 128 GB at ~6.4 TB/s.**
+Needs an advanced node, a silicon interposer, 6–8 stacks and their PHYs, plus a
+package team. It is the row that would put G100 ahead of H100 on capacity, and
+the row furthest from anything the project can build or check today.
 
 **Path B — one DRAM-class channel on the tapeout die.** A DDR4 or LPDDR4/5
 controller and PHY, one or two channels, a few GB. Far below H100, and the
@@ -393,7 +393,7 @@ B is a datasheet entry.
 | `hw/rtl/VX_gpu_pkg.sv` | Physical address map: where DRAM sits relative to the L2 and the test SRAM, and the interleave granularity |
 | `VX_config.toml` | A `VX_CFG_MEM_TYPE`-style option, so a build without a controller still elaborates. The T0 configuration must keep working |
 | `sim/simx/mem/` | A bandwidth-and-latency model instead of a flat array: fixed latency plus a per-bank throughput limit is enough to make a streaming kernel honest |
-| `third_party/ramulator/` | Row 20: the LPDDR5 and HBM models already exist in the tree. Wiring one to the simulator is the measurement step and is not done |
+| `third_party/ramulator/` | Row 20: the LPDDR5 and HBM models are in the tree. Wiring one to the simulator is the measurement step, and it is not done |
 | PHY, package, pin list | Not in the tree and not writable here. Supplier IP, a package substrate and a pin-out decision |
 
 ### 7.5 What it would prove
@@ -418,8 +418,8 @@ configuration is.
 3. **FPGA path** — the architecture document's §8.1 names the U55C board's HBM
    and high-speed transceivers as the prototype stand-in for the missing link
    and memory PHYs ([gpu_chip_design](../designs/gpu_chip_design.md) §8.1).
-   Running the L2 and the DXA against that HBM is the only way to see a real
-   memory path before tapeout.
+   Running the L2 and the DXA against that HBM is the only route to a real
+   memory system before tapeout.
 
 Silicon correlation is out of reach until a PHY and a board exist. Say so in
 any result that quotes a bandwidth figure.
@@ -436,12 +436,12 @@ to other GPUs, with peer-to-peer copies, atomics and multicast across them.
 ### 8.2 What G100 has
 
 No link, no PHY, no pins (row 18). The host path today is JTAG and the SBA; the
-simulator presents a 4 GB BAR window (row 21). The architecture document is
-explicit here: §8.1 says the NVLink transport and PHY RTL are not in the tree,
-and describes a link layer and a memory-side adapter as the design to write
-([gpu_chip_design](../designs/gpu_chip_design.md) §8.1). The 18 × ~1.8 TB/s row
-is therefore a target, and the widest honest statement about it is that it
-equals B200's 1.8 TB/s — not that it exists.
+simulator presents a 4 GB BAR window (row 21). The architecture document agrees:
+its §8.1 states that the NVLink transport and PHY RTL are not in the tree, and
+describes the link layer and memory-side adapter as the design to write
+([gpu_chip_design](../designs/gpu_chip_design.md) §8.1). So the 18 × ~1.8 TB/s
+row is a target, and the widest honest statement about it is equality with
+B200's 1.8 TB/s, not existence.
 
 ### 8.3 Three link classes, in cost order
 
@@ -449,7 +449,7 @@ equals B200's 1.8 TB/s — not that it exists.
 |-------|---------|------|
 | PCIe 5.0/6.0 x16 controller + PHY | Card attach, kernel load, host copies. Required for any sellable part, not only for scale-out | Standard IP from a foundry or interface vendor; a known integration, still months of work |
 | CXL or a private D2D link | Chiplet attach, PTA weight streaming, peer memory | A D2D PHY at modest per-lane rate; [pta_chiplet_host_path](pta_chiplet_host_path.md) already prices about 64 GB/s per link |
-| NVLink-class 1.8 TB/s | Multi-GPU scale-out at Hopper's rate | A custom PHY at 100+ Gb/s per lane. Beyond the current supplier path; not a v1 feature |
+| NVLink-class bandwidth (1.8 TB/s target) | Multi-GPU scale-out at Hopper's rate | A custom PHY at 100+ Gb/s per lane. Beyond the current supplier path; not a v1 feature |
 
 The useful insight is that the *software* contract of NVLink — peer copies,
 multicast, device-side atomics — can be modelled and shipped over PCIe/CXL
@@ -500,42 +500,40 @@ pipeline and hands them to the TCU from LMEM.
 ### 9.2 What is measured
 
 The filed 32-thread run keeps 84.0 of a 1,024 FLOP/cycle ceiling — 8.2% — and
-every fired WGMMA group waits on the B tile (`b_only` 100%; the gate holds are
-only 0.1% of the run, so the loss is around the unit, not inside it). At the
-wide geometry the instruction mix is 55% TCU, 29% ALU setup, 14% DXA, 1% LSU,
-and `scrb` is 0%. So the loss is not one saturated queue: it is tile shape,
-setup instructions, and a B fetch with no second port.
+every fired WGMMA group waits on the B tile (`b_only` 100%). At that geometry
+the mix is 55% TCU, 29% ALU setup, 14% DXA, 1% LSU, and `scrb` is 0%
+([t32-sgemm](../evidence/g100-8x16-t32-sgemm-512-2026-12-10/run-record.md),
+[t32-core](../evidence/g100-8x16-t32-core-512-2026-12-10/run-record.md)). The
+`b_only` holds are 0.1% of the run, so the loss sits around the unit, not in it.
+It is setup instructions, one port, and tile shape.
 
-### 9.3 The three levers, in the order the evidence sets
+### 9.3 The three feed levers
 
-[grxgpu_tensor_engine](grxgpu_tensor_engine.md) §11 already orders them, and
-this section is the RTL view of the same list:
+[grxgpu_tensor_engine](grxgpu_tensor_engine.md) §11 orders these against the
+same measurements. This section is the RTL view, in the same order.
 
 | Lever | What changes | Why it is next |
 |-------|--------------|----------------|
-| Size-symmetric tiles | The descriptor make A and B the same byte size, so the `b_only` class stops existing | A descriptor and kernel check, not new logic |
-| Self-pipelining FSM | Setup uops leave the instruction stream; the engine walks the tile itself | The 29% ALU share is pure overhead in the mix |
-| Second B port | A second DXA read port and a TCU feed buffer wide enough to use it | The B tile is twice A's, on one port — but the port is DXA's, and the L2 port count has already failed twice (below) |
+| Self-pipelining FSM | Setup uops leave the instruction stream; the engine walks the tile itself | The 29% ALU share is overhead in the mix |
+| Second B port | A second read port at the DXA and a TCU feed buffer wide enough to use it | The B tile is twice A's and arrives on one port |
+| Size-symmetric tiles | The descriptor makes A and B the same byte size, so the `b_only` class stops existing | A descriptor and kernel check, not new logic |
 
-None of these is a datapath change. The FEDP rate stays where it is; the feed
-comes up to it.
+The FEDP rate does not change; the feed comes up to it. The 4× datapath
+widening that would reach H100's 989 TFLOPS is lever 5 of that table, and it is
+a silicon decision, not this proposal's.
 
-**The port question comes before the port work.** Experiments
-3 and 4 in [grxgpu_tensor_engine](grxgpu_tensor_engine.md) §1.1 tried this
-lever as a config change: `L2_NUM_REQS=4` (four arbiter ports) crashed, and
-`L2_NUM_REQS=16` with the L2 enabled crashed with error 10. Both are recorded
-there as config mismatches, because the value cascades into `AMO_RS_SIZE`,
-`L2_NUM_BANKS` and other derived parameters, so runtime initialisation fails
-before a kernel runs. Experiment 5 adds the second fact: `kDxaMemPorts=0` in
-the default build, so DXA traffic already bypasses the L2 arbiter — the narrow
-port is on the DXA side, not in the L2.
+**The port question comes before the port work.** Experiments 3 and 4 there
+tried this lever as a config change: `L2_NUM_REQS=4` crashed, and
+`L2_NUM_REQS=16` with the L2 enabled crashed with error 10. The value cascades
+into `AMO_RS_SIZE`, `L2_NUM_BANKS` and other derived parameters, so runtime
+initialisation fails before a kernel runs. Experiment 5 adds the second fact:
+`kDxaMemPorts=0` in the default build, so DXA traffic already bypasses the L2
+arbiter — the narrow port is DXA's, not the L2's.
 
-So "raise the port count" is not a config edit and cannot be offered as one.
-The lever now has three steps, in order: fix the config coupling so a port
-count change initialises at all; give the DXA a second read port; then widen
-the TCU feed buffer. No result can be claimed for steps 2 or 3 before step 1
-lands, and the parity case in §9.6 will not run until it does. The 4× datapath widening that would reach H100's 989 TFLOPS is
-row 5 of that table and is a silicon decision, not this proposal's.
+So the lever has three steps: fix the config coupling so a port count
+initialises at all; add the DXA read port; widen the TCU feed buffer. No result
+can be claimed for the last two before the first lands, and the parity case in
+§9.6 will not run until it does.
 
 ### 9.4 Touch points
 
@@ -544,8 +542,8 @@ row 5 of that table and is a silicon decision, not this proposal's.
 | `sw/kernel/include/vx_dxa.h`, `vx_tensor.h` | Symmetric tile shapes; the descriptor pair is already fused (Phase 1) |
 | `hw/rtl/dxa/VX_dxa_setup.sv`, `VX_dxa_addr_gen.sv` | Validity rule for a symmetric pair; one walk, not two |
 | `hw/rtl/tcu/VX_tcu_abuf.sv`, `VX_tcu_bbuf.sv`, `VX_tcu_unit.sv` | The A and B buffers are separate modules already; the change is depth and a second fill port, tagged so A and B do not serialise |
-| `VX_config.toml`, `hw/rtl/VX_gpu_pkg.sv` | `VX_CFG_L2_MEM_PORTS` and `VX_CFG_L2_NUM_BANKS` are the physical limit, but they feed `AMO_RS_SIZE` and several derived widths. Two attempts to set them by config alone crashed (experiments 3 and 4), so the coupling is fixed here first |
-| `hw/rtl/dxa/` read issue | The port to widen is DXA's: `kDxaMemPorts=0` today, so DXA traffic bypasses the L2 arbiter (experiment 5). A second L2 port without this does nothing |
+| `VX_config.toml`, `hw/rtl/VX_gpu_pkg.sv` | `VX_CFG_L2_MEM_PORTS` and `VX_CFG_L2_NUM_BANKS` are the physical limit and feed `AMO_RS_SIZE` and other derived widths; the coupling is fixed here first (§9.3) |
+| `hw/rtl/dxa/` read issue | The port to widen: a second read port with its own tag space, not a larger L2 request count (§9.3) |
 | `sim/simx/tcu/`, `sim/simx/dxa/` | Same port count and buffer depth in the timing model, or the parity case is measuring the model, not the design |
 
 ### 9.5 What it would prove
