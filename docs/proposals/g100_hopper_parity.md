@@ -413,10 +413,13 @@ known configuration is.
    datasheet. The model already has HBM2 timing, so this case reports what that
    model reaches; it does not prove the RTL path.
 2. **Controller bench** — `hw/unittest/dram_ctrl/`: a DRAM behaviour model
-   behind the controller (an open model, or the vendored ramulator through a
-   bus-functional wrapper), a protocol checker on the command bus, and cases
-   for refresh collision, bank conflict, ECC single-bit correct and double-bit
-   detect, and write-after-read to the same row.
+   behind the controller, a protocol checker on the command bus, and cases for
+   refresh collision, bank conflict, ECC single-bit correct and double-bit
+   detect, and write-after-read to the same row. The tree holds one such model,
+   ramulator's `ddr4_model.svp` under
+   `third_party/ramulator/verilog_verification/`, driven from a ModelSim flow.
+   It holds no HBM3 or LPDDR5 Verilog model, so the bench pins either the part
+   the tree can model or a model it does not have.
 3. **FPGA path** — the architecture document's §8.1 names the U55C board's HBM
    and high-speed transceivers as the prototype stand-in for the missing link
    and memory PHYs ([gpu_chip_design](../designs/gpu_chip_design.md) §8.1).
@@ -463,11 +466,11 @@ defined as a contract, not a number, or the claim is empty.
 
 | File or block | Change |
 |---------------|--------|
-| new link bridge behind the AXI seam | Requester and completer sides, credit management, and a translation window for peer addresses. The AXI seam keeps the core side unchanged |
+| `hw/rtl/Vortex_axi.sv`, new link bridge | The existing seam is an AXI master per bank, one by default. The bridge sits on that master side, so the core side does not change, and it adds the completer role the seam does not have |
 | `hw/rtl/VX_gpu_pkg.sv` | Peer address window and the aperture decode; a second device must be addressable without aliasing local DRAM |
-| `sim/simx/socket.h`, `sim/simx/cluster.cpp` | A second device or socket behind the link, so peer traffic has a model |
-| [vortex_gem5_integration](../designs/vortex_gem5_integration.md) | The existing BAR model becomes a two-device model; host↔VRAM today is plain transport with no coherency |
-| `sw/runtime/` | Peer copy, peer read/write, and a fence that orders them. Without the fence the model is not usable for anything |
+| `sim/simx/processor_impl.h`, `sim/simx/mem/` | Each Processor attaches one `RAM` and one memory model. A peer needs a second Processor and an address path between the two; neither exists |
+| [vortex_gem5_integration](../designs/vortex_gem5_integration.md) | The existing BAR window becomes a two-device window; host↔VRAM today is in-process RAM with no coherency |
+| `sw/runtime/` | New API: no peer copy, peer write or device fence exists today. `mmio_fence()` orders host MMIO writes only |
 | PHY and connector | Supplier IP and board work |
 
 ### 8.5 What it would prove
