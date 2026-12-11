@@ -675,8 +675,9 @@ DSMEM_latency < GMEM_savings
 For G100 config with 16 cores/cluster:
 - DSMEM cost: 15 × 64 × 2 = 1,920 cycles
 - GMEM savings: 15 × 192 = 2,880 B saved, but DXA bandwidth is
-  already saturated (sfu=96%), so the savings don't translate to
-  fewer cycles — the DXA is the bottleneck, not GMEM bandwidth.
+  already saturated (sfu=96%, unfiled — no log, no thread geometry), so
+  the savings don't translate to fewer cycles — the DXA is the bottleneck,
+  not GMEM bandwidth.
 
 **Critical insight:** The 100% b_only gate stall means the TCU is always
 waiting for B. If B arrives via DSMEM (1,920 cycles) instead of DXA
