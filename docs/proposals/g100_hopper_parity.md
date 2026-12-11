@@ -522,18 +522,35 @@ The FEDP rate does not change; the feed comes up to it. The 4× datapath
 widening that would reach H100's 989 TFLOPS is lever 5 of that table, and it is
 a silicon decision, not this proposal's.
 
-**The port question comes before the port work.** Experiments 3 and 4 there
-tried this lever as a config change: `L2_NUM_REQS=4` crashed, and
-`L2_NUM_REQS=16` with the L2 enabled crashed with error 10. The value cascades
-into `AMO_RS_SIZE`, `L2_NUM_BANKS` and other derived parameters, so runtime
-initialisation fails before a kernel runs. Experiment 5 adds the second fact:
-`kDxaMemPorts=0` in the default build, so DXA traffic already bypasses the L2
-arbiter — the narrow port is DXA's, not the L2's.
+**The port question comes before the port work.** Experiments 3 and 4 there set
+`L2_NUM_REQS` to 4 and to 16 and both crashed. The toml shows why the value is
+not free; each line below is one key in `VX_config.toml`:
 
-So the lever has three steps: fix the config coupling so a port count
-initialises at all; add the DXA read port; widen the TCU feed buffer. No result
-can be claimed for the last two before the first lands, and the parity case in
-§9.6 will not run until it does.
+- `VX_CFG_L2_NUM_BANKS = pow(2, clog2(min(L2_NUM_REQS, 16)))` — the request
+  count sets the bank count, and stops raising it at 16.
+- `VX_CFG_AMO_RS_SIZE = max(NUM_WARPS, up(NUM_CORES × NUM_WARPS / L2_NUM_BANKS))`
+  — the reservation size divides by that bank count, so it moves with it.
+- `VX_CFG_L2_MEM_PORTS = min(L2_NUM_BANKS, PLATFORM_MEMORY_NUM_BANKS)`, and
+  `VX_CFG_PLATFORM_MEMORY_NUM_BANKS` is 2. The memory side of the L2 cannot
+  pass two ports however high the request count goes.
+
+So the chain is request count → bank count → AMO reservation size and memory
+port count. The three are not independent knobs: `L2_NUM_BANKS` comes from the
+request count, and `AMO_RS_SIZE` comes from `L2_NUM_BANKS`, not from the
+request count.
+
+Two more facts bound the lever. `VX_CFG_L2_NUM_REQS` has no default in the toml;
+it is an override only, listed under `[[param]]`. SimX supplies a value in
+`sim/simx/constants.h` (`NUM_SOCKETS × L1_MEM_PORTS`), and the RTL package never
+reads it: `VX_gpu_pkg.sv` computes `L2_NUM_REQS = L2_SOCKET_REQS + L2_GFX_REQS`
+itself. A `-D` sweep therefore changes the simulator, not the RTL. And the DXA
+reaches the L2 through `DXA_L2_GMEM_PORTS = MIN(NUM_DXA_CORES, L2_SOCKET_REQS)`
+behind one round-robin arbiter, so a wider L2 gives it no second port.
+
+So the lever has three steps: fix the coupling so a port count initialises at
+all; add the DXA read port; widen the TCU feed buffer. No result can be claimed
+for the last two before the first lands, and the parity case in §9.6 will not
+run until it does.
 
 ### 9.4 Touch points
 
@@ -542,8 +559,8 @@ can be claimed for the last two before the first lands, and the parity case in
 | `sw/kernel/include/vx_dxa.h`, `vx_tensor.h` | Symmetric tile shapes; the descriptor pair is already fused (Phase 1) |
 | `hw/rtl/dxa/VX_dxa_setup.sv`, `VX_dxa_addr_gen.sv` | Validity rule for a symmetric pair; one walk, not two |
 | `hw/rtl/tcu/VX_tcu_abuf.sv`, `VX_tcu_bbuf.sv`, `VX_tcu_unit.sv` | The A and B buffers are separate modules already; the change is depth and a second fill port, tagged so A and B do not serialise |
-| `VX_config.toml`, `hw/rtl/VX_gpu_pkg.sv` | `VX_CFG_L2_MEM_PORTS` and `VX_CFG_L2_NUM_BANKS` are the physical limit and feed `AMO_RS_SIZE` and other derived widths; the coupling is fixed here first (§9.3) |
-| `hw/rtl/dxa/` read issue | The port to widen: a second read port with its own tag space, not a larger L2 request count (§9.3) |
+| `VX_config.toml`, `hw/rtl/VX_gpu_pkg.sv` | `VX_CFG_L2_NUM_BANKS` derives from the request count and `VX_CFG_AMO_RS_SIZE` from the bank count, so all three move together; the coupling is fixed here first (§9.3) |
+| `hw/rtl/dxa/` read issue | `DXA_L2_GMEM_PORTS` is a `MIN()` behind one arbiter. A second read port is new logic here, not a larger L2 request count (§9.3) |
 | `sim/simx/tcu/`, `sim/simx/dxa/` | Same port count and buffer depth in the timing model, or the parity case is measuring the model, not the design |
 
 ### 9.5 What it would prove
