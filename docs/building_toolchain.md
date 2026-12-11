@@ -169,7 +169,7 @@ make -j$(nproc) build-qemu
 > below.
 
 ```bash
-git clone --recursive --branch vortex_3.x https://github.com/vortexgpgpu/llvm.git llvm_vortex
+git clone --branch vortex_3.x https://github.com/vortexgpgpu/llvm.git llvm_vortex
 cd llvm_vortex
 mkdir build && cd build
 
@@ -250,6 +250,9 @@ only after a clean rebuild of the device dirs; see the
   `--target` keeps working. The Vortex device build passes
   `--target=riscv$(XLEN)-unknown-elf` explicitly (see
   `tests/{kernel,regression,opencl,hip}/common.mk`).
+- The `vortex_3.x` checkout has no `.gitmodules`, so `--recursive` on
+  the clone would change nothing. The aarch64 build above clones without
+  it.
 - `LLVM_ENABLE_PROJECTS="clang;lld"` adds `lld` so the toolchain
   ships with `ld.lld` (some host-link toolchains require it; the
   Vortex device flow uses it via `-fuse-ld=lld`).
