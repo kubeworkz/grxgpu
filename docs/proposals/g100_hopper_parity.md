@@ -347,9 +347,18 @@ signed and unsigned inputs, as its lane comment describes. `dpx_dp/` is the
 parity case, with the exact retired-instruction match that a shared binary gives
 for free.
 
-Still missing: the `perf_gate` twin. No filed number shows the instruction-count
-saving on Smith-Waterman or Floyd-Warshall, so the one claim F4 was cheapest to
-justify is the one it has not made.
+The `perf_gate` twin is now filed: `perf_gate-dpx-dp` on the parity case's shape
+(`1x4`, issue width 4). The recorded baseline is 1,864,389 cycles and 591,588
+retired instructions (`ci/perf/baselines/perf_gate.json`).
+
+The instruction-count saving is measured, not assumed: with the fused
+Smith-Waterman and Floyd-Warshall statements replaced by the scalar
+compare/select chain they stand for — nothing else changed — the same run
+retires 687,636 instructions. The fused forms therefore remove 96,048
+instructions, 13.96%. The cut shows up in time as well: on SimX the two builds
+run 1,867,473 and 1,971,869 cycles. The `perf_gate` baseline is the unchanged
+kernel on RTLSim; the two SimX runs are the A/B, so a re-run of either
+reproduces its own count exactly.
 
 ---
 

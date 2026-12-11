@@ -82,6 +82,16 @@ tests:
   via: blackbox
   app: stencil3d
   args: -n32
+# DPX fused integer forms: Smith-Waterman max-of-three and Floyd-Warshall
+# min-of-sum. The twin of model_parity's dpx-dp case, on the same shape, so the
+# fused path and the scalar chain it replaces are gated by one cycle count; the
+# recorded instrs covers both paths because the kernel runs both per thread.
+- id: perf_gate-dpx-dp
+  configs: -DVX_CFG_ISSUE_WIDTH=4
+  check: perf_gate
+  via: blackbox
+  app: dpx_dp
+  shape: {clusters: 1, cores: 4}
 # Software raycaster: divergent control flow + mixed ALU/FPU.
 - id: raycast
   configs: -DVX_CFG_ISSUE_WIDTH=4

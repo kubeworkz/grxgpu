@@ -1,4 +1,14 @@
 {
+  "perf_gate:perf_gate-dpx-dp:rtlsim": {
+    "32": {
+      "cycles": 1864389,
+      "instrs": 591588
+    },
+    "app": "dpx_dp",
+    "args": "",
+    "config_hash": "1e830518459e86cd",
+    "configs": "-DVX_CFG_ISSUE_WIDTH=4"
+  },
   "perf_gate:raycast:rtlsim": {
     "32": {
       "cycles": 1545949,
