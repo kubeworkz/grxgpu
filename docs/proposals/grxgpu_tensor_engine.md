@@ -355,6 +355,12 @@ The other counts in this section have no filed log and are reported, not
 reproducible: the four historical rows of §8.1, the per-core table of §8.2,
 all of §8.3, and the 1024² column of §8.4.
 
+One 128³ case does have a filed log on a second host architecture:
+[g100-8x16-aarch64-sgemm-128-2026-12-11](../evidence/g100-8x16-aarch64-sgemm-128-2026-12-11/run-record.md)
+reports the same 304,168 cycles and the same `kernel.vxbin` as the x86_64
+laptop once the device compiler revision and the device objects match. That
+record covers the 128³ shape only.
+
 ### 8.1 Fused A+B dual-pipe (current HEAD on main)
 
 | Config | Cycles | IPC | Δ vs original |
