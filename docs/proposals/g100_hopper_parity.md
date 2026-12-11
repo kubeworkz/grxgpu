@@ -1,15 +1,25 @@
-# G100 / Hopper Parity — Four Candidate Features
+# G100 / Hopper Parity — Candidate Features for the SM and the System Boundary
 
 **Status:** Proposal — no RTL, SimX or ISA change is made by this document.
-Every touch point below was opened and read, not inferred from a grep.
-**Scope:** `hw/rtl/dxa/`, `hw/rtl/core/VX_bar_unit.sv`,
+Every SM-level touch point below was opened and read, not inferred from a grep.
+The system-level features (F5–F7) have no counterpart block in the tree: their
+rows record an absence and name the block that must be bought or designed.
+**Scope, SM level:** `hw/rtl/dxa/`, `hw/rtl/core/VX_bar_unit.sv`,
 `hw/rtl/mem/VX_gbar_unit.sv`, `hw/rtl/core/VX_alu_int.sv`,
 `sim/simx/dxa/`, `sim/simx/barrier_unit.cpp`, `sim/simx/alu_unit.cpp`,
 `sw/kernel/include/{vx_dxa.h,vx_barrier.h,vx_intrinsics.h}`,
 `hw/unittest/`, `ci/testcases/{dxa,model_parity,unittest}.yaml`
+**Scope, system level:** `hw/rtl/VX_cluster.sv` (L2 instantiation),
+`hw/rtl/cache/`, `hw/rtl/libs/VX_mem_bank_adapter.sv`,
+`hw/rtl/{libs,mem}/*_to_axi.sv`, `VX_config.toml`, `third_party/ramulator/`,
+`sim/simx/mem/`, [vortex_gem5_integration](../designs/vortex_gem5_integration.md),
+[gpu_chip_design](../designs/gpu_chip_design.md) §§2–3, 7 and 11,
+[g100_production_baseline](g100_production_baseline.md) §7,
+[g100_t0_interface_contract](g100_t0_interface_contract.md) §§5, 11
 **Baseline:** read from the tree; nothing was measured for this document.
 **Related:** [grxgpu_tensor_engine.md](grxgpu_tensor_engine.md) (DXA operand
-delivery, DSMEM B-tile sharing)
+delivery, DSMEM B-tile sharing, §11 order of levers),
+[pta_chiplet_host_path.md](pta_chiplet_host_path.md) (die-to-die link)
 
 ---
 
@@ -37,6 +47,25 @@ Verification is the same two-legged shape everywhere: a unit bench under
 (exact retired-instruction match, cycles within the case tolerance, default
 5%) is never widened; a divergence is modelled, not absorbed.
 
+The four features above are SM-local. They do not change the comparison that
+matters most: the filed GEMM runs 38.9 GFLOPS against H100's 989 TFLOPS, and
+that gap is operand delivery first, memory bandwidth second, datapath width
+third ([gpu_chip_design](../designs/gpu_chip_design.md) §2.1). Hopper's other
+advertised features are not SM blocks at all — they are the memory, link and
+host boundary. This revision adds that boundary as three more candidates.
+
+| # | Feature | New RTL | Risk | Depends on | Order |
+|---|---------|---------|------|------------|-------|
+| F5 | Device memory: DRAM-class controller first, HBM3e second | a controller design plus PHY hard IP | high (IP, package, PDK) | F6 or a host path to load data | B2 |
+| F6 | Host and chip-to-chip link (PCIe/CXL first, NVLink-class second) | bridge RTL plus PHY hard IP | high (IP, protocol) | — | B3 |
+| F7 | Operand delivery for the tensor path | L2 port count and TCU feed buffers | medium (measured, but no RTL yet) | — | B1 |
+
+F5–F7 differ from F1–F4 in three ways, and the plan must say so plainly. They
+have no existing block to narrow; they need hard IP that is bought, not
+written; and they cannot be verified by `model_parity` alone, because no model
+of the IP exists in the tree. Each one therefore starts with a decision and a
+supplier quote, not with a commit.
+
 ---
 
 ## 2. State of the tree
@@ -60,6 +89,14 @@ not restate them.
 | 12 | `VX_alu_unit.sv` is a lane-dispatch/PE-switch wrapper with a fixed result path and no per-op latency table | F4 keeps the existing result path |
 | 13 | DSMEM exists in SimX and the kernel API only; `grep -i dsmem hw/rtl` is empty | F3's cooperation benches are SimX-only until DSMEM reaches RTL |
 | 14 | TCU covers TF32/FP16/BF16/FP8 and MXFP8/MXBF8/MXFP4 with per-block scales | The *formats* are ahead of H100, which has FP8 but no FP4 or microscaling; the *rate* is not ([gpu_chip_design](../designs/gpu_chip_design.md) §2) |
+| 15 | The only memory-side logic is `VX_mem_bank_adapter.sv` (word→byte address, bank interleave, buffering) and the `*_to_axi.sv` bridges | There is no command scheduler, no row/bank state, no refresh, no ECC on the memory path. F5 is a controller design, not a wrapper |
+| 16 | The shared L2 is real RTL: `VX_cache_wrap` instantiated in `VX_cluster.sv` as `l2cache`, sized by `VX_CFG_L2_SIZE`, with `VX_CFG_L2_MEM_PORTS` and `VX_CFG_L2_NUM_BANKS` | A last-level cache exists and its capacity and port count are config values. Capacity is the one H100 table row G100 can change without new logic — at SRAM area cost |
+| 17 | `VX_CFG_L2_ENABLE = false` in `VX_config.toml`; the 8×16 builds enable it at 8 MB | Any bandwidth claim must state which build it came from, because the default build has no L2 |
+| 18 | T0 has no DRAM, HBM, L2, IOMMU or hardware coherency: a 256 KB test SRAM at `0x8000_0000`, reached over JTAG, and no PCIe/DDR/HBM/NVLink pins | F5 and F6 cannot be demonstrated on the T0 die at all |
+| 19 | [gpu_chip_design](../designs/gpu_chip_design.md) §2 and §7 carry HBM3e 128 GB at ~6.4 TB/s and 18 × ~1.8 TB/s NVLink as *targets*; the [product brief](../grxgpu_g100_product_brief.md) row G100-E06 says HBM3e is not established for the candidate; the [G0 record](../grxgpu_g100_g0_authorization.md) authorizes neither | F5 and F6 are proposals to create the capability, not descriptions of one. No document may quote 128 GB or 6.4 TB/s as a G100 property |
+| 20 | `third_party/ramulator/` is vendored and builds LPDDR5, HBM2, HBM3 and DRAM models (see the discovery build log in `docs/evidence/g100-discovery-2026-10-13/`) | A timing-accurate DRAM model can be attached to the simulator before any PHY exists; that link is not established here |
+| 21 | [vortex_gem5_integration](../designs/vortex_gem5_integration.md) maps a 4 GB BAR window onto `SimpleMemory` as "VRAM" | Device memory exists as a software contract in simulation, with no bandwidth or latency model |
+| 22 | The filed 32-thread GEMM keeps 84.0 of 1,024 FLOP/cycle (8.2%) and stalls on the B tile in 100% of fired WGMMA groups | F7's target is the feed, not the FEDP datapath; the datapath is not the constraint at either geometry |
 
 Multi-cluster benches use `hw/unittest/t0_cluster/README.md` (Verilator 5.046,
 AArch64 host, 257 s to elaborate and emit, then a linked boot check).
@@ -312,7 +349,208 @@ utilisation change — not a synthetic microbenchmark.
 
 ---
 
-## 7. Sequencing
+## 7. F5 — Device memory: HBM3e, and a DRAM-class path first
+
+### 7.1 What the Hopper block performs
+
+H100 carries 80 GB of HBM3 at 3.35 TB/s, reached through on-die memory
+controllers and stacked DRAM on the package. The bandwidth is the point: the
+tensor units are fed from it, and the capacity sets which model fits.
+
+### 7.2 What G100 has, and what it does not
+
+Row 16 gives a real L2. Row 15 gives a bank adapter and an AXI bridge. Nothing
+reads a DRAM command truth table. There is no row buffer, no bank group, no
+refresh timer, no write-leveling, no ECC on the memory path, and no PHY,
+package or pin-out (row 18). The 128 GB figure in the architecture document is
+a target for a die that does not exist, at a node the tapeout line does not
+have.
+
+### 7.3 Two paths, and why the order is forced
+
+**Path A — HBM3e, 128 GB, ~6.4 TB/s.** Needs an advanced node, a silicon
+interposer, 6–8 stacks and their PHYs, plus a package team. This is the row
+that makes the G100 table look ahead of H100 on capacity. It is also the row
+furthest from anything the project can build or check today.
+
+**Path B — one DRAM-class channel on the tapeout die.** A DDR4 or LPDDR4/5
+controller and PHY, one or two channels, a few GB. Far below H100, and the
+first configuration that can boot a real kernel from real memory instead of a
+256 KB SRAM. [g100_production_baseline](g100_production_baseline.md) §7 row P08
+already names this as the open gap; this section is how it closes.
+
+Take Path B first. It produces the controller, the address map, the ECC and the
+software path that Path A reuses, and it can fail cheaply. Path A without Path
+B is a datasheet entry.
+
+### 7.4 Touch points
+
+| File or block | Change |
+|---------------|--------|
+| new `hw/rtl/mem/VX_dram_ctrl.sv` | Command scheduler, bank/row state, refresh, ECC generate/check, write buffering. Genuinely new logic, the largest single block in this document |
+| `hw/rtl/libs/VX_mem_bank_adapter.sv` | Today it maps a word address to a byte address and interleaves banks. It becomes the client of a real bank/rank/bank-group decode, not the owner of it |
+| `hw/rtl/{libs,mem}/*_to_axi.sv` | The AXI seam stays; the controller sits behind it, so the core-side buses do not change |
+| `hw/rtl/VX_gpu_pkg.sv` | Physical address map: where DRAM sits relative to the L2 and the test SRAM, and the interleave granularity |
+| `VX_config.toml` | A `VX_CFG_MEM_TYPE`-style option, so a build without a controller still elaborates. The T0 configuration must keep working |
+| `sim/simx/mem/` | A bandwidth-and-latency model instead of a flat array: fixed latency plus a per-bank throughput limit is enough to make a streaming kernel honest |
+| `third_party/ramulator/` | Row 20: the LPDDR5 and HBM models already exist in the tree. Wiring one to the simulator is the measurement step and is not done |
+| PHY, package, pin list | Not in the tree and not writable here. Supplier IP, a package substrate and a pin-out decision |
+
+### 7.5 What it would prove
+
+That a streaming kernel's time is bounded by memory bandwidth rather than by
+simulated latency, and that the design can hold a working set larger than its
+SRAM. The measurable claims are achieved GB/s against the controller's
+specification, and time-to-solution for a GEMM whose operands do not fit in L2.
+A capacity number is not a result; a measured stream rate on a known
+configuration is.
+
+### 7.6 Verification plan
+
+1. **Model case** — a copy and a stream kernel in SimX against the modelled
+   channel, reported as GB/s at a stated configuration. Bandwidth is computed
+   from beats and cycles, not assumed from the datasheet.
+2. **Controller bench** — `hw/unittest/dram_ctrl/`: a DRAM behaviour model
+   behind the controller (an open model, or the vendored ramulator through a
+   bus-functional wrapper), a protocol checker on the command bus, and cases
+   for refresh collision, bank conflict, ECC single-bit correct and double-bit
+   detect, and write-after-read to the same row.
+3. **FPGA path** — the architecture document's §8.1 names the U55C board's HBM
+   and high-speed transceivers as the prototype stand-in for the missing link
+   and memory PHYs ([gpu_chip_design](../designs/gpu_chip_design.md) §8.1).
+   Running the L2 and the DXA against that HBM is the only way to see a real
+   memory path before tapeout.
+
+Silicon correlation is out of reach until a PHY and a board exist. Say so in
+any result that quotes a bandwidth figure.
+
+---
+
+## 8. F6 — Host and chip-to-chip link
+
+### 8.1 What the Hopper block performs
+
+H100 has PCIe 5.0 x16 to the host and 18 NVLink 4 links at 900 GB/s aggregate
+to other GPUs, with peer-to-peer copies, atomics and multicast across them.
+
+### 8.2 What G100 has
+
+No link, no PHY, no pins (row 18). The host path today is JTAG and the SBA; the
+simulator presents a 4 GB BAR window (row 21). The architecture document is
+explicit here: §8.1 says the NVLink transport and PHY RTL are not in the tree,
+and describes a link layer and a memory-side adapter as the design to write
+([gpu_chip_design](../designs/gpu_chip_design.md) §8.1). The 18 × ~1.8 TB/s row
+is therefore a target, and the widest honest statement about it is that it
+equals B200's 1.8 TB/s — not that it exists.
+
+### 8.3 Three link classes, in cost order
+
+| Class | Purpose | Cost |
+|-------|---------|------|
+| PCIe 5.0/6.0 x16 controller + PHY | Card attach, kernel load, host copies. Required for any sellable part, not only for scale-out | Standard IP from a foundry or interface vendor; a known integration, still months of work |
+| CXL or a private D2D link | Chiplet attach, PTA weight streaming, peer memory | A D2D PHY at modest per-lane rate; [pta_chiplet_host_path](pta_chiplet_host_path.md) already prices about 64 GB/s per link |
+| NVLink-class 1.8 TB/s | Multi-GPU scale-out at Hopper's rate | A custom PHY at 100+ Gb/s per lane. Beyond the current supplier path; not a v1 feature |
+
+The useful insight is that the *software* contract of NVLink — peer copies,
+multicast, device-side atomics — can be modelled and shipped over PCIe/CXL
+first. Bandwidth parity comes later, if ever. "NVLink-style" must therefore be
+defined as a contract, not a number, or the claim is empty.
+
+### 8.4 Touch points
+
+| File or block | Change |
+|---------------|--------|
+| new link bridge behind the AXI seam | Requester and completer sides, credit management, and a translation window for peer addresses. The AXI seam keeps the core side unchanged |
+| `hw/rtl/VX_gpu_pkg.sv` | Peer address window and the aperture decode; a second device must be addressable without aliasing local DRAM |
+| `sim/simx/socket.h`, `sim/simx/cluster.cpp` | A second device or socket behind the link, so peer traffic has a model |
+| [vortex_gem5_integration](../designs/vortex_gem5_integration.md) | The existing BAR model becomes a two-device model; host↔VRAM today is plain transport with no coherency |
+| `sw/runtime/` | Peer copy, peer read/write, and a fence that orders them. Without the fence the model is not usable for anything |
+| PHY and connector | Supplier IP and board work |
+
+### 8.5 What it would prove
+
+That a kernel can move data between devices without a host bounce buffer, at a
+measured rate over a defined link. The claim is GB/s over the modelled or
+built link and the latency of a peer fence — not a comparison to NVLink until a
+link with comparable per-lane rate exists.
+
+### 8.6 Verification plan
+
+1. **Two-device model case** — a kernel that splits a matrix across two devices,
+   exchanges the boundary panels, and checks the product against a
+   single-device reference. Model parity on the same kernel in RTLSim.
+2. **Ordering bench** — `hw/unittest/link_order/`: a store followed by a peer
+   fence followed by a load must observe the store. Run the negative form with
+   the fence removed; it must fail, and stay in the suite as that negative test.
+3. **Bandwidth case** — beats and cycles reported as GB/s at a stated
+   configuration. Two devices in one simulator are not silicon; label the result
+   accordingly.
+
+---
+
+## 9. F7 — Operand delivery for the tensor path
+
+### 9.1 What Hopper does that G100 does not
+
+Hopper's tensor path is fed by TMA and a dedicated shared-memory to tensor-core
+route, so an operand tile arrives without passing through the load/store pipe
+as a stream of per-thread accesses. G100 fetches A and B through one DXA
+pipeline and hands them to the TCU from LMEM.
+
+### 9.2 What is measured
+
+The filed 32-thread run keeps 84.0 of a 1,024 FLOP/cycle ceiling — 8.2% — and
+every fired WGMMA group waits on the B tile (`b_only` 100%; the gate holds are
+only 0.1% of the run, so the loss is around the unit, not inside it). At the
+wide geometry the instruction mix is 55% TCU, 29% ALU setup, 14% DXA, 1% LSU,
+and `scrb` is 0%. So the loss is not one saturated queue: it is tile shape,
+setup instructions, and a B fetch with no second port.
+
+### 9.3 The three levers, in the order the evidence sets
+
+[grxgpu_tensor_engine](grxgpu_tensor_engine.md) §11 already orders them, and
+this section is the RTL view of the same list:
+
+| Lever | What changes | Why it is next |
+|-------|--------------|----------------|
+| Size-symmetric tiles | The descriptor make A and B the same byte size, so the `b_only` class stops existing | A descriptor and kernel check, not new logic |
+| Self-pipelining FSM | Setup uops leave the instruction stream; the engine walks the tile itself | The 29% ALU share is pure overhead in the mix |
+| Second B port | `VX_CFG_L2_MEM_PORTS` above 1, and a TCU feed buffer wide enough to use it | The B tile is twice A's, on one port |
+
+None of these is a datapath change. The FEDP rate stays where it is; the feed
+comes up to it. The 4× datapath widening that would reach H100's 989 TFLOPS is
+row 5 of that table and is a silicon decision, not this proposal's.
+
+### 9.4 Touch points
+
+| File | Change |
+|------|--------|
+| `sw/kernel/include/vx_dxa.h`, `vx_tensor.h` | Symmetric tile shapes; the descriptor pair is already fused (Phase 1) |
+| `hw/rtl/dxa/VX_dxa_setup.sv`, `VX_dxa_addr_gen.sv` | Validity rule for a symmetric pair; one walk, not two |
+| `hw/rtl/tcu/VX_tcu_abuf.sv`, `VX_tcu_bbuf.sv`, `VX_tcu_unit.sv` | The A and B buffers are separate modules already; the change is depth and a second fill port, tagged so A and B do not serialise |
+| `hw/rtl/cache/`, `VX_config.toml` | `VX_CFG_L2_MEM_PORTS` and `VX_CFG_L2_NUM_BANKS`: port count is the physical limit, so it is a config and synthesis question, not a scheduling one |
+| `sim/simx/tcu/`, `sim/simx/dxa/` | Same port count and buffer depth in the timing model, or the parity case is measuring the model, not the design |
+
+### 9.5 What it would prove
+
+That the chip's measured FLOP/cycle moves toward its own ceiling without a new
+datapath. The claim is FLOP/cycle on the same filed 512³ kernel and the same
+binary, before and after, with the 32-thread configuration stated. Nothing else
+counts: a gate that stops firing is not a speedup.
+
+### 9.6 Verification plan
+
+1. **Same-case comparison** — rerun `tests/regression/sgemm_tcu_wg_dxa` at the
+   filed configuration, file the log under `docs/evidence/`, and quote
+   FLOP/cycle and cycles. Keep the old log so the delta is checkable.
+2. **Model parity** — the same kernel on RTLSim; exact instruction match, cycles
+   within tolerance.
+3. **Perf gate** — a `perf_gate` case so a later change cannot quietly undo the
+   feed improvement.
+
+---
+
+## 10. Sequencing
 
 1. **F4 first.** Isolated, additive, exhaustively verifiable, and it exercises
    the ALU decode path F2's new barrier form will also touch.
@@ -328,9 +566,24 @@ utilisation change — not a synthetic microbenchmark.
 Each step lands RTL, SimX and the parity case together. A step that cannot
 produce its parity case is not ready to land.
 
+The system track runs beside it, in its own order, because its steps depend on
+suppliers rather than on each other:
+
+| # | Step | Why here | Gate to pass before the next |
+|---|------|----------|-------------------------------|
+| B1 | F7 operand delivery | Costs no IP, and it is the measured gap | Filed rerun with a stated FLOP/cycle delta |
+| B2 | F5 Path B: one DRAM-class channel | Makes the memory path real and makes B1's gain meaningful at scale | Controller bench passes; a stream rate is reported |
+| B3 | F6 PCIe/CXL host and D2D link | Every sellable part needs a host path; the D2D form also serves the PTA chiplet | Two-device model case passes with the fence bench |
+| B4 | F5 Path A: HBM3e | Needs the node, interposer and package that B2 buys time to select | Supplier IP, package and PDK evidence |
+| B5 | NVLink-class bandwidth | Only after a custom PHY path exists | A per-lane rate comparable to Hopper's |
+
+B1 and B2 are the only system steps that can be completed inside this tree.
+B3 needs IP; B4 and B5 need a package team and a foundry relationship. State
+the step, not the product, in every plan and every document that cites this one.
+
 ---
 
-## 8. Non-goals
+## 11. Non-goals
 
 - **TMA descriptor delivery through LMEM.** G100 passes descriptors through the
   DXA descriptor table plus the request operand; moving them into LMEM is a
@@ -349,10 +602,23 @@ produce its parity case is not ready to land.
 - **New swizzle or interleave modes.** Those fields exist in the descriptor meta
   and nothing decodes them (row 3). Filling them in is a separate proposal with
   a SimX-side writer to match; F1 only reuses the reserved space.
+- **Choosing a memory vendor or a PHY.** F5 names the blocks and the order; it
+  does not name a supplier, a part number or a price. Those are procurement
+  decisions with their own evidence.
+- **A package or interposer decision.** HBM3e forces a silicon interposer and a
+  stack count; both are package-team work. F5 Path A cannot start without it.
+- **A multi-GPU switch or fabric.** F6 gives two devices a link and a fence. It
+  does not build a switch, a routing layer or NVSwitch-equivalent hardware.
+- **Remote direct memory access and in-network reduction.** Both need a fabric
+  that does not exist here; they are listed with MIG in the Hopper feature set
+  that G100 does not pursue.
+- **Quoting a bandwidth or TFLOPS figure as a G100 property.** Every number in
+  F5 and F6 is a target or a model result. A measured rate at a stated
+  configuration is the only form either feature may report.
 
 ---
 
-## 9. Open questions
+## 12. Open questions
 
 1. **Inverting the destination walk for stores.** Flat and BlockMajor are
    permutations produced by `dxa_tiled_dest_byte()`; K-major is rank ≤ 2 by an
@@ -375,3 +641,17 @@ produce its parity case is not ready to land.
    encoding is sub-decoded by class. Is a fused set expressible in those two
    codes, or does it need a wider `INST_ALU_BITS` — which would touch every
    decode site and the SimX model at once?
+6. **Which memory generation fits the first silicon.** F5 Path B assumes a
+   DDR4 or LPDDR4/5 channel on the tapeout package. Does the package and the
+   400–800 MHz clock plan support it, and does the pin budget exist on the QFN
+   assumed in [g100_production_baseline](g100_production_baseline.md) §7 row
+   P11? Answer before a controller is designed.
+7. **Where coherency ends.** The L2 is a write-back cache in some
+   configurations (row 17). A peer write through a link must either probe it or
+   bypass it. Probing is more hardware; bypassing costs bandwidth. F6 needs one
+   answer before its fence semantics can be specified.
+8. **What "NVLink-style" means as an acceptance criterion.** Bandwidth parity is
+   a custom-PHY programme. If the criterion is the software contract — peer
+   copy, multicast, device-side atomics, a fence — then PCIe/CXL can carry it and
+   the feature is reachable. The two readings differ by years, so the sponsor
+   must pick one.
