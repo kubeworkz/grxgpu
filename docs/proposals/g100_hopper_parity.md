@@ -539,8 +539,11 @@ port count. The three are not independent knobs: `L2_NUM_BANKS` comes from the
 request count, and `AMO_RS_SIZE` comes from `L2_NUM_BANKS`, not from the
 request count.
 
-The three knobs above matter to the simulator, and not to the RTL, because the
-two sides get their request count from different places.
+Only one of the three is SimX-only. `VX_CFG_L2_NUM_BANKS` and
+`VX_CFG_L2_MEM_PORTS` are generated into the RTL header as well as the
+simulator's, and the platform cap of 2 shapes real RTL ports, so neither is a
+simulator question. The request-count override is the exception: no RTL file
+reads it, and the two sides get their count from different places.
 
 **Simulator side.** `VX_CFG_L2_NUM_REQS` has no default in the toml; it is an
 override only, listed under `[[param]]`. SimX gives it a value in
@@ -553,12 +556,13 @@ fix first: derive the request count as the RTL does, or give the override one
 consistent value, instead of one number reaching the bank count, the AMO queue
 and the DXA ports at once.
 
-**RTL side.** The coupling above does not apply. `VX_gpu_pkg.sv` computes its own
-`L2_NUM_REQS`, and the DXA reaches the L2 through `DXA_L2_GMEM_PORTS =
-MIN(NUM_DXA_CORES, L2_SOCKET_REQS)` behind one round-robin arbiter, so a wider
-L2 gives it no second port. The memory side is separately capped at
+**RTL side.** The override plays no part here. `VX_gpu_pkg.sv` computes its own
+`L2_NUM_REQS`, so the bank count and the AMO reservation size follow from that
+local value inside the package, and the DXA reaches the L2 through
+`DXA_L2_GMEM_PORTS = MIN(NUM_DXA_CORES, L2_SOCKET_REQS)` behind one round-robin
+arbiter. A wider L2 gives it no second port, and the memory side stays capped at
 `VX_CFG_PLATFORM_MEMORY_NUM_BANKS`, which is 2. A second RTL port is therefore
-new logic plus a platform port decision, and no simulator config value gates it.
+new logic plus a platform port decision, and no simulator value gates it.
 
 So the lever has three steps, and only the third waits for the first: add the
 DXA read port in RTL; widen the TCU feed buffer; fix the simulator's request
