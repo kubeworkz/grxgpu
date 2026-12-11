@@ -136,7 +136,8 @@ Why this kills the B-only stall by construction:
   the RTL DXA has no cross-worker coordination, so per-request release is
   the only portable semantics; see §8.6.)
 - **Halved issue overhead.** One DXA instruction, one wgather pair per stage
-  instead of two. Directly attacks the 62% ALU setup-uop mix.
+  instead of two. Directly attacks the 62% ALU setup-uop mix (unfiled —
+  no log, no thread geometry).
 - **Architectural headroom.** On real hardware the fused descriptor maps to a
   dual-ported fetch: the engine splits (A, B) across two independent memory
   ports *inside* the transfer. SimX's shared L2 arbiter masks this, but the
@@ -152,7 +153,8 @@ opcode, no new funct7 — pure encoding reuse.
 
 The kernel currently owns the pipeline: per K-iteration it must select the
 barrier, compute stage pointers, issue the prefetch, wait, compute, wait
-again. Our fused-ALU experiment showed this costs 62% of all instructions.
+again. Our fused-ALU experiment showed this costs 62% of all instructions
+(unfiled; no log, no thread geometry).
 
 Inverted design: the tensor unit owns a small pipeline FSM per CTA. The
 kernel issues one range-descriptor op — `tgemm tile(i, j, k-range)` — and
@@ -335,7 +337,8 @@ the fused descriptor (Phase 1) is the enabling contract for everything after.
 
 1. **Does the fused transfer actually beat the L2 arbiter in SimX?**
    **Answered: partially.** The dual-pipe fused descriptor achieved −1.62%
-   (28.20M → 27.75M cycles) by splitting A and B across two DXA workers.
+   (28.20M → 27.75M cycles, unfiled — no log) by splitting A and B across two
+   DXA workers.
    But the 100% b_only gate stall persists — the L2 arbiter is NOT the
    bottleneck (DXA has 0 GMEM ports through it; traffic goes SFU → core
    LSU → L1 → socket). The stall is an internal DXA pipeline timing
@@ -343,7 +346,7 @@ the fused descriptor (Phase 1) is the enabling contract for everything after.
 2. **Can kernel-level pipelining fix the b_only stall?**
    **Answered: no.** 9 experiments (dispatch reordering, pipeline deepening,
    port increases, tick reordering) all confirmed the 100% b_only gate
-   stall with avg_pend_b=1.8 is irreducible at the current DXA
+   stall with avg_pend_b=1.8 (unfiled) is irreducible at the current DXA
    implementation level. The next lever must be hardware-level.
 3. **Pair + multicast interaction.** Out of scope now; a fused descriptor
    with multicast would need per-receiver dual-tile replay. Deferred.
@@ -472,17 +475,18 @@ the run — so the gates are not where the cycles go, whatever the profile.
 > those unfiled counters; the filed 512³ log counts 917,504 gate stalls.
 
 **The gate stall pattern is perfectly linear and occupancy-independent.**
-Every core shows the exact same signature: 100% b_only, avg_pend_b=1.8,
-zero cache hits. The B tile arrives 1.8 cycles late on average — just
-enough to stall every WGMMA gate. This is an architectural constant that
-doesn't change with CTA count.
+In the unfiled run every core shows the same signature: 100% b_only,
+avg_pend_b=1.8, zero cache hits. The B tile arrives 1.8 cycles late on
+average — just enough to stall every WGMMA gate. The filed 512³ log gives
+`avg_pend_b` 2.4 (§8.2). This is an architectural constant that doesn't
+change with CTA count.
 
 ### 8.5 Scale test: 2048×2048×512 (131K CTAs)
 
 > This was attempted with the old dual-pipe stack (pre-fp16/config-derivation fixes)
 > and ran for 4d+ on the 2-core EPYC before timing out. With the current HEAD's
 > 4× IPC improvement, a 2048² run would take ~55h wall on the 2-core EPYC —
-> not practical to re-run. The 1024² result (linear scaling to 32K CTAs)
+> not practical to re-run. The 1024² result (linear scaling to 8,192 CTAs)
 > provides sufficient evidence that the pipeline scales cleanly.
 
 ### 8.6 Bugs fixed
@@ -728,7 +732,7 @@ irreducible at the current DXA pipeline level. The remaining levers are:
 
 | Lever | Phase | Expected impact | Difficulty |
 |-------|-------|----------------|------------|
-| Self-pipelining TCU FSM | 2 | Eliminates per-iter DXA issue (62% ALU) | High |
+| Self-pipelining TCU FSM | 2 | Eliminates per-iter DXA issue (62% ALU, unfiled) | High |
 | Tensor-dedicated memory path | 4 | Enables dual-ported B fetch | Medium |
 | Size-symmetric tiles | 5 | Eliminates A/B asymmetry class | Low |
 | Persistent CTAs + DSMEM | 5+ | GMEM bandwidth sharing | High |
@@ -758,7 +762,7 @@ cur = nxt;                                      // 1 ALU
 swap(cur_a, nxt_a); swap(cur_b, nxt_b);        // 3 ALU
 ```
 
-CORE profile (VORTEX_PROFILING=1) confirms:
+CORE profile (VORTEX_PROFILING=1) in the unfiled run reports:
 
 | Component | % | Interpretation |
 |-----------|---|----------------|
@@ -766,6 +770,9 @@ CORE profile (VORTEX_PROFILING=1) confirms:
 | TCU | 22% | Actual WGMMA compute (the only useful work) |
 | SFU | 10% | DXA loads |
 | LSU | 6% | Stores |
+
+These are the unfiled numbers; the filed 32-thread profile puts alu at 29%
+and tcu at 55% (§8.3).
 
 **62% of all instructions are overhead.** The TCU computes for 22% of the
 instruction stream. The kernel spends 3× more instructions managing the
