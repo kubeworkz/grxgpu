@@ -1,7 +1,9 @@
 # G100 / Hopper Parity — Candidate Features for the SM and the System Boundary
 
-**Status:** Proposal — no RTL, SimX or ISA change is made by this document.
-Every SM-level touch point below was opened and read, not inferred from a grep.
+**Status:** Mixed. This document proposes seven features and makes no change of
+its own. Two of them, F2 and F4, have since landed in the tree and are described
+below as landed; the other five are still proposals. Every file named below was
+opened and read, not inferred from a grep.
 The system-level features (F5–F7) have no counterpart block in the tree: their
 rows record an absence and name the block that must be bought or designed.
 **Scope, SM level:** `hw/rtl/dxa/`, `hw/rtl/core/VX_bar_unit.sv`,
@@ -34,12 +36,19 @@ G100 already has a descriptor copy engine, an event-counted barrier with a
 software `expect_tx()`, a cross-CTA rendezvous, and a device-wide barrier. Two
 of the four features narrow an existing mechanism; the other two are new logic.
 
-| # | Feature | New RTL | Risk | Depends on | Order |
-|---|---------|---------|------|------------|-------|
-| F1 | DXA store direction with element-wise reduction | large (new write path + reduce stage) | medium | F2 for its natural use | 3 |
-| F2 | Byte-counted completion for the existing event barrier | small (widen completion attr, widen event field) | low | — | 2 |
-| F3 | Cluster-scoped barrier | small (scope field on the existing gbar) | medium (semantics; SimX-only DSMEM) | RTL DSMEM decision | 4 |
-| F4 | DPX-style fused ALU ops | small (ALU cases + decode + model) | low | — | 1 |
+| # | Feature | New RTL | Risk | Depends on | Order | State |
+|---|---------|---------|------|------------|-------|-------|
+| F1 | DXA store direction with element-wise reduction | large (new write path + reduce stage) | medium | F2 for its natural use | 3 | not built |
+| F2 | Byte-counted completion for the existing event barrier | small (widen completion attr, widen event field) | low | — | 2 | landed |
+| F3 | Cluster-scoped barrier | small (scope field on the existing gbar) | medium (semantics; SimX-only DSMEM) | RTL DSMEM decision | 4 | not built |
+| F4 | DPX-style fused ALU ops | small (ALU cases + decode + model) | low | — | 1 | landed |
+
+**Two of the four have landed since this was written.** F2 and F4 are in the
+tree with RTL, SimX, the kernel API, a unit bench that CI executes, and a parity
+case. F1 and F3 are not built: `hw/rtl/dxa/` has no write issuer and no reduce
+stage, `vx_dxa.h` has no store form, `VX_gbar_unit.sv` has no cluster scope, and
+`vx_barrier.h` has no `cluster_barrier`. Each section below opens with its
+state, and §4.5 and §6.5 list what is still missing from the two that landed.
 
 Verification is the same two-legged shape everywhere: a unit bench under
 `hw/unittest/` driving the new hardware against a stub model, plus a
@@ -80,12 +89,12 @@ not restate them.
 | 3 | Descriptor-table `meta` consumes 7 bits (dims 3, elemsz 2, layout 2); SWIZZLE/INTERLEAVE/L2PROMO are widths and offsets only, decoded by nothing | F1 can take reserved encoding space with no ABI break |
 | 4 | The request `meta` operand is a different word: `desc[3:0]` at `[3:0]`, barrier id at `[30:4]` | The two `meta` fields must not be conflated in the ABI |
 | 5 | Multicast lives in the drain (`VX_dxa_smem_wr.sv`: `is_multicast`, `cta_mask`, `smem_stride`), not in `VX_dxa_dispatch.sv`, a plain stream dispatcher | F1's `cta_mask` semantics belong to `smem_wr` |
-| 6 ★ | Completion is detected on the LMEM write bus (`VX_mem_unit.sv:170-200`) and pushes the **barrier address only**, attr = `{last_pkt, bar_addr}` | F2's payload has no size; the attr width is what widens |
-| 7 ★ | `expect_tx(count)` exists for `barrier` and `gbarrier` (`vx_barrier.h:44-55,84-89`), encoded as `count \| 0x80000000` in rs2 of a CUSTOM0 op; `vx_dxa.h` already calls it per transfer, including `expect_tx(2)` for a multicast pair | F2 is not "add expect_tx" but "count bytes, not transfers" |
-| 8 ★ | The predicate is implemented in `VX_bar_unit.sv:104-160` and in `BarrierUnit::event_attach`/`event_release`: `events += size_m1 + 1` on attach, `-= 1` per release, release at `events == 1 && count == 0` | The state machine exists; units and widths change |
-| 9 ★ | Barrier state is two stores: `{mask, count, events}` plus a 1-bit phase store; `phase_r` is a registered read at the presented address | A new field is a `BAR_STATEW` widening |
+| 6 ★ | Completion is detected on the LMEM write bus, and the attribute carries the transfer's byte count beside the barrier address: `VX_dxa_smem_wr.sv` accumulates it in `tx_bytes_r` | F2 widened exactly this attribute |
+| 7 ★ | `expect_tx(count)` exists for `barrier` and `gbarrier` (`vx_barrier.h:44-55,84-89`), encoded as `count \| 0x80000000` in rs2 of a CUSTOM0 op; `vx_dxa.h` already called it per transfer, including `expect_tx(2)` for a multicast pair. `expect_tx_bytes(count)` now exists beside it, and `VX_wctl_unit.sv` reads bit 30 of rs2 to select the byte form | F2 landed on the existing CUSTOM0 encoding, with no new opcode |
+| 8 ★ | `VX_bar_unit.sv` adds the declared amount (`attach_amt`), remembers the mode in `tx_mode_r`, and releases on `acc_r == credit_amt && count_r == 0`. An over-credit is zeroed and reported, not wrapped | One accumulator serves both forms |
+| 9 ★ | The accumulator and the mode bit persist across attaches and credits: `acc_r` and `tx_mode_r` live in the barrier's state, and the mode clears when the barrier releases | F2 added state to the barrier, not to the store |
 | 10 ★ | `gbar_req_t` is `{id, size_m1, core_id}`; `VX_gbar_unit.sv` keeps `barrier_masks[id][NUM_GCORES]` and releases on `popcount == size_m1`; `VX_bar_unit` hard-assigns `core_id = CORE_ID` ("device-wide") | No scope field; two clusters on the same id share one mask |
-| 11 ★ | Integer ALU has no min/max: 14 of 16 four-bit `INST_ALU_*` codes used (0001, 0110 free), sub-decoded by `op[3:2]`; `rs3_data` exists in the execute bundle (used by WGATHER) | F4 reuses `rs3` and the free codes |
+| 11 ★ | The integer ALU carries the eight DPX forms: `INST_ALU_DPX = 4'hC` with the sub-op in `imm20`, decoded from an R4-type `INST_EXT3` with `rs1`, `rs2` and `rs3` | F4 landed without widening `INST_ALU_BITS` |
 | 12 | `VX_alu_unit.sv` is a lane-dispatch/PE-switch wrapper with a fixed result path and no per-op latency table | F4 keeps the existing result path |
 | 13 | DSMEM exists in SimX and the kernel API only; `grep -i dsmem hw/rtl` is empty | F3's cooperation benches are SimX-only until DSMEM reaches RTL |
 | 14 | TCU covers TF32/FP16/BF16/FP8 and MXFP8/MXBF8/MXFP4 with per-block scales | The *formats* are ahead of H100, which has FP8 but no FP4 or microscaling; the *rate* is not ([gpu_chip_design](../designs/gpu_chip_design.md) §2) |
@@ -104,6 +113,11 @@ AArch64 host, 257 s to elaborate and emit, then a linked boot check).
 ---
 
 ## 3. F1 — DXA store direction with element-wise reduction
+
+**Status: not built.** `hw/rtl/dxa/` is the read-side set: `VX_dxa_gmem_req.sv`
+issues reads, `VX_dxa_smem_wr.sv` writes LMEM, and there is no write issuer and
+no reduce stage beside them. `vx_dxa.h` has no store form. Everything below is
+still proposed.
 
 ### 3.1 What the Hopper block performs
 
@@ -174,9 +188,9 @@ An mbarrier arrival can declare an expected transaction size
 decrementing the byte counter, and a consumer's `wait` releases only when
 thread arrivals and the byte count are both satisfied.
 
-### 4.2 What is actually missing
+### 4.2 What was missing
 
-Rows 6–9 give the mechanism; the gap is granularity. One event equals one
+Rows 6–9 give the mechanism; the gap was granularity. One event equals one
 *transfer*, the completion payload carries no size, and the attach amount
 arrives in `barrier_t.size_m1` (width `BAR_SIZE_W =
 max(NW_WIDTH, NGC_WIDTH, CLOG2(MAX_BAR_EVENTS))`) against an accumulator of
@@ -186,50 +200,43 @@ size, element size and multicast fan-out. Byte counting removes the
 prediction: the producer declares bytes, the completion credits bytes, and one
 descriptor shape works at any tile size.
 
-### 4.3 RTL touch points
+### 4.3 What landed
 
-| File | Change |
-|------|--------|
-| `hw/rtl/dxa/VX_dxa_smem_wr.sv` | Put the transfer's byte (or beat) count into the completion attribute on the last CL, next to `bar_addr`. The drain already counts words (`wr_done_count`). |
-| `DXA_LMEM_ATTR_W` (and `LMEM_DMA_ATTR_W`), `hw/rtl/core/VX_mem_unit.sv` | Widen the attribute so `{last_pkt, bar_addr, tx_bytes}` fits, and extend the `bank_wr_attr` construction at `VX_mem_unit.sv:192`. This is the real cost of F2. |
-| `hw/rtl/dxa/VX_dxa_completion.sv` | Push the count with the event instead of the barrier id alone; the multicast FIFO depth argument (`NUM_WARPS` receivers in `NUM_WARPS` cycles) is unchanged. |
-| `hw/rtl/core/VX_bar_unit.sv` | A transaction counter beside `events` in `barrier_state_store` (row 9: a `BAR_STATEW` widening), credited from the completion path, with the release predicate extended to `events == 1 && count == 0 && tx == 0`. Under-credit must raise, not wrap. |
-| `hw/rtl/VX_gpu_pkg.sv` | `barrier_t` gains the byte-count form; `BAR_STATEW`/`EVENT_WIDTH`/`BAR_SIZE_W` are the widths to revisit. The wait path already distinguishes arrive from wait by `rd != 0` (see the intrinsic's comment), so a new form must not collide with that rule. |
-| `sim/simx/barrier_unit.cpp`, `sim/simx/dxa/` | Mirror the counter and the credit in `event_attach`/`event_release`; `event_release` currently asserts `events > 0`, which becomes a two-field check. |
-| `sw/kernel/include/vx_barrier.h`, `vx_intrinsics.h` | A byte-counting `expect_tx_bytes(n)`; keep the event-count form, since `vx_dxa.h` depends on it (row 7). |
+| File | What it now does |
+|------|------------------|
+| `hw/rtl/VX_gpu_pkg.sv` | `barrier_t` carries `is_tx_bytes` and a `tx` field, so one form arms a transfer count and the other arms a byte count |
+| `hw/rtl/core/VX_wctl_unit.sv` | Decodes the byte form from the same CUSTOM0 op: bit 30 of rs2 selects it and the low bits carry the count |
+| `hw/rtl/core/VX_bar_unit.sv` | `attach_amt` adds the declared amount, `tx_mode_r` records which form was armed, and the release needs `acc_r == credit_amt` with `count_r == 0` |
+| `hw/rtl/dxa/VX_dxa_smem_wr.sv` | Counts each transfer's bytes in `tx_bytes_r` and puts the total in the completion attribute of the last CL |
+| `sim/simx/wctl_unit.cpp`, `sim/simx/barrier_unit.cpp`, `sim/simx/dxa/dxa_core.cpp` | Same decode and same credit; the model compares against the bytes the kernel armed |
+| `sw/kernel/include/vx_intrinsics.h`, `vx_barrier.h`, `vx_dxa.h` | `vx_barrier_expect_tx_bytes()`, `expect_tx_bytes()` on both barrier classes, and the DXA path calls it |
 
-Alternative for review: carry the byte count in the descriptor and credit from
-the DXA setup side instead of widening the attr. Cheaper on the memory bus, but
-it puts the credit ahead of the data — the ordering guarantee F2 exists to
-provide. The attr is the honest place.
-
-### 4.4 What it would prove
+### 4.4 What it proves
 
 That operand delivery is exact at any tile size: the consumer unblocks on the
 last byte of the tile it named, not on a transfer count it had to predict. This
 is what makes F1's store path composable with double buffering, and it removes
 the tile-shape coupling of `vx_dxa.h`'s one-event-per-transfer pattern.
 
-### 4.5 Verification plan
+### 4.5 Verification status
 
-1. **Unit bench** — `hw/unittest/bar_tx/`, driving `VX_bar_unit` directly with a
-   synthetic completion source: inject N bytes over M cycles and assert the wait
-   releases on the cycle the counter reaches zero. The important cases are
-   negative: one byte short must keep it blocked, an over-credit must raise
-   rather than wrap, a thread arrival alone must not release a barrier with a
-   pending byte count, and the existing event-count form must behave exactly as
-   before (the regression that protects `vx_dxa.h`).
-2. **Model parity** — `tests/regression/async_barrier_tx/` (DXA gather →
-   byte-counted wait → consume, checksum over the tile) with a case in
-   `ci/testcases/dxa.yaml`. Exact instruction match; the cycle model must include
-   completion latency, so the case is a real lockstep check.
-3. **Race bench** — a variant with deliberately small tiles so an early release
-   produces a torn checksum. It must fail under a mutated barrier; keep the
-   mutation as a documented negative test, not a build option.
+The bench in `hw/unittest/bar_tx/` covers exact credit, one byte short, a second
+credit, and an over-credit run in its own process, so the RTL assertion shows
+as a process death rather than a wrap. CI executes it as the `hw-bar-tx` lane.
+`tests/regression/async_barrier_tx/` is the parity case, and `dxa_copy_mcast`
+can arm either form with `-b`.
+
+Still missing: the torn-checksum mutation. The plan asked for a case that would
+fail if the barrier released early, kept as a documented negative test. The tree
+has the credit cases, not that mutation.
 
 ---
 
 ## 5. F3 — Cluster-scoped barrier
+
+**Status: not built.** `VX_gbar_unit.sv` has no scope or cluster field,
+`gbar_req_t` is still `{id, size_m1, core_id}`, and `vx_barrier.h` has no
+`cluster_barrier`. The plan below is unchanged.
 
 ### 5.1 What the Hopper block performs
 
@@ -308,20 +315,21 @@ block in the core, so a fused op is cheap against the instructions it removes,
 and the two free codes plus `rs3` mean a three-input form needs neither operand
 plumbing nor an encoding extension.
 
-### 6.3 RTL touch points
+### 6.3 What landed
 
-| File | Change |
-|------|--------|
-| `hw/rtl/VX_gpu_pkg.sv` | The new `INST_ALU_*` codes and their class/`is_signed` decode. The encoding is heavily overlaid (`class = op[3:2]`, `signed = op[0]`, `is_sub = op[1]`, zero-compare = `op[3:1] == 3'b101`), so choosing code and class is the design decision, not an afterthought. |
-| `hw/rtl/core/VX_alu_int.sv` | The fused operations as extra cases in the existing result mux: `min3`/`max3` over signed/unsigned, `add`+`min`/`max` with clamp, and a 3-way select reading `rs3_data`. Timing stays on the existing single-result path (row 12). |
-| `hw/rtl/core/VX_decode.sv`, `hw/rtl/core/VX_uop_packld.sv` | Map the encoding to the ALU op. If a form needs a third source register as an *immediate* operand, the decoder is the file that changes — the execute bundle already carries `rs3_data`. |
-| `sim/simx/alu_unit.cpp` | Same semantics at the same latency, same change. |
-| `sw/kernel/include/vx_intrinsics.h` | Intrinsics so kernels do not hand-write the asm. |
-| `hw/unittest/Makefile`, `ci/testcases/unittest.yaml` | A lane that *executes* the new bench, not one that only builds it. |
+| File | What it now does |
+|------|------------------|
+| `hw/rtl/VX_gpu_pkg.sv` | `INST_ALU_DPX = 4'hC` with eight sub-ops — `min3`, `max3`, `addmin`, `addmax`, signed and unsigned — riding `imm20`. `INST_ALU_BITS` stays 4 |
+| `hw/rtl/core/VX_decode.sv` | `INST_EXT3` decodes as an R4-type: `funct3` selects the sub-op, and `rs3` is the third source |
+| `hw/rtl/core/VX_alu_int.sv` | The eight forms in the existing result mux, on the existing single-cycle path |
+| `sim/simx/alu_unit.cpp` | The same eight, at the same latency |
+| `hw/unittest/dpx_alu/`, `ci/testcases/unittest.yaml` | The bench, executed by the `hw-dpx` lane |
+| `tests/regression/dpx_dp/`, `ci/testcases/model_parity.yaml` | The DP-kernel parity case |
 
-Gate the ISA surface behind a `VX_CFG_EXT_DPX_ENABLE`-style option if the
-opcode space stays opt-in like the other extensions; the ALU logic itself is
-always present.
+Two items from the plan are still open. There is no intrinsics wrapper in
+`vx_intrinsics.h`, so a kernel writes the asm itself. And the ISA is not behind
+a `VX_CFG_EXT_DPX_ENABLE`-style option: the decode and the ALU cases are always
+present.
 
 ### 6.4 What it would prove
 
@@ -330,22 +338,16 @@ kernel's instruction count. The claim is per-cell instruction count on
 Smith-Waterman and Floyd-Warshall against a scalar reference, plus the ALU
 utilisation change — not a synthetic microbenchmark.
 
-### 6.5 Verification plan
+### 6.5 Verification status
 
-1. **Unit bench** — `hw/unittest/dpx_alu/`, exhaustive over small domains (every
-   3-input combination for 8-bit signed/unsigned inputs) plus boundary vectors
-   for the full 32-bit range (`INT_MIN`, `INT_MAX`, 0, −1, clamp edges), in the
-   style of the existing `amo_unit` and FPU benches. For a fused op the
-   exhaustive small-domain sweep is stronger than random full-width vectors,
-   because the corner is in the comparison, not the adder.
-2. **Model parity** — `tests/regression/dpx_dp/`: a small Smith-Waterman
-   alignment and a Floyd-Warshall pass over a fixed matrix, checked against a
-   scalar result computed in the same kernel. Exact instruction match is
-   automatic (same binary), so the case's real job is keeping SimX and RTL ALU
-   semantics identical.
-3. **Perf twin** — `perf_gate` case on the same kernel with the instruction
-   count reported. The cheapest of the four to justify, so it should carry the
-   clearest number.
+The bench exists and CI executes it (`hw-dpx`): the exhaustive 8-bit sweep over
+signed and unsigned inputs, as its lane comment describes. `dpx_dp/` is the
+parity case, with the exact retired-instruction match that a shared binary gives
+for free.
+
+Still missing: the `perf_gate` twin. No filed number shows the instruction-count
+saving on Smith-Waterman or Floyd-Warshall, so the one claim F4 was cheapest to
+justify is the one it has not made.
 
 ---
 
@@ -608,13 +610,12 @@ counts: a gate that stops firing is not a speedup.
 
 ## 10. Sequencing
 
-1. **F4 first.** Isolated, additive, exhaustively verifiable, and it exercises
-   the ALU decode path F2's new barrier form will also touch.
-2. **F2 second.** A payload widening plus one counter — the cheapest way to stop
+1. **F4 — landed.** Isolated, additive, exhaustively verifiable, and it
+   exercised the ALU decode path F2 would also touch.
+2. **F2 — landed.** A payload widening plus one accumulator, which stopped
    `vx_dxa.h` encoding tile shapes into a transfer count.
-3. **F1 third.** The largest piece. It should not start until F2 has landed,
-   because a store path without exact visibility reintroduces the prediction F2
-   removes.
+3. **F1 next.** It needed F2's exact completion, and F2 is in, so the store path
+   can start. It is still the largest piece.
 4. **F3 last.** Its cost/benefit depends on a decision this document does not
    make: whether DSMEM reaches RTL. If it does not, F3 remains a scope
    refinement whose main value is the straggler measurement.
