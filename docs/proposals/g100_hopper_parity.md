@@ -515,10 +515,26 @@ this section is the RTL view of the same list:
 |-------|--------------|----------------|
 | Size-symmetric tiles | The descriptor make A and B the same byte size, so the `b_only` class stops existing | A descriptor and kernel check, not new logic |
 | Self-pipelining FSM | Setup uops leave the instruction stream; the engine walks the tile itself | The 29% ALU share is pure overhead in the mix |
-| Second B port | `VX_CFG_L2_MEM_PORTS` above 1, and a TCU feed buffer wide enough to use it | The B tile is twice A's, on one port |
+| Second B port | A second DXA read port and a TCU feed buffer wide enough to use it | The B tile is twice A's, on one port — but the port is DXA's, and the L2 port count has already failed twice (below) |
 
 None of these is a datapath change. The FEDP rate stays where it is; the feed
-comes up to it. The 4× datapath widening that would reach H100's 989 TFLOPS is
+comes up to it.
+
+**The port question comes before the port work.** Experiments
+3 and 4 in [grxgpu_tensor_engine](grxgpu_tensor_engine.md) §1.1 tried this
+lever as a config change: `L2_NUM_REQS=4` (four arbiter ports) crashed, and
+`L2_NUM_REQS=16` with the L2 enabled crashed with error 10. Both are recorded
+there as config mismatches, because the value cascades into `AMO_RS_SIZE`,
+`L2_NUM_BANKS` and other derived parameters, so runtime initialisation fails
+before a kernel runs. Experiment 5 adds the second fact: `kDxaMemPorts=0` in
+the default build, so DXA traffic already bypasses the L2 arbiter — the narrow
+port is on the DXA side, not in the L2.
+
+So "raise the port count" is not a config edit and cannot be offered as one.
+The lever now has three steps, in order: fix the config coupling so a port
+count change initialises at all; give the DXA a second read port; then widen
+the TCU feed buffer. No result can be claimed for steps 2 or 3 before step 1
+lands, and the parity case in §9.6 will not run until it does. The 4× datapath widening that would reach H100's 989 TFLOPS is
 row 5 of that table and is a silicon decision, not this proposal's.
 
 ### 9.4 Touch points
@@ -528,7 +544,8 @@ row 5 of that table and is a silicon decision, not this proposal's.
 | `sw/kernel/include/vx_dxa.h`, `vx_tensor.h` | Symmetric tile shapes; the descriptor pair is already fused (Phase 1) |
 | `hw/rtl/dxa/VX_dxa_setup.sv`, `VX_dxa_addr_gen.sv` | Validity rule for a symmetric pair; one walk, not two |
 | `hw/rtl/tcu/VX_tcu_abuf.sv`, `VX_tcu_bbuf.sv`, `VX_tcu_unit.sv` | The A and B buffers are separate modules already; the change is depth and a second fill port, tagged so A and B do not serialise |
-| `hw/rtl/cache/`, `VX_config.toml` | `VX_CFG_L2_MEM_PORTS` and `VX_CFG_L2_NUM_BANKS`: port count is the physical limit, so it is a config and synthesis question, not a scheduling one |
+| `VX_config.toml`, `hw/rtl/VX_gpu_pkg.sv` | `VX_CFG_L2_MEM_PORTS` and `VX_CFG_L2_NUM_BANKS` are the physical limit, but they feed `AMO_RS_SIZE` and several derived widths. Two attempts to set them by config alone crashed (experiments 3 and 4), so the coupling is fixed here first |
+| `hw/rtl/dxa/` read issue | The port to widen is DXA's: `kDxaMemPorts=0` today, so DXA traffic bypasses the L2 arbiter (experiment 5). A second L2 port without this does nothing |
 | `sim/simx/tcu/`, `sim/simx/dxa/` | Same port count and buffer depth in the timing model, or the parity case is measuring the model, not the design |
 
 ### 9.5 What it would prove
@@ -571,7 +588,7 @@ suppliers rather than on each other:
 
 | # | Step | Why here | Gate to pass before the next |
 |---|------|----------|-------------------------------|
-| B1 | F7 operand delivery | Costs no IP, and it is the measured gap | Filed rerun with a stated FLOP/cycle delta |
+| B1 | F7 operand delivery | Costs no IP, and it is the measured gap | Filed rerun with a stated FLOP/cycle delta. The symmetric-tile and FSM parts can land alone; the second-port part waits on the config-coupling fix (§9.3) |
 | B2 | F5 Path B: one DRAM-class channel | Makes the memory path real and makes B1's gain meaningful at scale | Controller bench passes; a stream rate is reported |
 | B3 | F6 PCIe/CXL host and D2D link | Every sellable part needs a host path; the D2D form also serves the PTA chiplet | Two-device model case passes with the fence bench |
 | B4 | F5 Path A: HBM3e | Needs the node, interposer and package that B2 buys time to select | Supplier IP, package and PDK evidence |
