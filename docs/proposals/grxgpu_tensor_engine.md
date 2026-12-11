@@ -11,7 +11,10 @@
 [g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md),
 so the cycles, IPC, instruction count and gate share are reproducible. §8.3 has a
 filed 32-thread CORE profile.
-**Related:** [mmu_optimization_proposal.md](mmu_optimization_proposal.md)
+**Related:** [mmu_optimization_proposal.md](mmu_optimization_proposal.md),
+[g100_hopper_parity.md](g100_hopper_parity.md) (the SM-level Hopper features,
+and the device-memory, host-link and operand-feed candidates this proposal's
+§11 levers feed into)
 
 ---
 
