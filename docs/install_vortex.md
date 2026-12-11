@@ -149,8 +149,15 @@ needed. A SimX-only build of this tree takes under 500 MB.
    and 282,608 / 511,232 on the other, a 7.1% gap. Copying the first host's
    `kernel.vxbin` to the second and rerunning reproduced 304,168 cycles and
    512,768 instrs exactly, so the SimX model is identical on both hosts and only
-   the device binary differs. Match the `llvm-vortex` clang revision, then compare
-   `kernel.vxbin` hashes before you compare cycles.
+   the device binary differs. Match the `llvm-vortex` clang revision, and then
+   rebuild the device code from scratch: `make` does not treat the compiler as a
+   dependency, so objects built by the old clang stay linked and hide the change.
+   On the aarch64 host, a run after the compiler install but before `make clean`
+   still reported 282,608 cycles; after cleaning `sw/kernel`, `sw/runtime/stub`
+   and `tests/regression/sgemm_tcu_wg_dxa` and rebuilding them, it reported
+   304,168 with a `kernel.vxbin` equal to the first host's. Compare `kernel.vxbin`
+   hashes before you compare cycles. The filed run is the
+   [aarch64 record](evidence/g100-8x16-aarch64-sgemm-128-2026-12-11/run-record.md).
 
 ## RHEL 8
 Note: depending on the system, some of the toolchain may need to be recompiled for non-Ubuntu Linux. The source for the tools can be found [here](https://github.com/vortexgpgpu/).
