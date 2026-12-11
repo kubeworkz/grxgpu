@@ -10,7 +10,7 @@
 `PASSED!` with profiling on. TCU gate 100% B-only. The log and run record are in
 [g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md),
 so the cycles, IPC, instruction count and gate share are reproducible. §8.3 has a
-filed 32-thread CORE profile; its older table (scrb 92%, sfu 96%) has no filed log.
+filed 32-thread CORE profile.
 **Related:** [mmu_optimization_proposal.md](mmu_optimization_proposal.md)
 
 ---
@@ -361,7 +361,7 @@ the end of §8.2 are filed in
 [g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md).
 The other counts in this section have no filed log and are reported, not
 reproducible: the four historical rows of §8.1, the per-core table of §8.2,
-the older table of §8.3, and the 1024² column of §8.4.
+and the 1024² column of §8.4.
 
 One 128³ case does have a filed log on a second host architecture:
 [g100-8x16-aarch64-sgemm-128-2026-12-11](../evidence/g100-8x16-aarch64-sgemm-128-2026-12-11/run-record.md)
@@ -440,28 +440,11 @@ printed the same stall and instruction-mix lines.
 No stall counter is hot at this geometry, and more than half of the retired
 instructions are TCU work.
 
-**Older reported profile: unknown geometry, no log — drop or replace.** The
-table below has no log and no recorded thread geometry, so there is no run
-to cite and no way to check it. It does not match the filed 32-thread run.
-It stays only until a 4-thread CORE run is filed; at that point either cite
-that run or delete the table.
-
-| Stall | % | Interpretation |
-|-------|---|----------------|
-| **scrb** | **92%** | Cores stalled waiting for DXA results |
-| **sfu** | **96%** | DXA pipeline nearly saturated |
-| tcu | 0% | Tensor unit never stalls — always operand-starved |
-| fetch/ibuf/opds/alu/lsu | 0% | Not the bottleneck |
-
-Instruction mix: alu=62% (setup-uop overhead), tcu=22% (WGMMA), sfu=10%
-(DXA loads), lsu=6%. Load latency: 13.68 cycles avg.
-
 **What to use.** The filed 32-thread profile shows scrb 0%, sfu 14% of the
-instruction mix, alu 29% and tcu 55% on the same 3,196,416-cycle run. The
-92%/96% reading is therefore not evidence for this geometry: it is kept above
-only as the older unfiled report, and the DXA-stall argument built on it is
-not supported at 32 threads. The one claim both sources share is the TCU gate
-reading of §8.2, which is filed separately.
+instruction mix, alu 29% and tcu 55% on the same 3,196,416-cycle run. An older
+report gave scrb 92% and sfu 96%, but it has no log and no thread geometry, so
+it is not evidence for this geometry and the DXA-stall argument built on it is
+not supported at 32 threads. The TCU gate reading of §8.2 is filed separately.
 
 **Gate stalls.** The filed 512³ TCU-gate log puts the gate stall at 100%
 `b_only` with `avg_pend_b` 2.4; the filed 32-thread TCU-gate run puts it at 32%
