@@ -351,14 +351,22 @@ The `perf_gate` twin is now filed: `perf_gate-dpx-dp` on the parity case's shape
 (`1x4`, issue width 4). The recorded baseline is 1,864,389 cycles and 591,588
 retired instructions (`ci/perf/baselines/perf_gate.json`).
 
-The instruction-count saving is measured, not assumed: with the fused
+The instruction-count saving is measured, not assumed. With the fused
 Smith-Waterman and Floyd-Warshall statements replaced by the scalar
-compare/select chain they stand for — nothing else changed — the same run
-retires 687,636 instructions. The fused forms therefore remove 96,048
-instructions, 13.96%. The cut shows up in time as well: on SimX the two builds
-run 1,867,473 and 1,971,869 cycles. The `perf_gate` baseline is the unchanged
-kernel on RTLSim; the two SimX runs are the A/B, so a re-run of either
-reproduces its own count exactly.
+compare/select chain they stand for — nothing else changed — the run retires
+687,636 instructions instead of 591,588, so the fused forms remove 96,048
+instructions, 13.96%.
+
+Both drivers give that same count, because the ISA is the same on each:
+
+| A/B leg | SimX instrs / cycles | RTLSim instrs / cycles |
+| --- | --- | --- |
+| fused forms | 591,588 / 1,867,473 | 591,588 / 1,864,389 |
+| scalar chain | 687,636 / 1,971,869 | 687,636 / 2,013,381 |
+
+The cut shows up in time as well as in the count, and on RTL the scalar build
+costs the most (148,992 cycles, 8.0%). The RTLSim row for the fused forms is the
+recorded `perf_gate` baseline.
 
 ---
 
