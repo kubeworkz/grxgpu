@@ -61,7 +61,7 @@ matters most: the filed GEMM runs 38.9 GFLOPS against H100's 989 TFLOPS, and
 that gap is operand delivery first, memory bandwidth second, datapath width
 third ([gpu_chip_design](../designs/gpu_chip_design.md) §2.1). Hopper's other
 advertised features are not SM blocks at all — they are the memory, link and
-host boundary. This revision adds that boundary as three more candidates.
+host boundary. That boundary is the second group of candidates, below.
 
 | # | Feature | New RTL | Risk | Depends on | Order |
 |---|---------|---------|------|------------|-------|
@@ -85,22 +85,22 @@ not restate them.
 | # | Fact | Consequence |
 |---|------|-------------|
 | 1 | DXA is a one-way gather: `VX_dxa_gmem_req.sv` is a read issuer ("GMEM bus interface (reads only)", line 53) handing CLs to `VX_dxa_smem_wr.sv` ("writes only", line 67) | A store direction is a new path, not a mode bit |
-| 2 | The LMEM DMA channel is already bidirectional and shared: TCU reads with `tcu_lmem_if.req_data.rw = 1'b0` through the same arbiter DXA writes through (`VX_mem_unit.sv:150-240`) | A store needs **no new LMEM port** |
-| 3 | Descriptor-table `meta` consumes 7 bits (dims 3, elemsz 2, layout 2); SWIZZLE/INTERLEAVE/L2PROMO are widths and offsets only, decoded by nothing | F1 can take reserved encoding space with no ABI break |
+| 2 | The LMEM DMA channel is already bidirectional and shared: the TCU drives its LMEM reads read-only (`VX_tcu_abuf.sv` and `VX_tcu_bbuf.sv` set `rw = 1'b0`) and reaches the arbiter DXA writes through, both wired as `dma_arb_in_if` inputs in `VX_mem_unit.sv` | A store needs **no new LMEM port** |
+| 3 | Descriptor-table `meta` allocates 13 bits (`DXA_DESC_META_TOTAL_BITS`): dims 3, elemsz 2, layout 2, then SWIZZLE, INTERLEAVE and L2PROMO at 2 each. Only the first three are decoded; the other six have widths and offsets, and nothing reads them | F1 can take the free six with no ABI break |
 | 4 | The request `meta` operand is a different word: `desc[3:0]` at `[3:0]`, barrier id at `[30:4]` | The two `meta` fields must not be conflated in the ABI |
 | 5 | Multicast lives in the drain (`VX_dxa_smem_wr.sv`: `is_multicast`, `cta_mask`, `smem_stride`), not in `VX_dxa_dispatch.sv`, a plain stream dispatcher | F1's `cta_mask` semantics belong to `smem_wr` |
 | 6 ★ | Completion is detected on the LMEM write bus, and the attribute carries the transfer's byte count beside the barrier address: `VX_dxa_smem_wr.sv` accumulates it in `tx_bytes_r` | F2 widened exactly this attribute |
 | 7 ★ | `expect_tx(count)` exists for `barrier` and `gbarrier` (`vx_barrier.h:44-55,84-89`), encoded as `count \| 0x80000000` in rs2 of a CUSTOM0 op; `vx_dxa.h` already called it per transfer, including `expect_tx(2)` for a multicast pair. `expect_tx_bytes(count)` now exists beside it, and `VX_wctl_unit.sv` reads bit 30 of rs2 to select the byte form | F2 landed on the existing CUSTOM0 encoding, with no new opcode |
 | 8 ★ | `VX_bar_unit.sv` adds the declared amount (`attach_amt`), remembers the mode in `tx_mode_r`, and releases on `acc_r == credit_amt && count_r == 0`. An over-credit is zeroed and reported, not wrapped | One accumulator serves both forms |
 | 9 ★ | The accumulator and the mode bit persist across attaches and credits: `acc_r` and `tx_mode_r` live in the barrier's state, and the mode clears when the barrier releases | F2 added state to the barrier, not to the store |
-| 10 ★ | `gbar_req_t` is `{id, size_m1, core_id}`; `VX_gbar_unit.sv` keeps `barrier_masks[id][NUM_GCORES]` and releases on `popcount == size_m1`; `VX_bar_unit` hard-assigns `core_id = CORE_ID` ("device-wide") | No scope field; two clusters on the same id share one mask |
+| 10 ★ | `gbar_req_t` is `{id, size_m1, core_id}`; `VX_gbar_unit.sv` keeps one mask per id (`barrier_masks` over `NUM_BARRIERS` rows of `NUM_GCORES` bits) and releases when the count before the arrival equals `size_m1`; `VX_bar_unit.sv` hard-assigns `core_id = CORE_ID`, commented "device-wide" | No scope field; two clusters on the same id share one mask |
 | 11 ★ | The integer ALU carries the eight DPX forms: `INST_ALU_DPX = 4'hC` with the sub-op in `imm20`, decoded from an R4-type `INST_EXT3` with `rs1`, `rs2` and `rs3` | F4 landed without widening `INST_ALU_BITS` |
-| 12 | `VX_alu_unit.sv` is a lane-dispatch/PE-switch wrapper with a fixed result path and no per-op latency table | F4 keeps the existing result path |
+| 12 | `VX_alu_unit.sv` is a dispatch wrapper: `dispatch_if` in, `commit_if` out, a fixed result path and no per-op latency table | F4 keeps the existing result path |
 | 13 | DSMEM exists in SimX and the kernel API only; `grep -i dsmem hw/rtl` is empty | F3's cooperation benches are SimX-only until DSMEM reaches RTL |
 | 14 | TCU covers TF32/FP16/BF16/FP8 and MXFP8/MXBF8/MXFP4 with per-block scales | The *formats* are ahead of H100, which has FP8 but no FP4 or microscaling; the *rate* is not ([gpu_chip_design](../designs/gpu_chip_design.md) §2) |
 | 15 | The only memory-side RTL is `VX_mem_bank_adapter.sv` — word→byte address mapping, bank select with optional interleave, a read-tag buffer and a port-to-bank crossbar — plus the `*_to_axi.sv` bridges | It routes and re-tags. It has no command scheduler, no row or bank state, no refresh and no ECC. F5 is a controller design, not a wrapper |
 | 16 | The shared L2 is real RTL: `VX_cache_wrap` instantiated in `VX_cluster.sv` as `l2cache`, sized by `VX_CFG_L2_SIZE`, with `VX_CFG_L2_MEM_PORTS` and `VX_CFG_L2_NUM_BANKS` | A last-level cache exists and its capacity and port count are config values. Capacity is the one H100 table row G100 can change without new logic — at SRAM area cost |
-| 17 | `VX_CFG_L2_ENABLE = false` in `VX_config.toml`; the 8×16 builds enable it at 8 MB | Any bandwidth claim must state which build it came from, because the default build has no L2 |
+| 17 | `VX_CFG_L2_ENABLE = false` in `VX_config.toml`, and the filed 8×16 run resolved to `VX_CFG_L2_ENABLED=0` with a 1 MB `VX_CFG_L2_SIZE` that nothing used | Every measured number in this tree came from a build with no L2, so a bandwidth claim must name its build |
 | 18 | T0 has no DRAM, HBM, L2, IOMMU or hardware coherency: a 256 KB test SRAM at `0x8000_0000`, reached over JTAG, and no PCIe/DDR/HBM/NVLink pins | F5 and F6 cannot be demonstrated on the T0 die at all |
 | 19 | [gpu_chip_design](../designs/gpu_chip_design.md) §2 and §7 carry HBM3e 128 GB at ~6.4 TB/s and 18 × ~1.8 TB/s NVLink as *targets*; the [product brief](../grxgpu_g100_product_brief.md) row G100-E06 says HBM3e is not established for the candidate; the [G0 record](../grxgpu_g100_g0_authorization.md) authorizes neither | F5 and F6 are proposals to create the capability, not descriptions of one. No document may quote 128 GB or 6.4 TB/s as a G100 property |
 | 20 | `third_party/ramulator/` is vendored, carries LPDDR5, HBM2 and HBM3 models, and built at the discovery pin — `libramulator.so` is in the build record of `docs/evidence/g100-discovery-2026-10-13/` | SimX already links it. `sim/common/dram_sim.cpp` builds an HBM2 system (8 Gb, 2 Gbps, FR-FCFS, all-bank refresh) and `sim/simx/mem/memory.cpp` returns every response from that model. The standard is hard-coded; the RTL has no counterpart |
@@ -190,13 +190,13 @@ thread arrivals and the byte count are both satisfied.
 
 ### 4.2 What was missing
 
-Rows 6–9 give the mechanism; the gap was granularity. One event equals one
-*transfer*, the completion payload carries no size, and the attach amount
-arrives in `barrier_t.size_m1` (width `BAR_SIZE_W =
+Rows 6–9 give the mechanism; the gap was granularity. One event equalled one
+*transfer*, the completion payload carried no size, and the attach amount
+arrived in `barrier_t.size_m1` (width `BAR_SIZE_W =
 max(NW_WIDTH, NGC_WIDTH, CLOG2(MAX_BAR_EVENTS))`) against an accumulator of
-`EVENT_WIDTH = CLOG2(MAX_BAR_EVENTS + 1)`. A consumer must therefore predict
+`EVENT_WIDTH = CLOG2(MAX_BAR_EVENTS + 1)`. A consumer therefore had to predict
 how many transfers a tile takes and keep that prediction in step with tile
-size, element size and multicast fan-out. Byte counting removes the
+size, element size and multicast fan-out. Byte counting removed the
 prediction: the producer declares bytes, the completion credits bytes, and one
 descriptor shape works at any tile size.
 
@@ -247,8 +247,8 @@ shared memory can rendezvous without a grid-wide barrier.
 ### 5.2 What is actually missing
 
 Two of the three scopes exist: `group_barrier` shares one bar slot across CTAs
-on a core (bar address `{wid=0, bar_id}`) and is the documented rendezvous that
-makes the DXA-multicast `expect_tx` ordering safe; `gbarrier` reaches
+on a core (its address is `(id << 8) + get_local_group_id()`) and is the
+documented rendezvous that makes the DXA-multicast `expect_tx` ordering safe; `gbarrier` reaches
 `VX_gbar_unit` device-wide (row 10). Missing is the scope between them — cores
 within one cluster — and row 10 also means the mask is keyed by barrier id
 alone, so two clusters on the same id and `size_m1` can satisfy each other's
@@ -307,13 +307,14 @@ compare-select chains — that collapse the branchless inner loops of dynamic
 programming: Smith-Waterman's max-of-three-plus-score, Floyd-Warshall's
 min-of-sum.
 
-### 6.2 What G100 would gain
+### 6.2 What G100 gained
 
-With row 11, min/max today is SLT plus a CZEQ/CZNE select, and max-of-three is
-three compares and two selects before the add. The ALU is the widest replicated
-block in the core, so a fused op is cheap against the instructions it removes,
-and the two free codes plus `rs3` mean a three-input form needs neither operand
-plumbing nor an encoding extension.
+Before the change, min/max was SLT plus a CZEQ/CZNE select, and max-of-three
+was three compares and two selects before the add. The ALU is the widest
+replicated block in the core, so a fused op is cheap against the instructions it
+removes. F4 took class `2'b11` of `ALU_TYPE_OTHER`, which was free, and `rs3`
+was already in the execute bundle, so the set needed neither new operand
+plumbing nor a wider opcode.
 
 ### 6.3 What landed
 
@@ -456,7 +457,7 @@ B200's 1.8 TB/s, not existence.
 | Class | Purpose | Cost |
 |-------|---------|------|
 | PCIe 5.0/6.0 x16 controller + PHY | Card attach, kernel load, host copies. Required for any sellable part, not only for scale-out | Standard IP from a foundry or interface vendor; a known integration, still months of work |
-| CXL or a private D2D link | Chiplet attach, PTA weight streaming, peer memory | A D2D PHY at modest per-lane rate; [pta_chiplet_host_path](pta_chiplet_host_path.md) already prices about 64 GB/s per link |
+| CXL or a private D2D link | Chiplet attach, PTA weight streaming, peer memory | A D2D PHY at a modest per-lane rate; [g100_production_baseline](g100_production_baseline.md) puts one UCIe module at 64 GB/s per direction, and [grxgpu_tensor_engine](grxgpu_tensor_engine.md) §11 prices CXL at about the same |
 | NVLink-class bandwidth (1.8 TB/s target) | Multi-GPU scale-out at Hopper's rate | A custom PHY at 100+ Gb/s per lane. Beyond the current supplier path; not a v1 feature |
 
 The useful insight is that the *software* contract of NVLink — peer copies,
@@ -585,7 +586,7 @@ lands — not before.
 | `sw/kernel/include/vx_dxa.h`, `vx_tensor.h` | Symmetric tile shapes; the descriptor pair is already fused (Phase 1) |
 | `hw/rtl/dxa/VX_dxa_setup.sv`, `VX_dxa_addr_gen.sv` | Validity rule for a symmetric pair; one walk, not two |
 | `hw/rtl/tcu/VX_tcu_abuf.sv`, `VX_tcu_bbuf.sv`, `VX_tcu_unit.sv` | The A and B buffers are separate modules already; the change is depth and a second fill port, tagged so A and B do not serialise |
-| `VX_config.toml`, `hw/rtl/VX_gpu_pkg.sv` | `VX_CFG_L2_NUM_BANKS` derives from the request count and `VX_CFG_AMO_RS_SIZE` from the bank count. That coupling is a SimX-side fix, so it does not change this file (§9.3) |
+| `VX_config.toml` (the `[l2cache]` and `[amo]` expressions), `sim/simx/constants.h` | The coupling lives in those expressions, not in new RTL: the fix is in the expressions or in the simulator's request count (§9.3) |
 | `hw/rtl/dxa/` read issue | `DXA_L2_GMEM_PORTS` is a `MIN()` behind one arbiter. A second read port is new logic here, not a larger L2 request count (§9.3) |
 | `sim/simx/tcu/`, `sim/simx/dxa/` | Same port count and buffer depth in the timing model, or the parity case is measuring the model, not the design |
 
@@ -686,27 +687,28 @@ the step, not the product, in every plan and every document that cites this one.
    scatter the result to every receiver", or "gather each receiver's
    contribution and reduce across the cluster"? The former is cheap; the latter
    is a cross-core reduction and needs DSMEM in RTL.
-3. **Where the byte count lives.** On the completion attribute (honest ordering,
-   wider LMEM DMA attr) or in the descriptor (cheap, credits ahead of data). F2
-   picks the attribute; review should confirm the attr width is acceptable in
-   the LMEM DMA path.
-4. **Barrier encoding budget.** `vx_barrier_expect_tx` already distinguishes
-   arrive from wait by `rd != 0` and marks itself with bit 31 of rs2. F2 adds a
-   form and F3 adds a scope; do those fit the same instruction, or does the
-   barrier opcode need a second encoding before either lands?
-5. **ALU opcode space.** Two of sixteen four-bit codes are free, and the
-   encoding is sub-decoded by class. Is a fused set expressible in those two
-   codes, or does it need a wider `INST_ALU_BITS` — which would touch every
-   decode site and the SimX model at once?
+3. **Where the byte count lives.** F2 answered this: the count rides the
+   completion attribute, from `tx_bytes_r` in `VX_dxa_smem_wr.sv`. Review should
+   still confirm the attribute width is acceptable in the LMEM DMA path.
+4. **Barrier encoding budget.** F2 answered this for its own form: it uses bit
+   30 of rs2, beside the bit that marks `expect_tx`, and needs no second
+   encoding. F3's scope field is the open part — does it fit the same word, or
+   does the barrier opcode need one more?
+5. **ALU opcode space.** F4 answered this: the fused set fits
+   `INST_ALU_DPX = 4'hC` in the `ALU_TYPE_OTHER` class, with the sub-op in
+   `imm20`, and `INST_ALU_BITS` stays 4. A further fused set would have to find
+   another free class or widen the field.
 6. **Which memory generation fits the first silicon.** F5 Path B assumes a
    DDR4 or LPDDR4/5 channel on the tapeout package. Does the package and the
    400–800 MHz clock plan support it, and does the pin budget exist on the QFN
    assumed in [g100_production_baseline](g100_production_baseline.md) §7 row
    P11? Answer before a controller is designed.
-7. **Where coherency ends.** The L2 is a write-back cache in some
-   configurations (row 17). A peer write through a link must either probe it or
-   bypass it. Probing is more hardware; bypassing costs bandwidth. F6 needs one
-   answer before its fence semantics can be specified.
+7. **Where coherency ends.** `VX_CFG_L2_WRITEBACK` is set only when the L2 is
+   the last-level cache and the build is a single cluster, so some builds have a
+   write-back L2 and the measured build has none. A peer write through a link
+   must either probe the L2 or bypass it. Probing is more hardware; bypassing
+   costs bandwidth. F6 needs one answer before its fence semantics can be
+   specified.
 8. **What "NVLink-style" means as an acceptance criterion.** Bandwidth parity is
    a custom-PHY programme. If the criterion is the software contract — peer
    copy, multicast, device-side atomics, a fence — then PCIe/CXL can carry it and
