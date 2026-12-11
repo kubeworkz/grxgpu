@@ -1,0 +1,42 @@
+# Resolved configuration — G100 8x16, 32-thread geometry, SimX, 512-cubed CORE profile (2026-12-10)
+# Source: build32_t32/sw/VX_config.h (sha256 333086dc99131f3f3a8199f95e4aa897d85e0d0c11cc36c41650a85389c8d63f)
+# plus the CONFIGS define set of that build. The header holds the toml defaults;
+# -DVX_CFG_NUM_THREADS=32 came from the compile line. No values were edited by hand.
+
+## Key resolved values
+
+VX_CFG_NUM_CLUSTERS=8
+VX_CFG_NUM_CORES=16
+VX_CFG_NUM_WARPS=4
+VX_CFG_NUM_THREADS=32            # CONFIGS override; header default is 4
+VX_CFG_ISSUE_WIDTH=4
+VX_CFG_SIMD_WIDTH=VX_CFG_NUM_THREADS
+VX_CFG_XLEN=32
+VX_CFG_TCU_TYPE=TFR
+VX_CFG_TCU_WGMMA_ENABLED=1
+VX_CFG_TCU_FP16_ENABLED=1
+VX_CFG_EXT_TCU_ENABLED=1
+VX_CFG_EXT_DXA_ENABLED=1
+VX_CFG_NUM_DXA_CORES=2
+VX_CFG_DXA_QUEUE_SIZE=16
+VX_CFG_DXA_MAX_INFLIGHT=8
+VX_CFG_L2_ENABLED=0
+VX_CFG_L3_ENABLED=0
+VX_CFG_LMEM_LOG_SIZE=14
+VX_CFG_PLATFORM_CLOCK_RATE=400
+VX_CFG_NUM_TCU_LANES=VX_CFG_NUM_THREADS
+VX_CFG_NUM_TCU_BLOCKS=VX_CFG_ISSUE_WIDTH
+
+## Run-time profile switch
+
+The CORE counters in the log are the set VORTEX_PROFILING=1 prints: per core
+scheduler, stalls, inst_mix, branches, memory and tcu-fedp, then an aggregate
+block and the summary line. The compile-time configuration is the same as the
+TCU-gate run filed beside this record.
+
+## Derived datapath at this geometry
+
+- TCU block: TC_M x TC_N x TC_K = 8 x 4 x 4 = 128 MACs per cycle
+- Blocks per core: 4 (issue width)
+- Per core: 4 x 128 x 2 = 1,024 FLOP/cycle
+- Kernel WGMMA tile: M=16, N=16, K=16 = 4,096 MACs

@@ -9,8 +9,8 @@
 13,796,500 cycles, IPC 2.238, 30,881,792 retired instructions (§8.1, current HEAD),
 `PASSED!` with profiling on. TCU gate 100% B-only. The log and run record are in
 [g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md),
-so the cycles, IPC, instruction count and gate share are reproducible. The CORE
-profile figures (scrb 92%, sfu 96%) come from a separate run with no filed log (§8.3).
+so the cycles, IPC, instruction count and gate share are reproducible. §8.3 has a
+filed 32-thread CORE profile; its older table (scrb 92%, sfu 96%) has no filed log.
 **Related:** [mmu_optimization_proposal.md](mmu_optimization_proposal.md)
 
 ---
@@ -26,10 +26,15 @@ reordering — converged on the same measured facts:
 | Metric | Value | Meaning |
 |--------|-------|---------|
 | TCU gate stall (b_only) | **100%** | Every WGMMA group waits on the B tile |
-| scrb (scoreboard) | 92% | Cores stalled waiting for operand delivery |
-| sfu (DXA) utilization | 96% | The data-movement unit is nearly saturated |
+| scrb (scoreboard) | 92% | Cores stalled waiting for operand delivery — unfiled |
+| sfu (DXA) utilization | 96% | The data-movement unit is nearly saturated — unfiled |
 | TCU stall (tcu) | **0%** | The tensor unit itself never waits |
-| ALU instruction mix | 62% | Setup-uop overhead dominates the instruction stream |
+| ALU instruction mix | 62% | Setup-uop overhead dominates the instruction stream — unfiled |
+
+The `scrb` 92%, `sfu` 96% and ALU 62% rows have no filed log and record no
+thread geometry. The filed 32-thread CORE profile reports `scrb` 0%, `sfu`
+14% of the instruction mix and alu 29% on the same case (§8.3). The 100%
+`b_only` row is filed (§8.2).
 
 **The tensor compute is free. Operand delivery is the entire problem.**
 
@@ -287,7 +292,9 @@ multicast).
 
 The honest caveat from our prior experiments: instruction-count reductions
 (fused ALU: −2.7% instrs, scrb 92→76%) did **not** move cycles because
-sfu=98% (DXA saturation) became the binding constraint. The fused descriptor
+sfu=98% (DXA saturation) became the binding constraint. Those figures come
+from runs with no filed log; the filed 32-thread profile puts `sfu` at 14%
+of the instruction mix (§8.3). The fused descriptor
 attacks that constraint directly — fewer queue entries, one transfer instead
 of two — so cycles have a real chance to move this time. If they don't, the
 experiment still validates the ISA contract for Phase 2, where the pipeline
@@ -353,7 +360,7 @@ the end of §8.2 are filed in
 [g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md).
 The other counts in this section have no filed log and are reported, not
 reproducible: the four historical rows of §8.1, the per-core table of §8.2,
-all of §8.3, and the 1024² column of §8.4.
+the older table of §8.3, and the 1024² column of §8.4.
 
 One 128³ case does have a filed log on a second host architecture:
 [g100-8x16-aarch64-sgemm-128-2026-12-11](../evidence/g100-8x16-aarch64-sgemm-128-2026-12-11/run-record.md)
@@ -411,7 +418,32 @@ cycles also show that `100% b_only` is a share of gate events, not of time:
 the gates are not where most of the 13.8M cycles go. Log and record:
 [g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md).
 
-### 8.3 CORE profile (VORTEX_PROFILING=1, pre-alignment baseline)
+### 8.3 CORE profile (VORTEX_PROFILING=1)
+
+**32-thread geometry, filed 2026-12-10.** The run is filed in
+[g100-8x16-t32-core-512-2026-12-10](../evidence/g100-8x16-t32-core-512-2026-12-10/run-record.md):
+3,196,416 cycles, 959,488 instructions, IPC 0.300, `PASSED!`. All 128 cores
+printed the same stall and instruction-mix lines.
+
+| Metric | Value |
+|--------|-------|
+| **scrb** | **0%** (one core 2%) |
+| sfu, alu, lsu, opds, tcu, fetch, ibuf, fpu | 0% |
+| Instruction mix alu / lsu / sfu / fpu / tcu | 29% / 1% / 14% / 1% / **55%** |
+| Scheduler idle | 103% (100–106% per core) |
+| Occupancy / SIMT utilization | 4.0 warps (100%) / 32.0 (100%) |
+| Per core | 7,496 instrs, IPC 0.002, 768 loads, 2,304 stores |
+| `load_lat`, all cores | 24,458 cycles (3,753–40,681 per core) |
+| `tcu_uops` | 524,288, `array_util~=0%` |
+
+No stall counter is hot at this geometry, and more than half of the retired
+instructions are TCU work.
+
+**Older reported profile: unknown geometry, no log — drop or replace.** The
+table below has no log and no recorded thread geometry, so there is no run
+to cite and no way to check it. It does not match the filed 32-thread run.
+It stays only until a 4-thread CORE run is filed; at that point either cite
+that run or delete the table.
 
 | Stall | % | Interpretation |
 |-------|---|----------------|
@@ -423,16 +455,17 @@ the gates are not where most of the 13.8M cycles go. Log and record:
 Instruction mix: alu=62% (setup-uop overhead), tcu=22% (WGMMA), sfu=10%
 (DXA loads), lsu=6%. Load latency: 13.68 cycles avg.
 
-**Key finding:** scrb=92% + sfu=96% confirms the DXA tile fetch latency is
-the binding constraint. No further DXA worker parallelism (2→4) helps
-because the single shared L2 arbiter pipe serializes all GMEM reads. The
-bottleneck has moved from DXA workers to the **memory subsystem**.
+**What to use.** The filed 32-thread profile shows scrb 0%, sfu 14% of the
+instruction mix, alu 29% and tcu 55% on the same 3,196,416-cycle run. The
+92%/96% reading is therefore not evidence for this geometry: it is kept above
+only as the older unfiled report, and the DXA-stall argument built on it is
+not supported at 32 threads. The one claim both sources share is the TCU gate
+reading of §8.2, which is filed separately.
 
-**The 100% b_only gate stall with avg_pend_b=1.8 is confirmed as an
-irreducible architectural constant** of the current DXA+L2 memory
-subsystem — unchanged across config evolution, kernel changes, and the
-the two-release alignment. The filed 512³ log puts avg_pend_b at 2.4 at the
-same 100% share.
+**Gate stalls.** The filed 512³ TCU-gate log puts the gate stall at 100%
+`b_only` with `avg_pend_b` 2.4; the filed 32-thread TCU-gate run puts it at 32%
+`b_only` and 68% `both` with `avg_pend_b` 19.6. Both hold few cycles — 0.1% of
+the run — so the gates are not where the cycles go, whatever the profile.
 
 ### 8.4 Scale test: 1024×1024×512 (8,192 CTAs)
 
@@ -637,6 +670,9 @@ For P=16 CTAs in a cluster:
 Compare to DXA B-fetch latency: avg 13.68 cycles per element × 64 elements
 = 876 cycles. But DXA fetches are pipelined (inflight window), so the
 **wall-clock** DXA B-fetch is ~50-100 cycles (bounded by GMEM pipeline depth).
+Both figures come from the unfiled profile; the filed 32-thread run reports a
+mean `load_lat` of 24,458 cycles per core, so check the ratio before you
+rely on it.
 
 **The DSMEM path is 19× slower than DXA for B delivery** (1,920 vs ~100
 cycles). This means the persistent CTA model **hurts** for small P but
@@ -915,8 +951,12 @@ static inline void vx_tgm(...) {
 | TCU instruction mix | 22% | ~80% | +58 pp |
 | Cycles per K-tile | ~100-200 | ~85-155 | −7-22% |
 | Total instructions (K=512) | 574,976 | ~80,000 | −86% |
-| scrb stall | 92% | ~40-50% | −42-52 pp |
+| scrb stall | 92% (unfiled) | ~40-50% | −42-52 pp |
 | IPC | 1.325 | ~2.0-2.5 | +50-90% |
+
+The current column comes from the unfiled profile, which reports alu 62% and
+`scrb` 92%; the filed 32-thread profile puts alu at 29% and `scrb` at 0%
+(§8.3), so read the deltas as the direction of travel, not as a forecast.
 
 The instruction count drops by 87.5%. The scrb stall drops because the
 core spends less time waiting for setup-uops. IPC improves because the
@@ -978,14 +1018,16 @@ whole chip can issue 128 × 1,024 = 131,072 FLOP/cycle. The run is 19.46 / 1,024
 = 1.9% of one wide core, and 19.46 / 131,072 = 0.015% of the chip — the same
 ratio scaled by the 128 cores, which is the 0.015% of the 262 TFLOPS ceiling
 that §2.1 quotes. Read 1.9% as the chip's rate in one core's units. The 98% that
-one core's rate is missing goes to operand delivery, not to math: 62% of the
-instruction stream is ALU setup, `scrb` stalls 92% of core cycles and `sfu` 96%
-(§8.3). The tensor unit itself never stalls — `tcu` is 0% (§8.2).
+one core's rate is missing goes to operand delivery, not to math. The unfiled
+profile put 62% of the instruction stream in ALU setup, `scrb` at 92% and `sfu`
+at 96%; the filed 32-thread profile puts alu at 29%, `tcu` at 55%, `scrb` at 0%
+and `sfu` at 14% of the mix (§8.3). The tensor unit itself never stalls — `tcu`
+is 0% in both profiles (§8.2).
 
 | Order | Lever | Gap closed | Budget | Cost |
 |---|---|---|---|---|
 | 1 | 32-thread geometry (config) | 1 — 16× | 19.46 → 84.0 measured; 311 ceiling | one config value |
-| 2 | Phase 2 self-pipelining FSM (§10) | 2 | −96% instructions, `scrb` 92 → 40–50%, cycles −7 to −22% | SimX model + kernel |
+| 2 | Phase 2 self-pipelining FSM (§10) | 2 | −96% instructions, `scrb` 92 → 40–50% on the unfiled baseline, cycles −7 to −22% | SimX model + kernel |
 | 3 | Tensor-dedicated memory path (§2.5) | 2 | dual-ported B fetch under the wide tile | L2 slice, RTL ports |
 | 4 | Size-symmetric tiles (§2.3) | 2 | removes the `b_only` class (A 4×8 against B 8×8) | descriptor check |
 | 5 | 4× datapath width | neither — it is the ceiling | 262 → 1,048 TFLOPS, H100 parity | silicon |

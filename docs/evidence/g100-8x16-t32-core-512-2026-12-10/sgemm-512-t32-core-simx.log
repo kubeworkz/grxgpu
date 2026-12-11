@@ -1,0 +1,925 @@
+open device connection
+config: test=(8 clusters x 16 cores, DXA=2) device=(8 clusters x 128 cores), wait timeout=86400s
+input type: fp16, output type: fp32
+WGMMA tile: M=16, N=16, K=16
+CTA tile: M=64 (warps=4)
+grid: 32x8
+block: 128x1
+matrix A: 512x512
+matrix B: 512x512
+smem: 2560 bytes
+allocate device memory
+A_addr=0x10000
+B_addr=0x90000
+C_addr=0x110000
+upload source data
+load kernel module
+start device
+download result
+wait for completion (timeout 86400s)
+Elapsed time: 1.32431e+07 ms
+verify result
+PERF: core0: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core0: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core0: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core0: branches: total=608, divergent=0 (rate=0%)
+PERF: core0: memory: ifetch_lat=155.73, load_lat=16764.81, loads=768, stores=2304
+PERF: core0: instrs=7496, cycles=3109432, IPC=0.002
+PERF: core0: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core1: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core1: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core1: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core1: branches: total=608, divergent=0 (rate=0%)
+PERF: core1: memory: ifetch_lat=157.90, load_lat=16941.48, loads=768, stores=2304
+PERF: core1: instrs=7496, cycles=3116492, IPC=0.002
+PERF: core1: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core2: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core2: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core2: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core2: branches: total=608, divergent=0 (rate=0%)
+PERF: core2: memory: ifetch_lat=159.65, load_lat=17966.11, loads=768, stores=2304
+PERF: core2: instrs=7496, cycles=3120740, IPC=0.002
+PERF: core2: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core3: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core3: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core3: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core3: branches: total=608, divergent=0 (rate=0%)
+PERF: core3: memory: ifetch_lat=161.89, load_lat=19326.48, loads=768, stores=2304
+PERF: core3: instrs=7496, cycles=3130136, IPC=0.002
+PERF: core3: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core4: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core4: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core4: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core4: branches: total=608, divergent=0 (rate=0%)
+PERF: core4: memory: ifetch_lat=163.18, load_lat=20608.31, loads=768, stores=2304
+PERF: core4: instrs=7496, cycles=3130780, IPC=0.002
+PERF: core4: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core5: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core5: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core5: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core5: branches: total=608, divergent=0 (rate=0%)
+PERF: core5: memory: ifetch_lat=157.36, load_lat=20500.17, loads=768, stores=2304
+PERF: core5: instrs=7496, cycles=3164424, IPC=0.002
+PERF: core5: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core6: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core6: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core6: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core6: branches: total=608, divergent=0 (rate=0%)
+PERF: core6: memory: ifetch_lat=163.66, load_lat=13021.22, loads=768, stores=2304
+PERF: core6: instrs=7496, cycles=3138924, IPC=0.002
+PERF: core6: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core7: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core7: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core7: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core7: branches: total=608, divergent=0 (rate=0%)
+PERF: core7: memory: ifetch_lat=166.05, load_lat=13075.67, loads=768, stores=2304
+PERF: core7: instrs=7496, cycles=3148672, IPC=0.002
+PERF: core7: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core8: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core8: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core8: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core8: branches: total=608, divergent=0 (rate=0%)
+PERF: core8: memory: ifetch_lat=164.82, load_lat=10770.33, loads=768, stores=2304
+PERF: core8: instrs=7496, cycles=3155924, IPC=0.002
+PERF: core8: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core9: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core9: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core9: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core9: branches: total=608, divergent=0 (rate=0%)
+PERF: core9: memory: ifetch_lat=164.87, load_lat=7510.71, loads=768, stores=2304
+PERF: core9: instrs=7496, cycles=3163064, IPC=0.002
+PERF: core9: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core10: scheduler: idle=106%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core10: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core10: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core10: branches: total=608, divergent=0 (rate=0%)
+PERF: core10: memory: ifetch_lat=158.16, load_lat=7635.91, loads=768, stores=2304
+PERF: core10: instrs=7496, cycles=3034168, IPC=0.002
+PERF: core10: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core11: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core11: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core11: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core11: branches: total=608, divergent=0 (rate=0%)
+PERF: core11: memory: ifetch_lat=160.17, load_lat=9599.67, loads=768, stores=2304
+PERF: core11: instrs=7496, cycles=3037380, IPC=0.002
+PERF: core11: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core12: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core12: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core12: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core12: branches: total=608, divergent=0 (rate=0%)
+PERF: core12: memory: ifetch_lat=164.16, load_lat=6809.12, loads=768, stores=2304
+PERF: core12: instrs=7496, cycles=3040540, IPC=0.002
+PERF: core12: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core13: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core13: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core13: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core13: branches: total=608, divergent=0 (rate=0%)
+PERF: core13: memory: ifetch_lat=162.33, load_lat=12136.67, loads=768, stores=2304
+PERF: core13: instrs=7496, cycles=3042108, IPC=0.002
+PERF: core13: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core14: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core14: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core14: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core14: branches: total=608, divergent=0 (rate=0%)
+PERF: core14: memory: ifetch_lat=159.01, load_lat=8446.22, loads=768, stores=2304
+PERF: core14: instrs=7496, cycles=3104152, IPC=0.002
+PERF: core14: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core15: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core15: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core15: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core15: branches: total=608, divergent=0 (rate=0%)
+PERF: core15: memory: ifetch_lat=161.22, load_lat=8444.51, loads=768, stores=2304
+PERF: core15: instrs=7496, cycles=3055088, IPC=0.002
+PERF: core15: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core16: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core16: stalls: fetch=0%, ibuf=0%, scrb=1%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core16: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core16: branches: total=608, divergent=0 (rate=0%)
+PERF: core16: memory: ifetch_lat=142.08, load_lat=19448.85, loads=768, stores=2304
+PERF: core16: instrs=7496, cycles=3109184, IPC=0.002
+PERF: core16: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core17: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core17: stalls: fetch=0%, ibuf=0%, scrb=1%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core17: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core17: branches: total=608, divergent=0 (rate=0%)
+PERF: core17: memory: ifetch_lat=154.25, load_lat=17042.51, loads=768, stores=2304
+PERF: core17: instrs=7496, cycles=3111588, IPC=0.002
+PERF: core17: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core18: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core18: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core18: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core18: branches: total=608, divergent=0 (rate=0%)
+PERF: core18: memory: ifetch_lat=151.62, load_lat=15392.24, loads=768, stores=2304
+PERF: core18: instrs=7496, cycles=3119944, IPC=0.002
+PERF: core18: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core19: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core19: stalls: fetch=0%, ibuf=0%, scrb=1%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core19: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core19: branches: total=608, divergent=0 (rate=0%)
+PERF: core19: memory: ifetch_lat=135.11, load_lat=20757.76, loads=768, stores=2304
+PERF: core19: instrs=7496, cycles=3120132, IPC=0.002
+PERF: core19: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core20: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core20: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core20: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core20: branches: total=608, divergent=0 (rate=0%)
+PERF: core20: memory: ifetch_lat=158.23, load_lat=19453.23, loads=768, stores=2304
+PERF: core20: instrs=7496, cycles=3169692, IPC=0.002
+PERF: core20: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core21: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core21: stalls: fetch=0%, ibuf=0%, scrb=1%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core21: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core21: branches: total=608, divergent=0 (rate=0%)
+PERF: core21: memory: ifetch_lat=136.64, load_lat=20837.89, loads=768, stores=2304
+PERF: core21: instrs=7496, cycles=3130824, IPC=0.002
+PERF: core21: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core22: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core22: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core22: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core22: branches: total=608, divergent=0 (rate=0%)
+PERF: core22: memory: ifetch_lat=159.21, load_lat=20901.88, loads=768, stores=2304
+PERF: core22: instrs=7496, cycles=3170540, IPC=0.002
+PERF: core22: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core23: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core23: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core23: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core23: branches: total=608, divergent=0 (rate=0%)
+PERF: core23: memory: ifetch_lat=161.49, load_lat=20580.17, loads=768, stores=2304
+PERF: core23: instrs=7496, cycles=3157268, IPC=0.002
+PERF: core23: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core24: scheduler: idle=106%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core24: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core24: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core24: branches: total=608, divergent=0 (rate=0%)
+PERF: core24: memory: ifetch_lat=153.82, load_lat=6356.27, loads=768, stores=2304
+PERF: core24: instrs=7496, cycles=3025860, IPC=0.002
+PERF: core24: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core25: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core25: stalls: fetch=0%, ibuf=0%, scrb=1%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core25: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core25: branches: total=608, divergent=0 (rate=0%)
+PERF: core25: memory: ifetch_lat=144.80, load_lat=12231.20, loads=768, stores=2304
+PERF: core25: instrs=7496, cycles=3094244, IPC=0.002
+PERF: core25: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core26: scheduler: idle=106%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core26: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core26: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core26: branches: total=608, divergent=0 (rate=0%)
+PERF: core26: memory: ifetch_lat=156.92, load_lat=5707.40, loads=768, stores=2304
+PERF: core26: instrs=7496, cycles=3031904, IPC=0.002
+PERF: core26: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core27: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core27: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core27: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core27: branches: total=608, divergent=0 (rate=0%)
+PERF: core27: memory: ifetch_lat=156.21, load_lat=6682.15, loads=768, stores=2304
+PERF: core27: instrs=7496, cycles=3096472, IPC=0.002
+PERF: core27: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core28: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core28: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core28: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core28: branches: total=608, divergent=0 (rate=0%)
+PERF: core28: memory: ifetch_lat=162.77, load_lat=3752.98, loads=768, stores=2304
+PERF: core28: instrs=7496, cycles=3040688, IPC=0.002
+PERF: core28: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core29: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core29: stalls: fetch=0%, ibuf=0%, scrb=1%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core29: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core29: branches: total=608, divergent=0 (rate=0%)
+PERF: core29: memory: ifetch_lat=151.01, load_lat=12216.51, loads=768, stores=2304
+PERF: core29: instrs=7496, cycles=3098592, IPC=0.002
+PERF: core29: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core30: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core30: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core30: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core30: branches: total=608, divergent=0 (rate=0%)
+PERF: core30: memory: ifetch_lat=158.47, load_lat=9669.04, loads=768, stores=2304
+PERF: core30: instrs=7496, cycles=3103788, IPC=0.002
+PERF: core30: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core31: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core31: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core31: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core31: branches: total=608, divergent=0 (rate=0%)
+PERF: core31: memory: ifetch_lat=149.51, load_lat=12112.23, loads=768, stores=2304
+PERF: core31: instrs=7496, cycles=3104284, IPC=0.002
+PERF: core31: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core32: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core32: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core32: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core32: branches: total=608, divergent=0 (rate=0%)
+PERF: core32: memory: ifetch_lat=158.46, load_lat=17944.16, loads=768, stores=2304
+PERF: core32: instrs=7496, cycles=3144768, IPC=0.002
+PERF: core32: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core33: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core33: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core33: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core33: branches: total=608, divergent=0 (rate=0%)
+PERF: core33: memory: ifetch_lat=153.39, load_lat=20668.52, loads=768, stores=2304
+PERF: core33: instrs=7496, cycles=3091060, IPC=0.002
+PERF: core33: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core34: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core34: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core34: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core34: branches: total=608, divergent=0 (rate=0%)
+PERF: core34: memory: ifetch_lat=159.47, load_lat=20643.66, loads=768, stores=2304
+PERF: core34: instrs=7496, cycles=3151096, IPC=0.002
+PERF: core34: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core35: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core35: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core35: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core35: branches: total=608, divergent=0 (rate=0%)
+PERF: core35: memory: ifetch_lat=159.64, load_lat=20839.58, loads=768, stores=2304
+PERF: core35: instrs=7496, cycles=3098816, IPC=0.002
+PERF: core35: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core36: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core36: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core36: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core36: branches: total=608, divergent=0 (rate=0%)
+PERF: core36: memory: ifetch_lat=155.85, load_lat=13005.81, loads=768, stores=2304
+PERF: core36: instrs=7496, cycles=3163364, IPC=0.002
+PERF: core36: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core37: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core37: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core37: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core37: branches: total=608, divergent=0 (rate=0%)
+PERF: core37: memory: ifetch_lat=160.15, load_lat=14466.82, loads=768, stores=2304
+PERF: core37: instrs=7496, cycles=3110440, IPC=0.002
+PERF: core37: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core38: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core38: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core38: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core38: branches: total=608, divergent=0 (rate=0%)
+PERF: core38: memory: ifetch_lat=161.35, load_lat=16781.42, loads=768, stores=2304
+PERF: core38: instrs=7496, cycles=3120320, IPC=0.002
+PERF: core38: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core39: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core39: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core39: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core39: branches: total=608, divergent=0 (rate=0%)
+PERF: core39: memory: ifetch_lat=160.21, load_lat=16932.97, loads=768, stores=2304
+PERF: core39: instrs=7496, cycles=3163448, IPC=0.002
+PERF: core39: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core40: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core40: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core40: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core40: branches: total=608, divergent=0 (rate=0%)
+PERF: core40: memory: ifetch_lat=158.45, load_lat=11323.07, loads=768, stores=2304
+PERF: core40: instrs=7496, cycles=3138484, IPC=0.002
+PERF: core40: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core41: scheduler: idle=106%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core41: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core41: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core41: branches: total=608, divergent=0 (rate=0%)
+PERF: core41: memory: ifetch_lat=149.69, load_lat=9512.56, loads=768, stores=2304
+PERF: core41: instrs=7496, cycles=3025560, IPC=0.002
+PERF: core41: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core42: scheduler: idle=106%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core42: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core42: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core42: branches: total=608, divergent=0 (rate=0%)
+PERF: core42: memory: ifetch_lat=159.21, load_lat=7526.83, loads=768, stores=2304
+PERF: core42: instrs=7496, cycles=3025900, IPC=0.002
+PERF: core42: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core43: scheduler: idle=106%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core43: stalls: fetch=0%, ibuf=0%, scrb=1%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core43: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core43: branches: total=608, divergent=0 (rate=0%)
+PERF: core43: memory: ifetch_lat=143.92, load_lat=10912.55, loads=768, stores=2304
+PERF: core43: instrs=7496, cycles=3026936, IPC=0.002
+PERF: core43: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core44: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core44: stalls: fetch=0%, ibuf=0%, scrb=2%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core44: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core44: branches: total=608, divergent=0 (rate=0%)
+PERF: core44: memory: ifetch_lat=107.20, load_lat=22353.98, loads=768, stores=2304
+PERF: core44: instrs=7496, cycles=3078120, IPC=0.002
+PERF: core44: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core45: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core45: stalls: fetch=0%, ibuf=0%, scrb=1%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core45: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core45: branches: total=608, divergent=0 (rate=0%)
+PERF: core45: memory: ifetch_lat=141.42, load_lat=12060.57, loads=768, stores=2304
+PERF: core45: instrs=7496, cycles=3079972, IPC=0.002
+PERF: core45: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core46: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core46: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core46: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core46: branches: total=608, divergent=0 (rate=0%)
+PERF: core46: memory: ifetch_lat=156.27, load_lat=6470.08, loads=768, stores=2304
+PERF: core46: instrs=7496, cycles=3082576, IPC=0.002
+PERF: core46: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core47: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core47: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core47: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core47: branches: total=608, divergent=0 (rate=0%)
+PERF: core47: memory: ifetch_lat=156.60, load_lat=10878.25, loads=768, stores=2304
+PERF: core47: instrs=7496, cycles=3086012, IPC=0.002
+PERF: core47: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core48: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core48: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core48: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core48: branches: total=608, divergent=0 (rate=0%)
+PERF: core48: memory: ifetch_lat=160.43, load_lat=18865.14, loads=768, stores=2304
+PERF: core48: instrs=7496, cycles=3120560, IPC=0.002
+PERF: core48: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core49: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core49: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core49: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core49: branches: total=608, divergent=0 (rate=0%)
+PERF: core49: memory: ifetch_lat=155.26, load_lat=19587.88, loads=768, stores=2304
+PERF: core49: instrs=7496, cycles=3065844, IPC=0.002
+PERF: core49: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core50: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core50: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core50: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core50: branches: total=608, divergent=0 (rate=0%)
+PERF: core50: memory: ifetch_lat=162.41, load_lat=20506.11, loads=768, stores=2304
+PERF: core50: instrs=7496, cycles=3131052, IPC=0.002
+PERF: core50: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core51: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core51: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core51: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core51: branches: total=608, divergent=0 (rate=0%)
+PERF: core51: memory: ifetch_lat=160.36, load_lat=20613.36, loads=768, stores=2304
+PERF: core51: instrs=7496, cycles=3131124, IPC=0.002
+PERF: core51: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core52: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core52: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core52: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core52: branches: total=608, divergent=0 (rate=0%)
+PERF: core52: memory: ifetch_lat=161.19, load_lat=13006.17, loads=768, stores=2304
+PERF: core52: instrs=7496, cycles=3138948, IPC=0.002
+PERF: core52: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core53: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core53: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core53: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core53: branches: total=608, divergent=0 (rate=0%)
+PERF: core53: memory: ifetch_lat=162.27, load_lat=14465.69, loads=768, stores=2304
+PERF: core53: instrs=7496, cycles=3140968, IPC=0.002
+PERF: core53: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core54: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core54: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core54: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core54: branches: total=608, divergent=0 (rate=0%)
+PERF: core54: memory: ifetch_lat=161.12, load_lat=16765.83, loads=768, stores=2304
+PERF: core54: instrs=7496, cycles=3148604, IPC=0.002
+PERF: core54: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core55: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core55: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core55: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core55: branches: total=608, divergent=0 (rate=0%)
+PERF: core55: memory: ifetch_lat=165.70, load_lat=16929.50, loads=768, stores=2304
+PERF: core55: instrs=7496, cycles=3148516, IPC=0.002
+PERF: core55: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core56: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core56: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core56: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core56: branches: total=608, divergent=0 (rate=0%)
+PERF: core56: memory: ifetch_lat=163.11, load_lat=5707.40, loads=768, stores=2304
+PERF: core56: instrs=7496, cycles=3155688, IPC=0.002
+PERF: core56: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core57: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core57: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core57: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core57: branches: total=608, divergent=0 (rate=0%)
+PERF: core57: memory: ifetch_lat=156.81, load_lat=10814.11, loads=768, stores=2304
+PERF: core57: instrs=7496, cycles=3155816, IPC=0.002
+PERF: core57: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core58: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core58: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core58: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core58: branches: total=608, divergent=0 (rate=0%)
+PERF: core58: memory: ifetch_lat=160.36, load_lat=6409.02, loads=768, stores=2304
+PERF: core58: instrs=7496, cycles=3040104, IPC=0.002
+PERF: core58: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core59: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core59: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core59: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core59: branches: total=608, divergent=0 (rate=0%)
+PERF: core59: memory: ifetch_lat=167.62, load_lat=21040.83, loads=768, stores=2304
+PERF: core59: instrs=7496, cycles=3162900, IPC=0.002
+PERF: core59: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core60: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core60: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core60: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core60: branches: total=608, divergent=0 (rate=0%)
+PERF: core60: memory: ifetch_lat=163.57, load_lat=6284.35, loads=768, stores=2304
+PERF: core60: instrs=7496, cycles=3041648, IPC=0.002
+PERF: core60: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core61: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core61: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core61: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core61: branches: total=608, divergent=0 (rate=0%)
+PERF: core61: memory: ifetch_lat=158.19, load_lat=8234.50, loads=768, stores=2304
+PERF: core61: instrs=7496, cycles=3044608, IPC=0.002
+PERF: core61: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core62: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core62: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core62: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core62: branches: total=608, divergent=0 (rate=0%)
+PERF: core62: memory: ifetch_lat=157.87, load_lat=6312.06, loads=768, stores=2304
+PERF: core62: instrs=7496, cycles=3053916, IPC=0.002
+PERF: core62: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core63: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core63: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core63: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core63: branches: total=608, divergent=0 (rate=0%)
+PERF: core63: memory: ifetch_lat=155.29, load_lat=12180.33, loads=768, stores=2304
+PERF: core63: instrs=7496, cycles=3056364, IPC=0.002
+PERF: core63: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core64: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core64: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core64: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core64: branches: total=608, divergent=0 (rate=0%)
+PERF: core64: memory: ifetch_lat=159.82, load_lat=27150.40, loads=768, stores=2304
+PERF: core64: instrs=7496, cycles=3102632, IPC=0.002
+PERF: core64: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core65: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core65: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core65: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core65: branches: total=608, divergent=0 (rate=0%)
+PERF: core65: memory: ifetch_lat=160.53, load_lat=39908.98, loads=768, stores=2304
+PERF: core65: instrs=7496, cycles=3105364, IPC=0.002
+PERF: core65: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core66: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core66: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core66: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core66: branches: total=608, divergent=0 (rate=0%)
+PERF: core66: memory: ifetch_lat=160.46, load_lat=36337.08, loads=768, stores=2304
+PERF: core66: instrs=7496, cycles=3109568, IPC=0.002
+PERF: core66: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core67: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core67: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core67: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core67: branches: total=608, divergent=0 (rate=0%)
+PERF: core67: memory: ifetch_lat=155.73, load_lat=36338.94, loads=768, stores=2304
+PERF: core67: instrs=7496, cycles=3075532, IPC=0.002
+PERF: core67: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core68: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core68: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core68: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core68: branches: total=608, divergent=0 (rate=0%)
+PERF: core68: memory: ifetch_lat=157.54, load_lat=36257.40, loads=768, stores=2304
+PERF: core68: instrs=7496, cycles=3111840, IPC=0.002
+PERF: core68: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core69: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core69: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core69: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core69: branches: total=608, divergent=0 (rate=0%)
+PERF: core69: memory: ifetch_lat=160.88, load_lat=33624.94, loads=768, stores=2304
+PERF: core69: instrs=7496, cycles=3116724, IPC=0.002
+PERF: core69: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core70: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core70: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core70: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core70: branches: total=608, divergent=0 (rate=0%)
+PERF: core70: memory: ifetch_lat=160.83, load_lat=31169.78, loads=768, stores=2304
+PERF: core70: instrs=7496, cycles=3120148, IPC=0.002
+PERF: core70: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core71: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core71: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core71: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core71: branches: total=608, divergent=0 (rate=0%)
+PERF: core71: memory: ifetch_lat=160.65, load_lat=39855.73, loads=768, stores=2304
+PERF: core71: instrs=7496, cycles=3182852, IPC=0.002
+PERF: core71: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core72: scheduler: idle=100%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core72: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core72: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core72: branches: total=608, divergent=0 (rate=0%)
+PERF: core72: memory: ifetch_lat=161.78, load_lat=31145.25, loads=768, stores=2304
+PERF: core72: instrs=7496, cycles=3188264, IPC=0.002
+PERF: core72: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core73: scheduler: idle=100%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core73: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core73: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core73: branches: total=608, divergent=0 (rate=0%)
+PERF: core73: memory: ifetch_lat=162.90, load_lat=40680.90, loads=768, stores=2304
+PERF: core73: instrs=7496, cycles=3191532, IPC=0.002
+PERF: core73: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core74: scheduler: idle=100%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core74: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core74: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core74: branches: total=608, divergent=0 (rate=0%)
+PERF: core74: memory: ifetch_lat=160.71, load_lat=39830.92, loads=768, stores=2304
+PERF: core74: instrs=7496, cycles=3193756, IPC=0.002
+PERF: core74: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core75: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core75: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core75: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core75: branches: total=608, divergent=0 (rate=0%)
+PERF: core75: memory: ifetch_lat=158.25, load_lat=29305.70, loads=768, stores=2304
+PERF: core75: instrs=7496, cycles=3050800, IPC=0.002
+PERF: core75: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core76: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core76: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core76: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core76: branches: total=608, divergent=0 (rate=0%)
+PERF: core76: memory: ifetch_lat=160.15, load_lat=39926.05, loads=768, stores=2304
+PERF: core76: instrs=7496, cycles=3056264, IPC=0.002
+PERF: core76: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core77: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core77: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core77: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core77: branches: total=608, divergent=0 (rate=0%)
+PERF: core77: memory: ifetch_lat=162.91, load_lat=36193.29, loads=768, stores=2304
+PERF: core77: instrs=7496, cycles=3061984, IPC=0.002
+PERF: core77: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core78: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core78: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core78: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core78: branches: total=608, divergent=0 (rate=0%)
+PERF: core78: memory: ifetch_lat=158.71, load_lat=40176.08, loads=768, stores=2304
+PERF: core78: instrs=7496, cycles=3096808, IPC=0.002
+PERF: core78: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core79: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core79: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core79: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core79: branches: total=608, divergent=0 (rate=0%)
+PERF: core79: memory: ifetch_lat=160.63, load_lat=33320.08, loads=768, stores=2304
+PERF: core79: instrs=7496, cycles=3099540, IPC=0.002
+PERF: core79: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core80: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core80: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core80: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core80: branches: total=608, divergent=0 (rate=0%)
+PERF: core80: memory: ifetch_lat=158.41, load_lat=37626.58, loads=768, stores=2304
+PERF: core80: instrs=7496, cycles=3173280, IPC=0.002
+PERF: core80: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core81: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core81: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core81: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core81: branches: total=608, divergent=0 (rate=0%)
+PERF: core81: memory: ifetch_lat=163.11, load_lat=40389.95, loads=768, stores=2304
+PERF: core81: instrs=7496, cycles=3175548, IPC=0.002
+PERF: core81: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core82: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core82: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core82: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core82: branches: total=608, divergent=0 (rate=0%)
+PERF: core82: memory: ifetch_lat=161.90, load_lat=33236.73, loads=768, stores=2304
+PERF: core82: instrs=7496, cycles=3179216, IPC=0.002
+PERF: core82: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core83: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core83: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core83: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core83: branches: total=608, divergent=0 (rate=0%)
+PERF: core83: memory: ifetch_lat=163.09, load_lat=39856.78, loads=768, stores=2304
+PERF: core83: instrs=7496, cycles=3180428, IPC=0.002
+PERF: core83: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core84: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core84: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core84: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core84: branches: total=608, divergent=0 (rate=0%)
+PERF: core84: memory: ifetch_lat=159.62, load_lat=28887.78, loads=768, stores=2304
+PERF: core84: instrs=7496, cycles=3185020, IPC=0.002
+PERF: core84: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core85: scheduler: idle=100%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core85: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core85: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core85: branches: total=608, divergent=0 (rate=0%)
+PERF: core85: memory: ifetch_lat=162.82, load_lat=33351.73, loads=768, stores=2304
+PERF: core85: instrs=7496, cycles=3185300, IPC=0.002
+PERF: core85: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core86: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core86: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core86: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core86: branches: total=608, divergent=0 (rate=0%)
+PERF: core86: memory: ifetch_lat=159.59, load_lat=24847.14, loads=768, stores=2304
+PERF: core86: instrs=7496, cycles=3041164, IPC=0.002
+PERF: core86: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core87: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core87: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core87: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core87: branches: total=608, divergent=0 (rate=0%)
+PERF: core87: memory: ifetch_lat=164.14, load_lat=37873.39, loads=768, stores=2304
+PERF: core87: instrs=7496, cycles=3042548, IPC=0.002
+PERF: core87: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core88: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core88: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core88: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core88: branches: total=608, divergent=0 (rate=0%)
+PERF: core88: memory: ifetch_lat=165.60, load_lat=36688.08, loads=768, stores=2304
+PERF: core88: instrs=7496, cycles=3052604, IPC=0.002
+PERF: core88: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core89: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core89: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core89: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core89: branches: total=608, divergent=0 (rate=0%)
+PERF: core89: memory: ifetch_lat=166.70, load_lat=38133.32, loads=768, stores=2304
+PERF: core89: instrs=7496, cycles=3054784, IPC=0.002
+PERF: core89: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core90: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core90: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core90: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core90: branches: total=608, divergent=0 (rate=0%)
+PERF: core90: memory: ifetch_lat=156.43, load_lat=31301.62, loads=768, stores=2304
+PERF: core90: instrs=7496, cycles=3082268, IPC=0.002
+PERF: core90: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core91: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core91: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core91: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core91: branches: total=608, divergent=0 (rate=0%)
+PERF: core91: memory: ifetch_lat=159.79, load_lat=36306.75, loads=768, stores=2304
+PERF: core91: instrs=7496, cycles=3082804, IPC=0.002
+PERF: core91: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core92: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core92: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core92: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core92: branches: total=608, divergent=0 (rate=0%)
+PERF: core92: memory: ifetch_lat=159.95, load_lat=39784.36, loads=768, stores=2304
+PERF: core92: instrs=7496, cycles=3083932, IPC=0.002
+PERF: core92: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core93: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core93: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core93: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core93: branches: total=608, divergent=0 (rate=0%)
+PERF: core93: memory: ifetch_lat=160.47, load_lat=37460.30, loads=768, stores=2304
+PERF: core93: instrs=7496, cycles=3086156, IPC=0.002
+PERF: core93: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core94: scheduler: idle=104%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core94: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core94: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core94: branches: total=608, divergent=0 (rate=0%)
+PERF: core94: memory: ifetch_lat=159.76, load_lat=39853.91, loads=768, stores=2304
+PERF: core94: instrs=7496, cycles=3090892, IPC=0.002
+PERF: core94: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core95: scheduler: idle=100%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core95: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core95: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core95: branches: total=608, divergent=0 (rate=0%)
+PERF: core95: memory: ifetch_lat=158.15, load_lat=33658.80, loads=768, stores=2304
+PERF: core95: instrs=7496, cycles=3196416, IPC=0.002
+PERF: core95: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core96: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core96: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core96: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core96: branches: total=608, divergent=0 (rate=0%)
+PERF: core96: memory: ifetch_lat=167.73, load_lat=34065.52, loads=768, stores=2304
+PERF: core96: instrs=7496, cycles=3132776, IPC=0.002
+PERF: core96: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core97: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core97: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core97: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core97: branches: total=608, divergent=0 (rate=0%)
+PERF: core97: memory: ifetch_lat=164.09, load_lat=27000.75, loads=768, stores=2304
+PERF: core97: instrs=7496, cycles=3133028, IPC=0.002
+PERF: core97: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core98: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core98: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core98: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core98: branches: total=608, divergent=0 (rate=0%)
+PERF: core98: memory: ifetch_lat=165.19, load_lat=37558.73, loads=768, stores=2304
+PERF: core98: instrs=7496, cycles=3141268, IPC=0.002
+PERF: core98: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core99: scheduler: idle=106%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core99: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core99: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core99: branches: total=608, divergent=0 (rate=0%)
+PERF: core99: memory: ifetch_lat=161.51, load_lat=22411.40, loads=768, stores=2304
+PERF: core99: instrs=7496, cycles=3032360, IPC=0.002
+PERF: core99: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core100: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core100: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core100: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core100: branches: total=608, divergent=0 (rate=0%)
+PERF: core100: memory: ifetch_lat=160.56, load_lat=39840.78, loads=768, stores=2304
+PERF: core100: instrs=7496, cycles=3141484, IPC=0.002
+PERF: core100: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core101: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core101: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core101: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core101: branches: total=608, divergent=0 (rate=0%)
+PERF: core101: memory: ifetch_lat=160.45, load_lat=40584.57, loads=768, stores=2304
+PERF: core101: instrs=7496, cycles=3148652, IPC=0.002
+PERF: core101: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core102: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core102: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core102: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core102: branches: total=608, divergent=0 (rate=0%)
+PERF: core102: memory: ifetch_lat=159.90, load_lat=39833.43, loads=768, stores=2304
+PERF: core102: instrs=7496, cycles=3180320, IPC=0.002
+PERF: core102: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core103: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core103: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core103: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core103: branches: total=608, divergent=0 (rate=0%)
+PERF: core103: memory: ifetch_lat=158.38, load_lat=28904.42, loads=768, stores=2304
+PERF: core103: instrs=7496, cycles=3184948, IPC=0.002
+PERF: core103: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core104: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core104: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core104: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core104: branches: total=608, divergent=0 (rate=0%)
+PERF: core104: memory: ifetch_lat=158.24, load_lat=31189.88, loads=768, stores=2304
+PERF: core104: instrs=7496, cycles=3041420, IPC=0.002
+PERF: core104: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core105: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core105: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core105: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core105: branches: total=608, divergent=0 (rate=0%)
+PERF: core105: memory: ifetch_lat=164.44, load_lat=39926.81, loads=768, stores=2304
+PERF: core105: instrs=7496, cycles=3041756, IPC=0.002
+PERF: core105: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core106: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core106: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core106: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core106: branches: total=608, divergent=0 (rate=0%)
+PERF: core106: memory: ifetch_lat=163.23, load_lat=34149.40, loads=768, stores=2304
+PERF: core106: instrs=7496, cycles=3048820, IPC=0.002
+PERF: core106: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core107: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core107: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core107: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core107: branches: total=608, divergent=0 (rate=0%)
+PERF: core107: memory: ifetch_lat=166.51, load_lat=40588.73, loads=768, stores=2304
+PERF: core107: instrs=7496, cycles=3106056, IPC=0.002
+PERF: core107: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core108: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core108: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core108: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core108: branches: total=608, divergent=0 (rate=0%)
+PERF: core108: memory: ifetch_lat=161.10, load_lat=33549.92, loads=768, stores=2304
+PERF: core108: instrs=7496, cycles=3111968, IPC=0.002
+PERF: core108: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core109: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core109: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core109: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core109: branches: total=608, divergent=0 (rate=0%)
+PERF: core109: memory: ifetch_lat=170.09, load_lat=37556.25, loads=768, stores=2304
+PERF: core109: instrs=7496, cycles=3116220, IPC=0.002
+PERF: core109: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core110: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core110: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core110: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core110: branches: total=608, divergent=0 (rate=0%)
+PERF: core110: memory: ifetch_lat=166.83, load_lat=34649.25, loads=768, stores=2304
+PERF: core110: instrs=7496, cycles=3123312, IPC=0.002
+PERF: core110: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core111: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core111: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core111: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core111: branches: total=608, divergent=0 (rate=0%)
+PERF: core111: memory: ifetch_lat=165.28, load_lat=39906.03, loads=768, stores=2304
+PERF: core111: instrs=7496, cycles=3123584, IPC=0.002
+PERF: core111: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core112: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core112: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core112: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core112: branches: total=608, divergent=0 (rate=0%)
+PERF: core112: memory: ifetch_lat=163.50, load_lat=39852.57, loads=768, stores=2304
+PERF: core112: instrs=7496, cycles=3155816, IPC=0.002
+PERF: core112: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core113: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core113: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core113: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core113: branches: total=608, divergent=0 (rate=0%)
+PERF: core113: memory: ifetch_lat=166.22, load_lat=24878.05, loads=768, stores=2304
+PERF: core113: instrs=7496, cycles=3163528, IPC=0.002
+PERF: core113: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core114: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core114: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core114: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core114: branches: total=608, divergent=0 (rate=0%)
+PERF: core114: memory: ifetch_lat=161.17, load_lat=34256.91, loads=768, stores=2304
+PERF: core114: instrs=7496, cycles=3163828, IPC=0.002
+PERF: core114: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core115: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core115: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core115: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core115: branches: total=608, divergent=0 (rate=0%)
+PERF: core115: memory: ifetch_lat=166.61, load_lat=33342.77, loads=768, stores=2304
+PERF: core115: instrs=7496, cycles=3170344, IPC=0.002
+PERF: core115: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core116: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core116: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core116: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core116: branches: total=608, divergent=0 (rate=0%)
+PERF: core116: memory: ifetch_lat=165.42, load_lat=40075.08, loads=768, stores=2304
+PERF: core116: instrs=7496, cycles=3172092, IPC=0.002
+PERF: core116: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core117: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core117: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core117: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core117: branches: total=608, divergent=0 (rate=0%)
+PERF: core117: memory: ifetch_lat=162.12, load_lat=28916.11, loads=768, stores=2304
+PERF: core117: instrs=7496, cycles=3177832, IPC=0.002
+PERF: core117: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core118: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core118: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core118: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core118: branches: total=608, divergent=0 (rate=0%)
+PERF: core118: memory: ifetch_lat=163.20, load_lat=39828.24, loads=768, stores=2304
+PERF: core118: instrs=7496, cycles=3179032, IPC=0.002
+PERF: core118: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core119: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core119: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core119: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core119: branches: total=608, divergent=0 (rate=0%)
+PERF: core119: memory: ifetch_lat=155.53, load_lat=27026.45, loads=768, stores=2304
+PERF: core119: instrs=7496, cycles=3035672, IPC=0.002
+PERF: core119: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core120: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core120: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core120: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core120: branches: total=608, divergent=0 (rate=0%)
+PERF: core120: memory: ifetch_lat=161.98, load_lat=29060.75, loads=768, stores=2304
+PERF: core120: instrs=7496, cycles=3182664, IPC=0.002
+PERF: core120: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core121: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core121: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core121: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core121: branches: total=608, divergent=0 (rate=0%)
+PERF: core121: memory: ifetch_lat=160.50, load_lat=40088.21, loads=768, stores=2304
+PERF: core121: instrs=7496, cycles=3183040, IPC=0.002
+PERF: core121: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core122: scheduler: idle=100%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core122: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core122: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core122: branches: total=608, divergent=0 (rate=0%)
+PERF: core122: memory: ifetch_lat=160.77, load_lat=28897.33, loads=768, stores=2304
+PERF: core122: instrs=7496, cycles=3188400, IPC=0.002
+PERF: core122: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core123: scheduler: idle=100%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core123: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core123: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core123: branches: total=608, divergent=0 (rate=0%)
+PERF: core123: memory: ifetch_lat=159.53, load_lat=39830.08, loads=768, stores=2304
+PERF: core123: instrs=7496, cycles=3196356, IPC=0.002
+PERF: core123: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core124: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core124: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core124: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core124: branches: total=608, divergent=0 (rate=0%)
+PERF: core124: memory: ifetch_lat=158.33, load_lat=24995.42, loads=768, stores=2304
+PERF: core124: instrs=7496, cycles=3042384, IPC=0.002
+PERF: core124: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core125: scheduler: idle=105%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core125: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core125: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core125: branches: total=608, divergent=0 (rate=0%)
+PERF: core125: memory: ifetch_lat=158.92, load_lat=34277.78, loads=768, stores=2304
+PERF: core125: instrs=7496, cycles=3053848, IPC=0.002
+PERF: core125: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core126: scheduler: idle=102%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core126: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core126: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core126: branches: total=608, divergent=0 (rate=0%)
+PERF: core126: memory: ifetch_lat=165.71, load_lat=40587.41, loads=768, stores=2304
+PERF: core126: instrs=7496, cycles=3145016, IPC=0.002
+PERF: core126: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: core127: scheduler: idle=101%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: core127: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: core127: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: core127: branches: total=608, divergent=0 (rate=0%)
+PERF: core127: memory: ifetch_lat=164.19, load_lat=39831.40, loads=768, stores=2304
+PERF: core127: instrs=7496, cycles=3155916, IPC=0.002
+PERF: core127: tcu-fedp: tcu_uops=4096, array_util~=0%
+PERF: scheduler: idle=103%, occupancy=4.0 (100%), simt_util=32.0 (100%)
+PERF: stalls: fetch=0%, ibuf=0%, scrb=0%, opds=0%, alu=0%, lsu=0%, sfu=0%, fpu=0%, tcu=0%
+PERF: inst_mix: alu=29%, lsu=1%, sfu=14%, fpu=1%, tcu=55%
+PERF: branches: total=77824, divergent=0 (rate=0%)
+PERF: memory: ifetch_lat=159.18, load_lat=24458.45, loads=98304, stores=294912
+PERF: tcu-fedp: total_tcu_uops=524288, array_util~=0%
+PERF: instrs=959488, cycles=3196416, IPC=0.300
+PASSED!
