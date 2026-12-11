@@ -237,6 +237,10 @@ installed tree, `llvm-config --version --targets-built --build-mode
 `OFF`, `static`. The lib dir holds `libLLVM*.a` and no `libLLVM*.so`; the
 final lines of the script print those values after a rerun.
 
+A from-scratch rebuild on 2026-12-11 reported the same values
+(20.1.8, RISCV X86, Release, OFF, static, 109 `libLLVM*.a`), so this
+recipe is proven to reproduce.
+
 A device build that uses this clang reaches the x86_64 host's cycle count
 only after a clean rebuild of the device dirs; see the
 [128³ aarch64 run record](../evidence/g100-8x16-aarch64-sgemm-128-2026-12-11/run-record.md).
