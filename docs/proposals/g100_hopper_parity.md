@@ -539,18 +539,32 @@ port count. The three are not independent knobs: `L2_NUM_BANKS` comes from the
 request count, and `AMO_RS_SIZE` comes from `L2_NUM_BANKS`, not from the
 request count.
 
-Two more facts bound the lever. `VX_CFG_L2_NUM_REQS` has no default in the toml;
-it is an override only, listed under `[[param]]`. SimX supplies a value in
-`sim/simx/constants.h` (`NUM_SOCKETS × L1_MEM_PORTS`), and the RTL package never
-reads it: `VX_gpu_pkg.sv` computes `L2_NUM_REQS = L2_SOCKET_REQS + L2_GFX_REQS`
-itself. A `-D` sweep therefore changes the simulator, not the RTL. And the DXA
-reaches the L2 through `DXA_L2_GMEM_PORTS = MIN(NUM_DXA_CORES, L2_SOCKET_REQS)`
-behind one round-robin arbiter, so a wider L2 gives it no second port.
+The three knobs above matter to the simulator, and not to the RTL, because the
+two sides get their request count from different places.
 
-So the lever has three steps: fix the coupling so a port count initialises at
-all; add the DXA read port; widen the TCU feed buffer. No result can be claimed
-for the last two before the first lands, and the parity case in §9.6 will not
-run until it does.
+**Simulator side.** `VX_CFG_L2_NUM_REQS` has no default in the toml; it is an
+override only, listed under `[[param]]`. SimX gives it a value in
+`sim/simx/constants.h` (`NUM_SOCKETS × L1_MEM_PORTS`), and the simulator feeds it
+to the generated `VX_CFG_L2_NUM_BANKS` and `VX_CFG_AMO_RS_SIZE`, and to
+`kDxaMemPorts = min(VX_CFG_NUM_DXA_CORES, VX_CFG_L2_NUM_REQS)` in
+`sim/simx/dxa/dxa_core.cpp`. Experiments 3 and 4 set that override, and the
+simulator failed at initialisation. So a modelled port count needs a simulator
+fix first: derive the request count as the RTL does, or give the override one
+consistent value, instead of one number reaching the bank count, the AMO queue
+and the DXA ports at once.
+
+**RTL side.** The coupling above does not apply. `VX_gpu_pkg.sv` computes its own
+`L2_NUM_REQS`, and the DXA reaches the L2 through `DXA_L2_GMEM_PORTS =
+MIN(NUM_DXA_CORES, L2_SOCKET_REQS)` behind one round-robin arbiter, so a wider
+L2 gives it no second port. The memory side is separately capped at
+`VX_CFG_PLATFORM_MEMORY_NUM_BANKS`, which is 2. A second RTL port is therefore
+new logic plus a platform port decision, and no simulator config value gates it.
+
+So the lever has three steps, and only the third waits for the first: add the
+DXA read port in RTL; widen the TCU feed buffer; fix the simulator's request
+count so the model can express the same port count. The RTL work can start
+today. The parity case in §9.6 needs both sides, so it runs when the third step
+lands — not before.
 
 ### 9.4 Touch points
 
@@ -559,7 +573,7 @@ run until it does.
 | `sw/kernel/include/vx_dxa.h`, `vx_tensor.h` | Symmetric tile shapes; the descriptor pair is already fused (Phase 1) |
 | `hw/rtl/dxa/VX_dxa_setup.sv`, `VX_dxa_addr_gen.sv` | Validity rule for a symmetric pair; one walk, not two |
 | `hw/rtl/tcu/VX_tcu_abuf.sv`, `VX_tcu_bbuf.sv`, `VX_tcu_unit.sv` | The A and B buffers are separate modules already; the change is depth and a second fill port, tagged so A and B do not serialise |
-| `VX_config.toml`, `hw/rtl/VX_gpu_pkg.sv` | `VX_CFG_L2_NUM_BANKS` derives from the request count and `VX_CFG_AMO_RS_SIZE` from the bank count, so all three move together; the coupling is fixed here first (§9.3) |
+| `VX_config.toml`, `hw/rtl/VX_gpu_pkg.sv` | `VX_CFG_L2_NUM_BANKS` derives from the request count and `VX_CFG_AMO_RS_SIZE` from the bank count. That coupling is a SimX-side fix, so it does not change this file (§9.3) |
 | `hw/rtl/dxa/` read issue | `DXA_L2_GMEM_PORTS` is a `MIN()` behind one arbiter. A second read port is new logic here, not a larger L2 request count (§9.3) |
 | `sim/simx/tcu/`, `sim/simx/dxa/` | Same port count and buffer depth in the timing model, or the parity case is measuring the model, not the design |
 
@@ -603,7 +617,7 @@ suppliers rather than on each other:
 
 | # | Step | Why here | Gate to pass before the next |
 |---|------|----------|-------------------------------|
-| B1 | F7 operand delivery | Costs no IP, and it is the measured gap | Filed rerun with a stated FLOP/cycle delta. The symmetric-tile and FSM parts can land alone; the second-port part waits on the config-coupling fix (§9.3) |
+| B1 | F7 operand delivery | Costs no IP, and it is the measured gap | Filed rerun with a stated FLOP/cycle delta. The symmetric-tile and FSM parts can land alone; the RTL port can start at once, but its parity case waits on the SimX request-count fix (§9.3) |
 | B2 | F5 Path B: one DRAM-class channel | Makes the memory path real and makes B1's gain meaningful at scale | Controller bench passes; a stream rate is reported |
 | B3 | F6 PCIe/CXL host and D2D link | Every sellable part needs a host path; the D2D form also serves the PTA chiplet | Two-device model case passes with the fence bench |
 | B4 | F5 Path A: HBM3e | Needs the node, interposer and package that B2 buys time to select | Supplier IP, package and PDK evidence |
