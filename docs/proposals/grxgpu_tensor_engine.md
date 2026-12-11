@@ -364,7 +364,8 @@ the end of §8.2 are filed in
 [g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md).
 The other counts in this section have no filed log and are reported, not
 reproducible: the four historical rows of §8.1, the per-core table of §8.2,
-and the 1024² column of §8.4.
+and the 1024² column of §8.4. "Unfiled" means exactly that: no log under
+`docs/evidence/` holds the number, so it cannot be checked.
 
 One 128³ case does have a filed log on a second host architecture:
 [g100-8x16-aarch64-sgemm-128-2026-12-11](../evidence/g100-8x16-aarch64-sgemm-128-2026-12-11/run-record.md)
