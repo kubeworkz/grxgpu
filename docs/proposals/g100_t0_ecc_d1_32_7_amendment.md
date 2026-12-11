@@ -41,7 +41,7 @@ synthesis result; §5 records how to replace it.
 
 ## 2. Production baseline edits
 
-### B1 — ECC row (`g100_production_baseline.md:207`)
+### B1 — ECC row (`g100_production_baseline.md:210`)
 
 Before:
 
@@ -55,7 +55,7 @@ After:
 | ECC | SECDED 32+7 on the 32-bit LMEM and ICache slices and 64+8 on the DCache slice and XLEN=64 builds; **no RTL yet** (P10) | Production SRAM does not ship without it. The 256 KB test SRAM is bring-up storage and is outside this requirement. Closure work and the unsigned decisions are in the [ECC closure plan](g100_t0_ecc_closure_plan.md); the gate record is the [S0 decision signoff](../evidence/g100-t0-ecc-s0-2026-11-20/signoff.md). |
 ```
 
-### B2 — ECC paragraph (`g100_production_baseline.md:299-302`)
+### B2 — ECC paragraph (`g100_production_baseline.md:302-305`)
 
 Before:
 
@@ -77,7 +77,7 @@ After:
   distinguish a soft error from a logic bug.
 ```
 
-### B3 — Die row (`g100_production_baseline.md:211`)
+### B3 — Die row (`g100_production_baseline.md:214`)
 
 Before:
 
@@ -91,7 +91,7 @@ After:
 | Die | ~10.9 mm² with ECC, pads, clock tree, 256 KB test SRAM | 9.0 mm² + 0.3 ECC + 0.6 test SRAM + ~1 mm² overhead |
 ```
 
-### B4 — T0 summary (`g100_production_baseline.md:46`)
+### B4 — T0 summary (`g100_production_baseline.md:49`)
 
 Before:
 

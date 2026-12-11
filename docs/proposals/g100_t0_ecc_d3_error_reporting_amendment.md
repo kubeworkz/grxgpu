@@ -26,7 +26,7 @@ apply either first.
 
 ## 2. Production baseline edit
 
-### B1 — ECC paragraph (`g100_production_baseline.md:301`, phrase)
+### B1 — ECC paragraph (`g100_production_baseline.md:304`, phrase)
 
 The surrounding sentence is:
 

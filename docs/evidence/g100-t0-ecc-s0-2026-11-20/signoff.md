@@ -76,7 +76,7 @@ Each record is: chosen option, the pinned-RTL evidence behind it, the condition 
 
 **Cross-document caveat.** Accepting D3 replaces the fault model in the baseline ECC paragraph and two checklist items; per-request signalling stays a T0-B item, so only the reporting wording changes. The sites are:
 
-- Requirement text: `docs/proposals/g100_production_baseline.md:301` (ECC paragraph, "raises a fault the debug path can read"); `docs/grxgpu_g100_t0_tapeout_checklist.md:115-117` (uncorrectable-error item) and `:283-285` (bring-up step 6).
+- Requirement text: `docs/proposals/g100_production_baseline.md:304` (ECC paragraph, "raises a fault the debug path can read"); `docs/grxgpu_g100_t0_tapeout_checklist.md:115-117` (uncorrectable-error item) and `:283-285` (bring-up step 6).
 - Unaffected: the correctable-error path, counter item, codeword width and area estimates.
 - Ready-to-apply amendment: [D3 error-reporting baseline and checklist amendment](../../proposals/g100_t0_ecc_d3_error_reporting_amendment.md).
 
