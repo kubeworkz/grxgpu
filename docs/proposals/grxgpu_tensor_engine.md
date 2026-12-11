@@ -21,7 +21,8 @@ This design is the product of an extended microarchitectural study of the
 WGMMA (warpgroup matrix-multiply-accumulate) tensor path in SimX. Every
 optimization we tried — fused ALU setup-uops, double/triple buffering,
 dual-DXA cores, L2 parallel ports, tbuf victim caching, B-first issue
-reordering — converged on the same measured facts:
+reordering — was judged against the same profiling picture. Some rows below
+have no filed log; they are marked unfiled:
 
 | Metric | Value | Meaning |
 |--------|-------|---------|
