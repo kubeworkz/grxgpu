@@ -9,6 +9,9 @@ process, or a tapeout.
 [G100 product brief](../grxgpu_g100_product_brief.md),
 [G100 evidence manifest](../grxgpu_g100_evidence_manifest.md), and the G100 half
 of [the PTA host path](pta_chiplet_host_path.md).
+**Related:** [G100 / Hopper parity](g100_hopper_parity.md) — its F5 and F6
+are the plan that closes this baseline's open memory and host gaps (§7 rows
+P07 and P08).
 **What it answers:** the product brief's open action "reconcile G100
 tapeout-plan area/memory estimates and classify claims", and the tapeout plan's
 §7 questions where the answer is an engineering decision rather than a supplier
