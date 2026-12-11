@@ -381,11 +381,15 @@ jobs:
     # contention:
     #   360m — multi-hour categories (vm/regression/config1/config2/dxa, and
     #          cache since gen-10); 2h was never enough even at xlen=32.
+    #          perf_gate joins them: it is an all-rtlsim cell, and in the
+    #          2026-12-07 nightly (run 47897559659) it was cut at 185m with
+    #          its Run-cell step still running — the same cap-and-cancel that
+    #          run's 360m cells show at exactly 360m.
     #   240m — middle band (opencl/rvc/vulkan, plus synthesis, whose two yosys
     #          cases each run past an hour and leave a 180m cell no headroom for
     #          their model builds): gen-9 shards measured 31-143m at xlen=64.
     #   180m — everything else; modest raise over the old flat cap.
-    timeout-minutes: ${{ contains(fromJSON('["vm","regression","config1","config2","dxa","cache"]'), matrix.category) && 360 || contains(fromJSON('["opencl","rvc","vulkan","synthesis"]'), matrix.category) && 240 || 180 }}
+    timeout-minutes: ${{ contains(fromJSON('["vm","regression","config1","config2","dxa","cache","perf_gate"]'), matrix.category) && 360 || contains(fromJSON('["opencl","rvc","vulkan","synthesis"]'), matrix.category) && 240 || 180 }}
     # Per-command budget. A flat 3600s sat inside the suite's runtime
     # distribution: 23 cases hit it exactly while ten others passed between 30
     # and 60 minutes, and the slowest case that completes is 4858s
