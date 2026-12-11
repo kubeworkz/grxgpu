@@ -66,6 +66,12 @@ tool dir was populated by hand: `~/tools` holds `riscv32-gnu-toolchain`,
 `llvm-vortex`, `libc32` and `libcrt32`, so `ci/toolchain_install.sh` is not
 needed. A SimX-only build of this tree takes under 500 MB.
 
+Build `llvm-vortex` from the [aarch64 build record in
+building_toolchain §3](building_toolchain.md#aarch64-build-record-2026-12-11).
+That record gives the pinned commit `4c836512a6`, the static library
+build and the exact cmake line, so you do not have to work them out
+from the generic shared-library recipe.
+
 1. Carry the tree over as a tar. A Windows checkout has no rsync path to the
    host, and `build/` dirs plus `.git` only add size:
 
