@@ -8,8 +8,9 @@ behaviours that must keep working: a valid entry, and the record-mode write
 into a category that does not exist yet.
 
 They run against a temporary baseline directory, so the checked-in goldens are
-never written; the last test only reads them, through the same validated path,
-to catch a corrupted or half-written file reaching the repository.
+never written. The last two only read them, through the same validated path: one
+catches a corrupted or half-written file reaching the repository, the other
+catches a case whose run config no longer matches the goldens that record it.
 
 Run directly:  python3 -m pytest ci/test_perf_baseline.py -q
 """
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "ci"))
 
 import perf_baseline as pb  # noqa: E402
+import testcase as tc  # noqa: E402
 
 CASE = SimpleNamespace(category="cat", id="cat:case:rtlsim", app="app", args="",
                        configs="", shape={})
@@ -131,3 +133,32 @@ def test_checkout_baselines_load_and_are_well_formed():
                     continue
                 assert isinstance(record.get("cycles"), int), case_id
                 assert isinstance(record.get("instrs"), int), case_id
+
+
+def test_every_perf_gate_case_matches_its_golden_config_hash():
+    """A case whose run config changed must fail here, not in its cell.
+
+    The harness compares this hash before it runs anything, but only after the
+    cell has queued, built that config's model and started the app. A config
+    pin that lands without re-recorded goldens is visible from the YAML and the
+    JSON alone, so it belongs in the toolchain-free checks job.
+    """
+    stale = []
+    total = 0
+    for case in tc.load_all():
+        if case.check != "perf_gate":
+            continue
+        total += 1
+        try:
+            entry, _ = pb.golden(case, 32)
+        except pb.BaselineError as exc:
+            stale.append("{}: {}".format(case.id, exc))
+            continue
+        recorded, current = entry.get("config_hash"), pb.config_hash(case)
+        if recorded != current:
+            stale.append("{}: configs {!r} hash to {}, goldens were recorded "
+                         "for {}".format(case.id, case.configs, current, recorded))
+    assert not stale, (
+        "{}/{} perf_gate cases have stale goldens (config hash mismatch or no "
+        "entry):\n  {}\nre-record them with: pytest ci -m perf_gate "
+        "--update-baselines".format(len(stale), total, "\n  ".join(stale)))
