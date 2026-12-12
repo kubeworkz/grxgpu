@@ -1,23 +1,23 @@
 {
   "dxa:perf_gate-copy-mcast:rtlsim": {
     "32": {
-      "cycles": 3427,
-      "instrs": 960
+      "cycles": 3786,
+      "instrs": 1001
     },
     "app": "dxa_copy_mcast",
     "args": "",
-    "config_hash": "0aff16ac6b8499b4",
-    "configs": "-DVX_CFG_EXT_DXA_ENABLE"
+    "config_hash": "617cbdf7f5a2525a",
+    "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_ISSUE_WIDTH=4"
   },
   "dxa:perf_gate-copy:rtlsim": {
     "32": {
-      "cycles": 7973,
-      "instrs": 1792
+      "cycles": 7278,
+      "instrs": 1648
     },
     "app": "dxa_copy",
     "args": "-d1",
-    "config_hash": "a8969b0d9e6274aa",
-    "configs": "-DVX_CFG_EXT_DXA_ENABLE"
+    "config_hash": "86d7fcc194c6d6ba",
+    "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_ISSUE_WIDTH=4"
   },
   "dxa:perf_gate-sgemm2-dxa-mcast:rtlsim": {
     "32": {
@@ -31,23 +31,23 @@
   },
   "dxa:perf_gate-sgemm2-dxa:rtlsim": {
     "32": {
-      "cycles": 15099629,
-      "instrs": 5017616
+      "cycles": 5035138,
+      "instrs": 5017664
     },
     "app": "sgemm2_dxa",
     "args": "-n128 -t4 -m1",
-    "config_hash": "6ecc4250697854b7",
-    "configs": "-DVX_CFG_EXT_DXA_ENABLE"
+    "config_hash": "1065a544da4bd934",
+    "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_ISSUE_WIDTH=4"
   },
   "dxa:perf_gate-wgmma-dxa-mcast:rtlsim": {
     "32": {
-      "cycles": 429941,
-      "instrs": 234560
+      "cycles": 252171,
+      "instrs": 233216
     },
     "app": "sgemm_tcu_wg_dxa_mcast",
     "args": "-m 128 -n 128 -k 64",
-    "config_hash": "fbbe1742e9b0ebd7",
-    "configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE"
+    "config_hash": "feb3b18b35dfad67",
+    "configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_ISSUE_WIDTH=4"
   },
   "dxa:perf_gate-wgmma-dxa:rtlsim": {
     "32": {
