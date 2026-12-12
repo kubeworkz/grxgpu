@@ -84,7 +84,8 @@ module VX_socket import VX_gpu_pkg::*;
     VX_kmu_arb #(
         .NUM_INPUTS (1),
         .NUM_OUTPUTS (`VX_CFG_SOCKET_SIZE),
-        .OUT_BUF    ((`VX_CFG_SOCKET_SIZE > 1) ? 3 : 0)
+        .OUT_BUF    ((`VX_CFG_SOCKET_SIZE > 1) ? 3 : 0),
+        .GROUPED    (1)
     ) kmu_arb (
         .clk        (clk),
         .reset      (reset),

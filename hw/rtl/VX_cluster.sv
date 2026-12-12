@@ -101,7 +101,8 @@ module VX_cluster import VX_gpu_pkg::*;
     VX_kmu_arb #(
         .NUM_INPUTS (1),
         .NUM_OUTPUTS (NUM_SOCKETS),
-        .OUT_BUF    ((NUM_SOCKETS > 1) ? 3 : 0)
+        .OUT_BUF    ((NUM_SOCKETS > 1) ? 3 : 0),
+        .GROUPED    (1)
     ) kmu_arb (
         .clk        (clk),
         .reset      (reset),

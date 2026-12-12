@@ -459,7 +459,12 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; (
                 `endif
                     s_is_multicast      <= ($countones(req_data.cta_mask) > 1);
                     s_cta_mask          <= req_data.cta_mask;
-                    s_smem_stride       <= desc_data.smem_stride;
+                    // Multicast resolves each receiver at issuer_base + r x smem_stride,
+                    // while CTA slots are spaced by the MEM_BLOCK_SIZE-aligned LMEM
+                    // pitch. Round the descriptor's stride the same way, as the SimX
+                    // model does, so the replay hits every receiver's own block.
+                    s_smem_stride       <= (desc_data.smem_stride + (`VX_CFG_MEM_BLOCK_SIZE - 1))
+                                         & ~(`VX_CFG_MEM_BLOCK_SIZE - 1);
                     s_initial_smem_base <= req_data.smem_addr;
                     s_cfill             <= desc_data.cfill;
                     s_dest_kmajor       <= dec_dest_kmajor;

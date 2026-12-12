@@ -21,13 +21,13 @@
   },
   "dxa:perf_gate-sgemm2-dxa-mcast:rtlsim": {
     "32": {
-      "cycles": 14328271,
-      "instrs": 4961296
+      "cycles": 3708910,
+      "instrs": 4953152
     },
     "app": "sgemm2_dxa_mcast",
     "args": "-n128",
-    "config_hash": "488706d82f692ee4",
-    "configs": "-DVX_CFG_EXT_DXA_ENABLE"
+    "config_hash": "6e5225ca54dad545",
+    "configs": "-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_ISSUE_WIDTH=4"
   },
   "dxa:perf_gate-sgemm2-dxa:rtlsim": {
     "32": {
