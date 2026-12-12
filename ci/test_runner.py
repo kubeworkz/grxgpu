@@ -21,6 +21,7 @@ so any delta is functional divergence) and cycles must agree within the case's
 import os
 import re
 import sys
+import time
 
 import pytest
 
@@ -136,7 +137,25 @@ def _perf_gate(case, xlen, update, command_timeout=None):
             case.id, 1 - ratio, ref["cycles"], cycles)
 
 
-def test_case(case, sim_build, request):
+def _utc(stamp):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stamp))
+
+
+def _elapsed(seconds):
+    minutes, secs = divmod(int(round(seconds)), 60)
+    hours, minutes = divmod(minutes, 60)
+    return "{}h{:02d}m{:02d}s".format(hours, minutes, secs) if hours \
+        else "{}m{:02d}s".format(minutes, secs)
+
+
+# Capture is disabled for these lines: a perf_gate case can run for hours, and
+# its start must be visible in the log while it waits, not only if it fails.
+def _stamp(capsys, message):
+    with capsys.disabled():
+        print(message, flush=True)
+
+
+def test_case(case, sim_build, request, capsys):
     xlen = int(os.environ.get("VX_XLEN", "32"))
     command_timeout = request.config.getoption("--command-timeout")
     if command_timeout <= 0:
@@ -145,8 +164,15 @@ def test_case(case, sim_build, request):
         _model_parity(case, xlen, command_timeout)
         return
     if case.check == "perf_gate":
-        _perf_gate(case, xlen, request.config.getoption("--update-baselines"),
-                   command_timeout)
+        started = time.time()
+        _stamp(capsys, "PERF-GATE: {} start {}".format(case.id, _utc(started)))
+        try:
+            _perf_gate(case, xlen, request.config.getoption("--update-baselines"),
+                       command_timeout)
+        finally:
+            ended = time.time()
+            _stamp(capsys, "PERF-GATE: {} end {} elapsed {}".format(
+                case.id, _utc(ended), _elapsed(ended - started)))
         return
     argv, env = case.run_command(xlen)
     try:
