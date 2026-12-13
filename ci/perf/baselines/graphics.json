@@ -31,12 +31,12 @@
   },
   "graphics:perf_gate-tex:rtlsim": {
     "32": {
-      "cycles": 163549,
-      "instrs": 54288
+      "cycles": 36202,
+      "instrs": 48192
     },
     "app": "gfx_tex",
     "args": "-i toad.png -r toad_ref_f0.png -f 0 -g 0",
-    "config_hash": "20d08baf395a8a11",
-    "configs": "-DVX_CFG_EXT_TEX_ENABLE"
+    "config_hash": "3521fc35d86573e5",
+    "configs": "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_ISSUE_WIDTH=4"
   }
 }
