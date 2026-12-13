@@ -11,13 +11,13 @@
   },
   "perf_gate:raycast:rtlsim": {
     "32": {
-      "cycles": 1545949,
-      "instrs": 259228
+      "cycles": 566226,
+      "instrs": 259276
     },
     "app": "raycast",
     "args": "",
-    "config_hash": "15eb28c59eb41696",
-    "configs": ""
+    "config_hash": "3fa1f1007d1ab3d6",
+    "configs": "-DVX_CFG_ISSUE_WIDTH=4"
   },
   "perf_gate:sgemm-mc:rtlsim": {
     "32": {
