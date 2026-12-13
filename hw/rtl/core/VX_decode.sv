@@ -784,6 +784,14 @@ module VX_decode import
                     `USED_IREG (rs1);   // pos_mask (cov_mask + quad origin) | (face<<31)
                     `USED_IREG (rs2);   // color/depth window slot base (value)
                 end
+                3'h3: begin // vx_om_export: R4-type, rd=x0 (posted), rs1=aperture address, rs2=colour, rs3=depth
+                    ex_type = EX_SFU;
+                    op_type = INST_OP_BITS'(INST_SFU_OM);
+                    op_args.om.is_direct = 1'b1;
+                    `USED_IREG (rs1);   // aperture address
+                    `USED_IREG (rs2);   // colour
+                    `USED_IREG (rs3);   // depth
+                end
             `endif
             `ifdef EXT_GFX_ANY_ENABLE
                 3'h4: begin // GETWS: GP windowed read; warp-dimension index (slot) from rs1 (frag record)

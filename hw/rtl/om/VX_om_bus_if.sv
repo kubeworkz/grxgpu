@@ -26,6 +26,13 @@ interface VX_om_bus_if import VX_gpu_pkg::*, VX_om_pkg::*; #(
         om_color_t [NUM_LANES-1:0]                  color;
         logic [NUM_LANES-1:0][`VX_OM_DEPTH_BITS-1:0] depth;
         logic [NUM_LANES-1:0]                   face;
+        // Aperture export (vx_om_export): one request comes wholly from the OM
+        // aperture, so the mode is a property of the request. Each lane carries
+        // the raw address the shader stored to, and the OM core decodes
+        // x/y/face from it with the aperture DCRs; pos_x/pos_y/face are then
+        // unused.
+        logic                                   from_aperture;
+        logic [NUM_LANES-1:0][31:0]             aperture_off;
     } req_data_t;
 
     logic       req_valid;

@@ -855,8 +855,13 @@ package VX_gpu_pkg;
 `endif
 
 `ifdef VX_CFG_EXT_OM_ENABLE
+    // OM op args. vx_om4 (funct3=2) leaves is_direct clear and reads its payload
+    // from the graphics window. vx_om_export (funct3=3) sets it: the fragment is
+    // exported by a store to the OM aperture, so the address rides rs1, colour
+    // rs2 and depth rs3.
     typedef struct packed {
-        logic [INST_ARGS_BITS-1:0] __padding;
+        logic [INST_ARGS_BITS-2:0] __padding;
+        logic                      is_direct;
     } om_args_t;
     `PACKAGE_ASSERT($bits(om_args_t) == INST_ARGS_BITS)
 `endif

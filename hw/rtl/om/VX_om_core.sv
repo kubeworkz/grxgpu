@@ -226,6 +226,25 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
 
     ///////////////////////////////////////////////////////////////////////////
 
+    // ── aperture export decode (vx_om_export) ─────────────────────────────
+    // A lane that came from the aperture carries the raw shader address instead
+    // of a pixel: strip the base, drop the record shift, then slice x / y / face
+    // with the aperture DCRs. Lanes from vx_om4 pass their pos/face through.
+    wire [NUM_LANES-1:0][`VX_OM_DIM_BITS-1:0] bus_pos_x, bus_pos_y;
+    wire [NUM_LANES-1:0]                      bus_face;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_aperture
+        wire [31:0] ap_off = om_bus_if.req_data.aperture_off[i] - 32'(`VX_MEM_OM_BASE_ADDR);
+        wire [31:0] rec    = ap_off >> om_dcrs.aperture_record_shift;
+        wire [31:0] xmask  = (32'd1 << om_dcrs.aperture_xbits) - 32'd1;
+        wire [31:0] ymask  = (32'd1 << om_dcrs.aperture_ybits) - 32'd1;
+        wire [31:0] ax     = rec & xmask;
+        wire [31:0] ay     = (rec >> om_dcrs.aperture_xbits) & ymask;
+        wire [31:0] art    = rec >> (om_dcrs.aperture_xbits + om_dcrs.aperture_ybits);
+        assign bus_pos_x[i] = om_bus_if.req_data.from_aperture ? `VX_OM_DIM_BITS'(ax) : om_bus_if.req_data.pos_x[i];
+        assign bus_pos_y[i] = om_bus_if.req_data.from_aperture ? `VX_OM_DIM_BITS'(ay) : om_bus_if.req_data.pos_y[i];
+        assign bus_face[i]  = om_bus_if.req_data.from_aperture ? art[0]              : om_bus_if.req_data.face[i];
+    end
+
     wire [NUM_LANES-1:0][`VX_OM_DIM_BITS-1:0] mem_rsp_pos_x, mem_rsp_pos_y;
     wire [UUID_WIDTH-1:0] mem_rsp_uuid;
     `UNUSED_VAR (mem_rsp_uuid)
@@ -243,7 +262,7 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
 
     wire pending_reads_full;
 
-    assign def_mem_req_tag = {om_bus_if.req_data.uuid, om_bus_if.req_data.pos_x, om_bus_if.req_data.pos_y, om_bus_if.req_data.color, om_bus_if.req_data.depth, om_bus_if.req_data.face};
+    assign def_mem_req_tag = {om_bus_if.req_data.uuid, bus_pos_x, bus_pos_y, om_bus_if.req_data.color, om_bus_if.req_data.depth, bus_face};
     assign {mem_rsp_uuid, mem_rsp_pos_x, mem_rsp_pos_y, blend_src_color, ds_depth_ref, ds_face} = mem_rsp_tag;
 
     assign ds_tag_in = {mem_rsp_pos_x, mem_rsp_pos_y, mem_rsp_mask, ds_face, blend_src_color, mem_rsp_uuid};
@@ -290,8 +309,8 @@ module VX_om_core import VX_gpu_pkg::*; import VX_om_pkg::*; #(
     assign mem_req_c_mask   = write_bypass ? color_bypass_mask : (blend_valid_out ? blend_write_mask : (ds_valid_out ? ds_color_write_mask : blend_read_mask));
     assign mem_req_rw       = ds_blend_write_any || write_bypass;
     assign mem_req_face     = ds_write_face;
-    assign mem_req_pos_x    = ds_valid_out ? ds_write_pos_x : (blend_valid_out ? blend_write_pos_x : om_bus_if.req_data.pos_x);
-    assign mem_req_pos_y    = ds_valid_out ? ds_write_pos_y : (blend_valid_out ? blend_write_pos_y : om_bus_if.req_data.pos_y);
+    assign mem_req_pos_x    = ds_valid_out ? ds_write_pos_x : (blend_valid_out ? blend_write_pos_x : bus_pos_x);
+    assign mem_req_pos_y    = ds_valid_out ? ds_write_pos_y : (blend_valid_out ? blend_write_pos_y : bus_pos_y);
     assign mem_req_color    = blend_enable ? blend_color_out : (ds_enable ? ds_write_color : om_bus_if.req_data.color);
     assign mem_req_depth    = ds_depth_out;
     assign mem_req_stencil  = ds_stencil_out;

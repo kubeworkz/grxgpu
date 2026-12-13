@@ -66,6 +66,13 @@ typedef struct packed {
     om_color_t                          blend_const;
 
     logic [OM_LOGIC_OP_BITS-1:0]        logic_op;
+
+    // Fragment-export aperture geometry (VX_MEM_OM_BASE_ADDR): the shader
+    // address carries the record index shifted by record_shift, with x in the
+    // low xbits and y in the next ybits; the remaining high bits are {rt, face}.
+    logic [5:0]                         aperture_xbits;
+    logic [5:0]                         aperture_ybits;
+    logic [3:0]                         aperture_record_shift;
 } om_dcrs_t;
 
 typedef struct packed {

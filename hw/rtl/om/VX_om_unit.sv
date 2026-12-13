@@ -60,6 +60,10 @@ module VX_om_unit import VX_gpu_pkg::*, VX_om_pkg::*; #(
 
     wire [SLOT_BITS-1:0] in_slot = execute_if.data.rs2_data[0][SLOT_BITS-1:0];
 
+    // vx_om_export (funct3=3) ships a whole fragment per lane instead of a quad
+    // through the window, so the 4-sub-pixel sequencer below is bypassed.
+    wire is_direct = execute_if.data.op_args.om.is_direct;
+
     // ── per-lane descriptor decode (rs1) ──────────────────────────────────
     wire [NUM_LANES-1:0] act = execute_if.data.header.tmask[in_tbase +: NUM_LANES];
     wire [NUM_LANES-1:0][3:0]         cov;
@@ -106,6 +110,32 @@ module VX_om_unit import VX_gpu_pkg::*, VX_om_pkg::*; #(
     end
     wire frag_any = |fcov;
 
+    // ── aperture direct payload (vx_om_export) ────────────────────────────
+    // rs1 = aperture address, rs2 = colour, rs3 = depth; one fragment per lane.
+    wire [NUM_LANES-1:0][31:0] d_addr, d_color, d_depth;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_direct
+        assign d_addr[i]  = execute_if.data.rs1_data[i][31:0];
+        assign d_color[i] = execute_if.data.rs2_data[i][31:0];
+        assign d_depth[i] = execute_if.data.rs3_data[i][31:0];
+    end
+
+    // Request payload, selected by the op: window quad sub-pixel or aperture lane.
+    wire [NUM_LANES-1:0]                        b_mask;
+    wire [NUM_LANES-1:0][`VX_OM_DIM_BITS-1:0]   b_pos_x, b_pos_y;
+    wire [NUM_LANES-1:0][31:0]                  b_color;
+    wire [NUM_LANES-1:0][`VX_OM_DEPTH_BITS-1:0] b_depth;
+    wire [NUM_LANES-1:0]                        b_face;
+    wire [NUM_LANES-1:0][31:0]                  b_ap_off;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_payload
+        assign b_mask[i]    = is_direct ? act[i]     : fcov[i];
+        assign b_pos_x[i]   = is_direct ? '0         : fpos_x[i];
+        assign b_pos_y[i]   = is_direct ? '0         : fpos_y[i];
+        assign b_color[i]   = is_direct ? d_color[i] : fcolor[i];
+        assign b_depth[i]   = is_direct ? `VX_OM_DEPTH_BITS'(d_depth[i]) : fdepth[i];
+        assign b_face[i]    = is_direct ? 1'b0       : face[i];
+        assign b_ap_off[i]  = is_direct ? d_addr[i]  : 32'b0;
+    end
+
     // Push the current covered sub-pixel into the OM-bus request buffer (skipped
     // for free when empty, or when sub-pixel 3 is already buffered and we are
     // only waiting to retire). The elastic buffer (SIZE 2, OUT_REG 2) registers
@@ -113,10 +143,11 @@ module VX_om_unit import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // sequencer just feeds it one sub-pixel at a time.
     // A covered sub-pixel needs its window payload; an uncovered one carries no
     // window data and is skipped without waiting for the read.
-    wire push = execute_if.valid && ~last_sent && frag_any && primed;
+    wire push = execute_if.valid && ~last_sent
+             && (is_direct ? 1'b1 : (frag_any && primed));
     wire buf_ready;
     VX_elastic_buffer #(
-        .DATAW   (UUID_WIDTH + NUM_LANES * (1 + 2 * `VX_OM_DIM_BITS + 32 + `VX_OM_DEPTH_BITS + 1)),
+        .DATAW   (UUID_WIDTH + NUM_LANES * (1 + 2 * `VX_OM_DIM_BITS + 32 + `VX_OM_DEPTH_BITS + 1) + 1 + NUM_LANES * 32),
         .SIZE    (2),
         .OUT_REG (2)
     ) req_buf (
@@ -124,18 +155,21 @@ module VX_om_unit import VX_gpu_pkg::*, VX_om_pkg::*; #(
         .reset     (reset),
         .valid_in  (push),
         .ready_in  (buf_ready),
-        .data_in   ({execute_if.data.header.uuid, fcov, fpos_x, fpos_y, fcolor, fdepth, face}),
+        .data_in   ({execute_if.data.header.uuid, b_mask, b_pos_x, b_pos_y, b_color, b_depth, b_face, is_direct, b_ap_off}),
         .data_out  ({om_bus_if.req_data.uuid, om_bus_if.req_data.mask,
                      om_bus_if.req_data.pos_x, om_bus_if.req_data.pos_y,
-                     om_bus_if.req_data.color, om_bus_if.req_data.depth, om_bus_if.req_data.face}),
+                     om_bus_if.req_data.color, om_bus_if.req_data.depth, om_bus_if.req_data.face,
+                     om_bus_if.req_data.from_aperture, om_bus_if.req_data.aperture_off}),
         .valid_out (om_bus_if.req_valid),
         .ready_out (om_bus_if.req_ready)
     );
 
     // Current sub-pixel handled this cycle: an empty one is skipped for free; a
     // covered one needs the request buffer to accept it.
-    assign frag_handled = execute_if.valid && ~last_sent && (~frag_any || (push && buf_ready));
-    wire is_last = (q_frag == 2'd3);
+    assign frag_handled = is_direct
+                        ? (execute_if.valid && push && buf_ready)
+                        : (execute_if.valid && ~last_sent && (~frag_any || (push && buf_ready)));
+    wire is_last = is_direct ? 1'b1 : (q_frag == 2'd3);
 
     // Retire once sub-pixel 3 is handled; no return data (rd=x0).
     sfu_result_t rsp_data_in;
