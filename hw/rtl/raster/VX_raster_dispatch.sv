@@ -142,12 +142,18 @@ module VX_raster_dispatch import VX_gpu_pkg::*, VX_raster_pkg::*, VX_gfx_window_
 
     assign raster_bus_if.req_ready = (state == S_IDLE);
 
-    // ── per-lane record image: [0]=pos_mask (pos_y|pos_x|cov), [1]=pid ──
-    // P2: the FS recomputes per-corner edge values from the primitive edges +
-    // the quad origin (in pos_mask), so no bcoords are seeded.
+    // ── per-lane record image: [0]=fragment pos, [1]=pid ──
+    // The raster engine emits one stamp per pixel of a quad, and the stamp
+    // carries the quad's 4-corner coverage mask. The shader ABI reads the
+    // fragment with vx_frag_load, i.e. frag_payload_t {x[15:0]|y[30:16]|
+    // covered[31], pid}, so re-encode the stamp here: the corner is the pixel's
+    // position inside its quad and picks that corner's bit out of the mask. The
+    // FS therefore never sees the quad encoding.
     wire [NUM_LANES-1:0][PAYLOAD_WORDS-1:0][31:0] lane_payload;
     for (genvar l = 0; l < NUM_LANES; ++l) begin : g_lp
-        assign lane_payload[l][0] = {wave_r[l].pos_y, wave_r[l].pos_x, wave_r[l].mask};
+        wire [1:0] corner = {wave_r[l].pos_y[0], wave_r[l].pos_x[0]};
+        assign lane_payload[l][0] = {wave_r[l].mask[corner], 1'b0, wave_r[l].pos_y,
+                                     2'b0, wave_r[l].pos_x};
         assign lane_payload[l][1] = 32'(wave_r[l].pid);
     end
 
