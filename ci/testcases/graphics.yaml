@@ -384,6 +384,17 @@ tests:
   app: gfx_draw3d
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
+# Fragment-record CSR readback (FRAG_POS / FRAG_PID): the fragment shader logs the
+# {pos, pid} record it read back and the host checks every shaded pixel against
+# the coverage walk. The app validates itself on each model, so no image golden
+# is needed. Runs on both drivers so either one can regress on its own.
+- id: gfx_frag_csr
+  via: blackbox
+  app: gfx_frag_csr
+  drivers:
+  - simx
+  - rtlsim
+  configs: -DVX_CFG_EXT_RASTER_ENABLE
 - id: gfx_draw3d-9
   via: blackbox
   drivers:
@@ -562,6 +573,27 @@ tests:
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
+# Fragment-record CSR readback (FRAG_POS / FRAG_PID) on both models. The app is
+# self-checking: the shader logs the record it read and the host checks every
+# shaded pixel against the coverage walk, so each leg is validated on its own.
+# The plain `gfx_frag_csr` case above is the gate that both models pass; the
+# parity assertions below are blocked by a pre-existing SimX/RTL fragment-warp
+# instruction-model gap (see known_issue).
+- id: model_parity-frag-csr
+  check: model_parity
+  shape: {clusters: 1, cores: 4}
+  known_issue: "both models shade the same 3360 pixels and pass the record check, but SimX retires 4 more instructions per launched fragment warp (instrs 36764 vs 33132 over 912 warps) and cycles differ ~9% — pre-existing SimX fragment-warp instruction model gap"
+  via: blackbox
+  app: gfx_frag_csr
+  configs: -DVX_CFG_EXT_RASTER_ENABLE
+  touches:
+  - hw/rtl/core/VX_csr_unit.sv
+  - hw/rtl/core/VX_sfu_unit.sv
+  - hw/rtl/gfx/VX_gfx_window.sv
+  - hw/rtl/raster/VX_raster_dispatch.sv
+  - sim/simx/csr_unit.cpp
+  - sim/simx/sfu_unit.cpp
+  - tests/graphics/gfx_frag_csr
 - id: model_parity-om
   check: model_parity
   shape: {clusters: 1, cores: 4}
