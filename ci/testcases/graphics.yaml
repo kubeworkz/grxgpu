@@ -632,14 +632,11 @@ tests:
 - id: model_parity-draw3d
   check: model_parity
   shape: {clusters: 1, cores: 4}
-  # Both drivers render box.cgltrace correctly, and the retired-instruction count
-  # now agrees exactly on draw 0 (102072 on both models). Over the trace's two
-  # draw calls SimX still retires 16 more instructions than RTL (simx 203296 vs
-  # rtlsim 203280, cycles 2.13% apart), all of it in draw 1. The residue is the
-  # size of four 4-instruction CTA prologues (one per warp slot), so the second
-  # draw's launch path is the place to look; the cause is not yet confirmed.
-  # Not a functional error.
-  known_issue: "SimX retires 16 more instructions than RTL over the trace's two draw calls (simx 203296 vs rtlsim 203280, draw 0 matches exactly, cycles 2.13% apart); execution passes, image matches the baseline"
+  # Both drivers render box.cgltrace correctly and retire the same instruction
+  # count (203280 over the trace's two draw calls). The second draw re-enters the
+  # fragment shader at its dispatch window instead of re-running the 4-instruction
+  # CTA prologue: the RTL's warp_init_mask_r and warp_pcs survive a kernel launch,
+  # because a raster launch always carries ctx_id 0.
   via: blackbox
   app: gfx_draw3d
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png

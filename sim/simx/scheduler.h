@@ -274,8 +274,17 @@ private:
   // warp_init_mask_r. A warp slot that already ran __vx_cta_entry for this
   // program image re-enters at the per-CTA dispatch window (PC-20) instead of
   // re-running the prologue. Cleared when the launch PC (the image base)
-  // changes, the SimX analogue of the RTL ctx_id change.
+  // changes, the SimX analogue of the RTL ctx_id change. The RTL clears the
+  // mask only on a ctx_id change, and a raster launch always carries ctx_id 0,
+  // so the mask survives a kernel launch here too.
   std::vector<bool>   fwd_init_mask_;
+  // Per-wid re-entry PC (the dispatch window), the SimX analogue of the RTL's
+  // warp_pcs[wid] - 20. It has to outlive the launch reset that clears the
+  // warp PCs, so it is carried separately.
+  std::vector<Word>   fwd_reentry_pc_;
+  // Per-wid: the slot has already carried a wave in THIS launch, so its own
+  // warp PC is live (a reused slot within a draw) rather than reset-cleared.
+  std::vector<bool>   fwd_slot_used_;
   Word                fwd_init_pc_          = 0;
   bool                fwd_init_pc_valid_    = false;
 #endif

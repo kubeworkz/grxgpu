@@ -87,12 +87,22 @@ Scheduler::Scheduler(const SimContext& ctx, const char* name, Core* core)
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   fwd_is_fragment_.assign(VX_CFG_NUM_WARPS, false);
   fwd_init_mask_.assign(VX_CFG_NUM_WARPS, false);
+  fwd_reentry_pc_.assign(VX_CFG_NUM_WARPS, 0);
+  fwd_slot_used_.assign(VX_CFG_NUM_WARPS, false);
 #endif
 }
 
 Scheduler::~Scheduler() {}
 
 void Scheduler::on_reset() {
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  // Carry each initialized fragment slot's re-entry point across the reset:
+  // the RTL keeps warp_init_mask_r and warp_pcs over a kernel launch, so the
+  // next launch's waves re-enter at their dispatch window, not the prologue.
+  for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w)
+    if (fwd_init_mask_.at(w))
+      fwd_reentry_pc_.at(w) = warps_.at(w).PC - 20;
+#endif
   for (auto& warp : warps_) {
     warp.reset();
   }
@@ -114,8 +124,8 @@ void Scheduler::on_reset() {
   std::queue<FwdWave> empty;
   std::swap(fwd_waves_, empty);
   std::fill(fwd_is_fragment_.begin(), fwd_is_fragment_.end(), false);
-  std::fill(fwd_init_mask_.begin(), fwd_init_mask_.end(), false);
-  fwd_init_pc_valid_ = false;
+  std::fill(fwd_slot_used_.begin(), fwd_slot_used_.end(), false);
+  // fwd_init_mask_ and fwd_reentry_pc_ are launch-transcendent (see above).
 #endif
 
   // cta_dispatcher_ and barrier_unit_ are SimObjects — SimPlatform calls
@@ -508,6 +518,17 @@ void Scheduler::fwd_try_inject() {
     cta_warp_record_t rec;  // ThreadMask member needs sizing; assigned below
     rec.do_init  = !fwd_init_mask_.at(uint32_t(wid));
     rec.PC       = startup_pc;                                         // image base (__vx_cta_entry)
+    if (!rec.do_init) {
+      // A reused slot rewinds from its own retired PC (activate_warp does
+      // warp.PC - 20), but the launch reset zeroed that PC for a slot carried
+      // over from an earlier launch; that one re-enters at the dispatch window
+      // captured at reset, exactly as the RTL's warp_pcs[wid] does.
+      const uint32_t w = uint32_t(wid);
+      Word rewind_to = fwd_slot_used_.at(w) ? warps_.at(w).PC - 20
+                                            : fwd_reentry_pc_.at(w);
+      warps_.at(w).PC = rewind_to + 20;
+    }
+    fwd_slot_used_.at(uint32_t(wid)) = true;
     rec.entry    = fwd_frag_entry_;                                    // FS function entry (CTA_ENTRY)
     rec.mscratch = fwd_frag_param_;                                    // FS args pointer
     rec.param    = fwd_frag_param_;
