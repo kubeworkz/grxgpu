@@ -270,6 +270,14 @@ private:
   uint32_t            fwd_reqs_outstanding_ = 0;
   std::queue<FwdWave> fwd_waves_;
   std::vector<bool>   fwd_is_fragment_;     // per-wid: this warp is an injected fragment wave
+  // Per-wid "CTA prologue already run" state, mirror of the RTL's shared
+  // warp_init_mask_r. A warp slot that already ran __vx_cta_entry for this
+  // program image re-enters at the per-CTA dispatch window (PC-20) instead of
+  // re-running the prologue. Cleared when the launch PC (the image base)
+  // changes, the SimX analogue of the RTL ctx_id change.
+  std::vector<bool>   fwd_init_mask_;
+  Word                fwd_init_pc_          = 0;
+  bool                fwd_init_pc_valid_    = false;
 #endif
 
   friend class SimObject<Scheduler>;

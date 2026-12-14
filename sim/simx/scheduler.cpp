@@ -86,6 +86,7 @@ Scheduler::Scheduler(const SimContext& ctx, const char* name, Core* core)
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   fwd_is_fragment_.assign(VX_CFG_NUM_WARPS, false);
+  fwd_init_mask_.assign(VX_CFG_NUM_WARPS, false);
 #endif
 }
 
@@ -113,6 +114,8 @@ void Scheduler::on_reset() {
   std::queue<FwdWave> empty;
   std::swap(fwd_waves_, empty);
   std::fill(fwd_is_fragment_.begin(), fwd_is_fragment_.end(), false);
+  std::fill(fwd_init_mask_.begin(), fwd_init_mask_.end(), false);
+  fwd_init_pc_valid_ = false;
 #endif
 
   // cta_dispatcher_ and barrier_unit_ are SimObjects — SimPlatform calls
@@ -478,6 +481,20 @@ void Scheduler::fwd_try_inject() {
   const Word startup_pc =
     Word(core_->socket()->cluster()->processor()->kmu().startup_pc());
 
+  // The RTL keeps ONE per-warp-slot init mask (VX_cta_dispatch.warp_init_mask_r)
+  // for KMU CTAs and raster launches alike: a warp that already ran
+  // __vx_cta_entry for this context re-enters at the per-CTA dispatch window
+  // (cta_init=0 -> VX_scheduler sets warp_pcs[wid] - 20) and skips the prologue.
+  // Re-running the prologue here retired four extra instructions per launched
+  // fragment warp (lui sp / csrr mhartid / slli / sub) — the whole SimX-vs-RTL
+  // instruction-count gap on the fragment dispatch path. A new launch PC (image
+  // base) invalidates the mask, like the RTL's ctx_id change.
+  if (!fwd_init_pc_valid_ || startup_pc != fwd_init_pc_) {
+    fwd_init_pc_ = startup_pc;
+    fwd_init_pc_valid_ = true;
+    std::fill(fwd_init_mask_.begin(), fwd_init_mask_.end(), false);
+  }
+
   while (!fwd_waves_.empty()) {
     // Find any free warp slot — there is no driver warp to skip in the push model.
     int wid = -1;
@@ -489,7 +506,7 @@ void Scheduler::fwd_try_inject() {
     const FwdWave& wave = fwd_waves_.front();
 
     cta_warp_record_t rec;  // ThreadMask member needs sizing; assigned below
-    rec.do_init  = true;
+    rec.do_init  = !fwd_init_mask_.at(uint32_t(wid));
     rec.PC       = startup_pc;                                         // image base (__vx_cta_entry)
     rec.entry    = fwd_frag_entry_;                                    // FS function entry (CTA_ENTRY)
     rec.mscratch = fwd_frag_param_;                                    // FS args pointer
@@ -530,6 +547,7 @@ void Scheduler::fwd_try_inject() {
     }
 
     fwd_is_fragment_[wid] = true;
+    fwd_init_mask_[wid] = true;
     ++fwd_launched_;
     fwd_waves_.pop();
   }

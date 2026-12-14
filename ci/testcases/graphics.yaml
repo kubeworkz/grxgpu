@@ -576,13 +576,12 @@ tests:
 # Fragment-record CSR readback (FRAG_POS / FRAG_PID) on both models. The app is
 # self-checking: the shader logs the record it read and the host checks every
 # shaded pixel against the coverage walk, so each leg is validated on its own.
-# The plain `gfx_frag_csr` case above is the gate that both models pass; the
-# parity assertions below are blocked by a pre-existing SimX/RTL fragment-warp
-# instruction-model gap (see known_issue).
+# The parity case below runs the same app on both models and checks the cycle
+# estimate and the retired-instruction count against each other. It needed the
+# SimX fragment-launch prologue skip to line the two instruction models up.
 - id: model_parity-frag-csr
   check: model_parity
   shape: {clusters: 1, cores: 4}
-  known_issue: "both models shade the same 3360 pixels and pass the record check, but SimX retires 4 more instructions per launched fragment warp (instrs 36764 vs 33132 over 912 warps) and cycles differ ~9% — pre-existing SimX fragment-warp instruction model gap"
   via: blackbox
   app: gfx_frag_csr
   configs: -DVX_CFG_EXT_RASTER_ENABLE
@@ -593,6 +592,7 @@ tests:
   - hw/rtl/raster/VX_raster_dispatch.sv
   - sim/simx/csr_unit.cpp
   - sim/simx/sfu_unit.cpp
+  - sim/simx/scheduler.cpp
   - tests/graphics/gfx_frag_csr
 - id: model_parity-om
   check: model_parity
