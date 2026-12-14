@@ -632,12 +632,14 @@ tests:
 - id: model_parity-draw3d
   check: model_parity
   shape: {clusters: 1, cores: 4}
-  # Both drivers render box.cgltrace correctly, but the SimX graphics model
-  # still retires 128 fewer instructions over the trace's two draw calls
-  # (simx 203152 vs rtlsim 203280, cycles 1.64% apart; per draw the counts are
-  # 70 and 58 short). A small SimX graphics instruction-model residue, not a
-  # functional error.
-  known_issue: "SimX retires 128 fewer instructions than RTL over the two draw calls (simx 203152 vs rtlsim 203280, cycles 1.64% apart); execution passes, image matches the baseline"
+  # Both drivers render box.cgltrace correctly, and the retired-instruction count
+  # now agrees exactly on draw 0 (102072 on both models). Over the trace's two
+  # draw calls SimX still retires 16 more instructions than RTL (simx 203296 vs
+  # rtlsim 203280, cycles 2.13% apart), all of it in draw 1. The residue is the
+  # size of four 4-instruction CTA prologues (one per warp slot), so the second
+  # draw's launch path is the place to look; the cause is not yet confirmed.
+  # Not a functional error.
+  known_issue: "SimX retires 16 more instructions than RTL over the trace's two draw calls (simx 203296 vs rtlsim 203280, draw 0 matches exactly, cycles 2.13% apart); execution passes, image matches the baseline"
   via: blackbox
   app: gfx_draw3d
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png

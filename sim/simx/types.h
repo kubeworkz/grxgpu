@@ -698,8 +698,8 @@ inline std::ostream &operator<<(std::ostream &os, const TexType& type) {
 enum class OmType { WRITE, EXPORT };
 
 struct IntrOmArgs {
-  // vx_om_export: funct7[1:0] = {has_depth, has_colour}. A colour+depth
-  // record retires one uop per 4-byte beat (macro-op expansion).
+  // vx_om_export: funct7[1:0] = {has_depth, has_colour}. A colour+depth record
+  // is submitted and retired as one instruction (no beat-level expansion).
   uint32_t export_mask = 0;
 };
 

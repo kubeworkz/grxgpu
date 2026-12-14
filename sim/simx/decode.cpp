@@ -1086,13 +1086,9 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid) {
       IntrOmArgs omArgs{};
       omArgs.export_mask = funct7 & 0x3;
       instr->set_args(omArgs);
-      // A colour+depth record needs two 4-byte beats, and hardware retires one
-      // store uop per beat. Expand so the retired count tracks it; the OM still
-      // sees a single fragment, submitted on the last beat.
-      if ((omArgs.export_mask & 0x3) == 0x3) {
-        instr->set_macro_op();
-        instr->set_wstall(true);
-      }
+      // One retire per instruction, as in the RTL: the colour+depth record's
+      // beats ride the memory trunk there, and the fragment retire count is one
+      // per instruction. The OM still sees a single fragment.
     } break;
 #endif
 #ifdef VX_GFX_WINDOW_ENABLE
