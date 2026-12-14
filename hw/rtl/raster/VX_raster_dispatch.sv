@@ -13,9 +13,10 @@
 
 // VX_raster_dispatch — per-core fragment work dispatcher (Fragment Dispatch v2).
 //
-// Consumes covered-quad waves from the core's raster bus and, for each wave,
-// launches one bare 1-warp fragment CTA onto the core's local kmu bus (merged
-// with the device-KMU stream by VX_kmu_arb).
+// Consumes covered-quad waves from the core's raster bus. A wave carries one
+// packed quad per lane, so the unit expands each quad into its four pixel lanes
+// and launches one bare 1-warp fragment CTA per NUM_LANES/4 quads onto the
+// core's local kmu bus (merged with the device-KMU stream by VX_kmu_arb).
 //
 // Delivery is keyed by an allocated SLOT, not by the launched warp-id. The unit
 // allocates a slot for the wave, stages the wave's per-lane frag_payload_t into
@@ -75,8 +76,16 @@ module VX_raster_dispatch import VX_gpu_pkg::*, VX_raster_pkg::*, VX_gfx_window_
     `UNUSED_SPARAM (INSTANCE_ID)
     `UNUSED_PARAM (CORE_ID)
 
-    localparam PAYLOAD_WORDS = GFXW_FRAG_WORDS;          // pos_mask, pid (P2: bcoords removed)
-    localparam SLOT_W        = `LOG2UP(PAYLOAD_WORDS);
+    localparam PAYLOAD_WORDS  = GFXW_FRAG_WORDS;         // pos_mask, pid (P2: bcoords removed)
+    localparam SLOT_W         = `LOG2UP(PAYLOAD_WORDS);
+
+    // The raster engine emits quads (one per packed lane); the shader ABI is one
+    // pixel per lane, four adjacent lanes per quad. Expand each packed quad into
+    // its four pixel lanes, so one input wave fills NUM_LANES/4 warps.
+    localparam PIXELS_PER_QUAD = 4;
+    localparam QUADS_PER_WARP  = NUM_LANES / PIXELS_PER_QUAD;
+    localparam WARPS_PER_WAVE  = NUM_LANES / QUADS_PER_WARP;
+    localparam GROUP_W         = `LOG2UP(WARPS_PER_WAVE);
 
     // ── slot allocation ──────────────────────────────────────────────────
     // Round-robin over NUM_WARPS record slots. The slot indexes the window's
@@ -86,7 +95,7 @@ module VX_raster_dispatch import VX_gpu_pkg::*, VX_raster_pkg::*, VX_gfx_window_
     // far sooner than NUM_WARPS later launches recycle the slot.
     // Reclaim is airtight by timing (see header): the record is consumed at FS
     // entry, far sooner than NUM_WARPS later launches recycle the slot.
-    reg [NW_WIDTH-1:0] alloc_slot_r;   // slot for the wave in flight
+    reg [NW_WIDTH-1:0] alloc_slot_r;   // slot for the warp in flight
     reg [NW_WIDTH-1:0] next_slot_r;    // round-robin allocator
     wire [NW_WIDTH-1:0] next_slot_w =
         (next_slot_r == NW_WIDTH'(`VX_CFG_NUM_WARPS - 1)) ? '0 : (next_slot_r + NW_WIDTH'(1));
@@ -129,10 +138,12 @@ module VX_raster_dispatch import VX_gpu_pkg::*, VX_raster_pkg::*, VX_gfx_window_
     // ── dispatcher FSM ───────────────────────────────────────────────────
     //   S_IDLE   : wave present → latch stamps → S_LAUNCH.
     //   S_LAUNCH : present the fragment kmu_req; on accept → S_STAGE.
-    //   S_STAGE  : drive the slot-keyed window seed one slot/cycle → S_IDLE.
+    //   S_STAGE  : drive the slot-keyed window seed one slot/cycle → S_IDLE,
+    //              or S_LAUNCH for the next warp of the same wave.
     typedef enum logic [1:0] { S_IDLE, S_LAUNCH, S_STAGE } state_t;
     state_t state;
     reg [SLOT_W-1:0] slot_idx_r;
+    reg [GROUP_W-1:0] group_r;    // warp within the latched wave
 
     // Latched covered wave.
     raster_stamp_t [NUM_LANES-1:0] wave_r;
@@ -143,24 +154,30 @@ module VX_raster_dispatch import VX_gpu_pkg::*, VX_raster_pkg::*, VX_gfx_window_
     assign raster_bus_if.req_ready = (state == S_IDLE);
 
     // ── per-lane record image: [0]=fragment pos, [1]=pid ──
-    // The raster engine emits one stamp per pixel of a quad, and the stamp
-    // carries the quad's 4-corner coverage mask. The shader ABI reads the
-    // fragment with vx_frag_load, i.e. frag_payload_t {x[15:0]|y[30:16]|
-    // covered[31], pid}, so re-encode the stamp here: the corner is the pixel's
-    // position inside its quad and picks that corner's bit out of the mask. The
-    // FS therefore never sees the quad encoding.
-    wire [NUM_LANES-1:0][PAYLOAD_WORDS-1:0][31:0] lane_payload;
+    // Lane l of the current warp owns pixel corner (l % 4) of packed quad
+    // (group_r * QUADS_PER_WARP + l / 4): x = 2*quad_x + corner[0],
+    // y = 2*quad_y + corner[1], covered = that corner's mask bit. The shader ABI
+    // reads the fragment with vx_frag_load, i.e. frag_payload_t
+    // {x[15:0]|y[30:16]|covered[31], pid}, so the lane sees its own pixel and the
+    // FS never sees the quad encoding.
+    wire [NUM_LANES-1:0][31:0] lane_pos;
+    wire [NUM_LANES-1:0][31:0] lane_pid;
     for (genvar l = 0; l < NUM_LANES; ++l) begin : g_lp
-        wire [1:0] corner = {wave_r[l].pos_y[0], wave_r[l].pos_x[0]};
-        assign lane_payload[l][0] = {wave_r[l].mask[corner], 1'b0, wave_r[l].pos_y,
-                                     2'b0, wave_r[l].pos_x};
-        assign lane_payload[l][1] = 32'(wave_r[l].pid);
+        wire [1:0]  corner = 2'(l & (PIXELS_PER_QUAD - 1));
+        wire [31:0] quad_idx = 32'(group_r) * 32'(QUADS_PER_WARP)
+                             + 32'(l >> 2);
+        raster_stamp_t quad;
+        assign quad = wave_r[quad_idx];
+        wire [15:0] px = (16'(quad.pos_x) << 1) | 16'(corner[0]);
+        wire [15:0] py = (16'(quad.pos_y) << 1) | 16'(corner[1]);
+        assign lane_pos[l] = {quad.mask[corner], py[14:0], px};
+        assign lane_pid[l] = 32'(quad.pid);
     end
 
     wire last_slot = (slot_idx_r == SLOT_W'(PAYLOAD_WORDS - 1));
 
-    // ── window seed drive (one slot/cycle, all lanes; uncovered lanes carry
-    //    pos_mask=0 and are masked off by the FS's vx_om4). Keyed by slot. ──
+    // ── window seed drive (one slot/cycle, all lanes; helper lanes carry
+    //    covered=0 and the FS withholds their export). Keyed by slot. ──
     // The window grants this port unconditionally; the handshake is kept so the
     // seed cannot be silently dropped if that priority ever changes.
     wire win_fire = win_wr_if.valid && win_wr_if.ready;
@@ -171,7 +188,8 @@ module VX_raster_dispatch import VX_gpu_pkg::*, VX_raster_pkg::*, VX_gfx_window_
     assign win_wr_if.data.mask  = {NUM_LANES{1'b1}};  // seed all lanes
     assign win_wr_if.data.slot  = GFXW_SLOT_BITS'(GFXW_FRAG_SLOT_BASE + 32'(slot_idx_r));
     for (genvar l = 0; l < NUM_LANES; ++l) begin : g_wd
-        assign win_wr_if.data.data[l] = lane_payload[l][slot_idx_r];
+        assign win_wr_if.data.data[l] = (slot_idx_r == SLOT_W'(0)) ? lane_pos[l]
+                                                                    : lane_pid[l];
     end
 
     // ── fragment kmu_req (bare 1-warp CTA) ────────────────────────────────
@@ -208,13 +226,15 @@ module VX_raster_dispatch import VX_gpu_pkg::*, VX_raster_pkg::*, VX_gfx_window_
             slot_idx_r   <= '0;
             alloc_slot_r <= '0;
             next_slot_r  <= '0;
+            group_r      <= '0;
         end else begin
             case (state)
                 S_IDLE: begin
                     if (pull) begin
                         wave_r       <= raster_bus_if.req_data.stamps;
-                        alloc_slot_r <= next_slot_r;      // allocate this wave's slot
+                        alloc_slot_r <= next_slot_r;      // allocate the warp's slot
                         next_slot_r  <= next_slot_w;      // advance round-robin
+                        group_r      <= '0;
                         state        <= S_LAUNCH;
                     end
                 end
@@ -226,10 +246,17 @@ module VX_raster_dispatch import VX_gpu_pkg::*, VX_raster_pkg::*, VX_gfx_window_
                 end
                 S_STAGE: begin
                     if (win_fire) begin
-                        if (last_slot) begin
+                        if (!last_slot) begin
+                            slot_idx_r <= slot_idx_r + SLOT_W'(1);
+                        end else if (group_r == GROUP_W'(WARPS_PER_WAVE - 1)) begin
                             state <= S_IDLE;
                         end else begin
-                            slot_idx_r <= slot_idx_r + SLOT_W'(1);
+                            // Next warp of the same wave: its own slot and record.
+                            group_r      <= group_r + GROUP_W'(1);
+                            alloc_slot_r <= next_slot_r;
+                            next_slot_r  <= next_slot_w;
+                            slot_idx_r   <= '0;
+                            state        <= S_LAUNCH;
                         end
                     end
                 end
