@@ -516,7 +516,8 @@ At 2.0 GHz, 128 SMs. FLOP counts are FMA×2.
 | Precision | Per-SM FLOPS/clk | Peak |
 |---|---|---|
 | FP64 | 64 × 2 = 128 | 128 × 128 × 2.0e9 = **32.8 TFLOPS** |
-| FP32 | 128 × 2 = 256 | 128 × 256 × 2.0e9 = **65.5 TFLOPS** |
+| FP32, as configured (`VX_CFG_NUM_FPU_BLOCKS = 1`) | 32 × 2 = 64 | 128 × 64 × 2.0e9 = **16.4 TFLOPS** |
+| FP32, one FPU block per scheduler (4 blocks) | 4 × 32 × 2 = 256 | 128 × 256 × 2.0e9 = **65.5 TFLOPS** |
 | TF32 (tensor) | 4096/2 | **524 TFLOPS** |
 | FP16 (tensor, dense) | 4096 | **1.05 PFLOPS** |
 | FP16 (tensor, 2:4 sparse) | 8192 | **2.1 PFLOPS** |
@@ -527,6 +528,19 @@ At 2.0 GHz, 128 SMs. FLOP counts are FMA×2.
 These are geometry × per-SM rate, not measured throughput: H100 SXM5 ships
 989/1,979 TFLOPS and B200 2,250/4,500 dense FP16/FP8, while the RTL and the
 one measured GEMM are far below all of them (§2.1).
+
+The two FP32 rows differ only in `VX_CFG_NUM_FPU_BLOCKS`. `VX_config.toml`
+sets it to **1**, so one block of `VX_CFG_SIMD_WIDTH` (= 32) lanes issues per SM
+per cycle: the configured FP32 peak is **16.4 TFLOPS**, a quarter of the 65.5
+figure. Setting `VX_CFG_NUM_FPU_BLOCKS = 4` (= `VX_CFG_ISSUE_WIDTH`, one block
+per scheduler) gives 65.5 TFLOPS and costs four times the FPU area. Nothing
+else raises it: the lane count follows `VX_CFG_SIMD_WIDTH`, which is
+`VX_CFG_NUM_THREADS`. At the 400 MHz SimX clock the configured row is 3.3
+TFLOPS, and both SimX and the RTL read the same key, so a config change moves
+the two models together.
+
+The tensor rows do not shrink with the FP32 rows because the TCU already
+instantiates `VX_CFG_ISSUE_WIDTH` blocks per core.
 
 Memory/interconnect bandwidth: HBM3e **~6.4 TB/s**, NVLink **~1.8 TB/s**
 bidirectional, PCIe 6.0 x16 **256 GB/s** bidirectional.

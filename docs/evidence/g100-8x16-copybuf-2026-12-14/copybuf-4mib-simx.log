@@ -1,0 +1,5 @@
+### run: blackbox.sh --driver=simx --app=copybuf --args="-n 1048576" --clusters=8 --cores=16
+LD_LIBRARY_PATH=/home/ubuntu/perfgate-mcast/build_mcast/sw/runtime: VORTEX_DRIVER=simx ./copybuf -n 1048576
+copybuf vortex2: n=1048576 buf=4194304B moved=8388608B
+PERF: instrs=4720640, cycles=3448044, IPC=1.369
+PASSED!
