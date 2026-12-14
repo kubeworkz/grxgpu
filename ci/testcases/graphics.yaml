@@ -632,12 +632,12 @@ tests:
 - id: model_parity-draw3d
   check: model_parity
   shape: {clusters: 1, cores: 4}
-  # Pre-existing: both drivers render box.cgltrace correctly (rtlsim retires
-  # 143143 instrs, matching the recorded perf baseline), but the SimX graphics
-  # model retires far fewer (~71753) than RTL. The instruction-count divergence
-  # predates the gfx-window redesign and is a SimX graphics-model fidelity gap,
-  # not a functional error; needs the SimX raster/OM fragment model aligned.
-  known_issue: "pre-existing SimX-vs-RTL graphics instruction-count divergence (execution passes, image matches baseline)"
+  # Both drivers render box.cgltrace correctly, but the SimX graphics model
+  # still retires 128 fewer instructions over the trace's two draw calls
+  # (simx 203152 vs rtlsim 203280, cycles 1.64% apart; per draw the counts are
+  # 70 and 58 short). A small SimX graphics instruction-model residue, not a
+  # functional error.
+  known_issue: "SimX retires 128 fewer instructions than RTL over the two draw calls (simx 203152 vs rtlsim 203280, cycles 1.64% apart); execution passes, image matches the baseline"
   via: blackbox
   app: gfx_draw3d
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
