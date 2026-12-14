@@ -564,11 +564,6 @@ tests:
 - id: model_parity-raster
   check: model_parity
   shape: {clusters: 1, cores: 4}
-  # Pre-existing: both drivers render the correct image, but the SimX raster
-  # model retires a different instruction count than RTL (simx 12422 vs rtlsim
-  # 11894 — rtlsim matches the recorded perf baseline). Predates the gfx-window
-  # redesign; needs the SimX raster fragment model aligned to RTL.
-  known_issue: "pre-existing SimX-vs-RTL raster instruction-count divergence (execution passes, images match)"
   via: blackbox
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
