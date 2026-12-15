@@ -3,19 +3,13 @@
 # See docs/proposals/dram_path_b.md step B2.1.
 category: dram
 defaults:
-  xlen:
-  - 32
-  tier: smoke
+  xlen: [32]
 tests:
 - id: stream-lpddr5-x16
   via: script
   # One LPDDR5 x16 channel (Path B); the default TOML has two platform banks.
   configs: -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
-  run: >-
-    python3 ci/dram_stream_case.py --std LPDDR5 --org LPDDR5_16Gb_x16
-    --timing LPDDR5_6400 --channel-width 16 --clock-mhz 400
-    --blackbox-args="--clusters=1 --cores=4 --warps=8 --threads=32"
-    --args=-n65536
+  run: python3 ci/dram_stream_case.py
   touches:
   - sim/common/dram_sim.cpp
   - sim/simx/mem

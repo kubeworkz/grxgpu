@@ -58,9 +58,9 @@ const DramStandard* find_standard(const char* name) {
 	return nullptr;
 }
 
-const char* get_env(const char* name) {
+const char* get_env(const char* name, const char* fallback = nullptr) {
 	const char* value = std::getenv(name);
-	return (value && value[0]) ? value : nullptr;
+	return (value && value[0]) ? value : fallback;
 }
 
 [[noreturn]] void fail(const std::string& message) {
@@ -137,20 +137,14 @@ private:
 
 public:
 	Impl(uint32_t num_channels, uint32_t channel_size, float clock_ratio) {
-		const char* std_name = get_env("VX_DRAM_STD");
-		if (!std_name)
-			std_name = "HBM2";
+		const char* std_name = get_env("VX_DRAM_STD", "HBM2");
 		const DramStandard* standard = find_standard(std_name);
 		if (!standard) {
 			fail(std::string("DramSim: unsupported VX_DRAM_STD='") + std_name
 				+ "' (supported: HBM2, HBM3, LPDDR5, DDR4)");
 		}
-		const char* org_preset = get_env("VX_DRAM_ORG");
-		if (!org_preset)
-			org_preset = standard->org_preset;
-		const char* timing_preset = get_env("VX_DRAM_TIMING");
-		if (!timing_preset)
-			timing_preset = standard->timing_preset;
+		const char* org_preset = get_env("VX_DRAM_ORG", standard->org_preset);
+		const char* timing_preset = get_env("VX_DRAM_TIMING", standard->timing_preset);
 		const uint32_t channel_width = get_env_u32("VX_DRAM_CHANNEL_WIDTH", standard->channel_width);
 		const uint32_t density = get_env_u32("VX_DRAM_DENSITY", standard->density);
 

@@ -14,9 +14,9 @@ import sys
 
 DRAM_RE = re.compile(
     r"^DRAM: std=(\S+) org=(\S+) timing=(\S+) channel_width=(\d+) "
-    r"density=(\d+)Mb tx=(\d+)B channels=(\d+)$", re.M)
+    r"density=\d+Mb tx=\d+B channels=(\d+)$", re.M)
 MOVED_RE = re.compile(r"moved=(\d+)B")
-PERF_RE = re.compile(r"^PERF: instrs=(\d+), cycles=(\d+), IPC=", re.M)
+PERF_RE = re.compile(r"^PERF: instrs=\d+, cycles=(\d+), IPC=", re.M)
 
 
 def main():
@@ -24,7 +24,7 @@ def main():
     parser.add_argument("--std", default="LPDDR5")
     parser.add_argument("--org", default="LPDDR5_16Gb_x16")
     parser.add_argument("--timing", default="LPDDR5_6400")
-    parser.add_argument("--channel-width", default="16")
+    parser.add_argument("--channel-width", type=int, default=16)
     parser.add_argument("--clock-mhz", type=float, default=400.0)
     parser.add_argument("--args", default="-n65536")
     parser.add_argument("--blackbox-args",
@@ -65,8 +65,8 @@ def main():
     if not dram:
         sys.stderr.write("DRAM-STREAM-CASE: no DRAM part line in output\n")
         return 1
-    std, org, timing, width, density, tx, channels = dram.groups()
-    requested = (args.std, args.org, args.timing, int(args.channel_width))
+    std, org, timing, width, channels = dram.groups()
+    requested = (args.std, args.org, args.timing, args.channel_width)
     selected = (std, org, timing, int(width))
     if selected != requested:
         sys.stderr.write(
@@ -83,8 +83,7 @@ def main():
         sys.stderr.write("DRAM-STREAM-CASE: no 'PERF: instrs=..., cycles=...' summary\n")
         return 1
     moved_bytes = int(moved.group(1))
-    instrs, cycles = perf[-1]
-    cycles = int(cycles)
+    cycles = int(perf[-1])
     if moved_bytes <= 0 or cycles <= 0:
         sys.stderr.write("DRAM-STREAM-CASE: empty measurement (moved={}, cycles={})\n"
                          .format(moved_bytes, cycles))
