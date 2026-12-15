@@ -269,6 +269,9 @@ jobs:
     if: needs.plan.outputs.run == 'true'
     strategy:
       fail-fast: false
+      # The scheduled matrix has ~185 cells; an uncapped run fills all 20
+      # GitHub-hosted slots on the account and blocks other repositories.
+      max-parallel: ${{ github.event_name == 'schedule' && 10 || 20 }}
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.cells) }}
     runs-on: ubuntu-22.04
