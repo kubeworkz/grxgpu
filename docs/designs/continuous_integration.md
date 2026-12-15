@@ -267,12 +267,11 @@ Driver/tier policy by event:
 This is the whole point: a push runs `simx` (the cheap, high-signal driver) and defers
 the ~168 `rtlsim` runs to PR-gate/nightly — `--drivers=simx` is now just `-m "simx"`.
 
-Scheduled runs have ~185 test cells, and push and pull-request runs share the same
-20-job GitHub-hosted pool with every other repository on the account. The `tests`
-matrix caps `max-parallel` at 10 on `schedule`, `push`, and `pull_request` events,
-so one run cannot fill the pool and block other repositories for hours.
-`workflow_dispatch` runs keep the default 20; the cap trades wall time for headroom
-and drops no coverage.
+Scheduled runs can have ~185 test cells, and every run shares the same 20-job
+GitHub-hosted pool with every other repository on the account. The `tests` matrix
+caps `max-parallel` at 10 on every event, so one run cannot fill the pool and block
+other repositories for hours; the cap trades wall time for headroom and drops no
+coverage.
 
 ### 4.2 `setup-vortex` composite action
 

@@ -270,8 +270,8 @@ jobs:
     strategy:
       fail-fast: false
       # A full matrix can fill all 20 GitHub-hosted slots on the account and
-      # block other repositories; cap schedule, push, and pull_request at 10.
-      max-parallel: ${{ contains(fromJSON('["schedule","push","pull_request"]'), github.event_name) && 10 || 20 }}
+      # block other repositories; cap every event's tests matrix at 10.
+      max-parallel: 10
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.cells) }}
     runs-on: ubuntu-22.04
