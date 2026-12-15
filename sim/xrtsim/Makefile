@@ -19,6 +19,16 @@ CXXFLAGS += $(CONFIGS)
 LDFLAGS += -shared $(THIRD_PARTY_DIR)/softfloat/build/Linux-x86_64-GCC/softfloat.a
 LDFLAGS += -Wl,-rpath,$(THIRD_PARTY_DIR)/ramulator -L$(THIRD_PARTY_DIR)/ramulator -lramulator -pthread
 
+# xrt_c.h includes <uuid/uuid.h>. uuid-dev is often unpacked under the
+# toolchain dir rather than installed system-wide, so use that copy when it
+# exists instead of requiring CPATH/LDFLAGS to be exported by hand.
+LDFLAGS += -luuid
+UUID_DEV_DIR := $(TOOLDIR)/uuid-dev/usr
+ifneq (,$(wildcard $(UUID_DEV_DIR)/include/uuid/uuid.h))
+	CXXFLAGS += -I$(UUID_DEV_DIR)/include
+	LDFLAGS += -L$(UUID_DEV_DIR)/lib/x86_64-linux-gnu
+endif
+
 # control RTL debug tracing states
 DBG_TRACE_FLAGS += -DDBG_TRACE_PIPELINE
 DBG_TRACE_FLAGS += -DDBG_TRACE_MEM
@@ -125,11 +135,9 @@ ifneq (,$(filter -DVX_CFG_EXT_RTU_ENABLE, $(XCONFIGS)))
 	RTL_INCLUDE += -I$(RTL_DIR)/rtu
 endif
 
-# Add shared graphics-window sources (present for any graphics extension)
-ifneq (,$(filter -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RTU_ENABLE, $(XCONFIGS)))
-	RTL_PKGS += $(RTL_DIR)/gfx/VX_gfx_window_pkg.sv
-	RTL_INCLUDE += -I$(RTL_DIR)/gfx
-endif
+# The gfx window package is unconditional: VX_csr_unit imports it.
+RTL_PKGS += $(RTL_DIR)/gfx/VX_gfx_window_pkg.sv
+RTL_INCLUDE += -I$(RTL_DIR)/gfx
 
 RTL_PKGS += $(RTL_DIR)/VX_trace_pkg.sv
 
