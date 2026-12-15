@@ -41,6 +41,11 @@ the `verilate` target:
 This prepares a model once per configuration, so a later build or a test loop
 does not pay for verilation again. `verilate` never compiles or links.
 
+The `xrtsim` host code includes `<uuid/uuid.h>`. If `uuid-dev` is installed
+system-wide, nothing else is needed. If it is unpacked under
+`$(TOOLDIR)/uuid-dev/usr` instead, `sim/xrtsim/Makefile` adds that include and
+library path itself, so no `CPATH` or `LDFLAGS` export is needed.
+
 ### Resuming an Interrupted Build
 
 The two steps are deliberately kept apart so that a build that is killed
