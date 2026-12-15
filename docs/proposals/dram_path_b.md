@@ -113,7 +113,7 @@ DRAM model used in its own signoff. The controller does not own either.
 | `hw/rtl/Vortex.sv`, `hw/rtl/VX_gpu_pkg.sv` | Attach the memory port, DRAM address window, `VX_MEM_PORTS` for a T0 build |
 | `hw/rtl/libs/VX_mem_bank_adapter.sv`, `VX_mem_to_axi.sv` | The AXI seam stays; bank/row/rank decode moves behind the controller |
 | `VX_config.toml` `[platform_memory]` | A standard/preset option, part-derived peak bandwidth, channel width; default builds keep the HBM2 preset |
-| `sim/common/dram_sim.cpp` | Select standard, org and timing presets from config instead of the constants at lines 90 and 93 |
+| `sim/common/dram_sim.cpp` | Select standard, org, timing, channel width and density from `VX_DRAM_*` env vars instead of the constants at lines 90 and 93; HBM2 stays the default |
 | `sim/simx/mem/memory.cpp`, `sim/rtlsim/processor.cpp`, `sim/xrtsim/xrt_sim.cpp` | Pass the config through; model controller timing |
 | `hw/unittest/dram_ctrl/` | Bench with a DRAM behavioural model and a protocol checker |
 | `tests/regression/` and `ci/testcases/model_parity.yaml` | Stream/copy model case, parity case, perf gate |
@@ -126,8 +126,9 @@ The claim is a measured stream rate at a stated configuration, not a datasheet
 number. A capacity figure is not a result.
 
 1. **Model case.** A copy and a stream kernel on SimX with the LPDDR5 x16
-   preset, rate computed from beats and cycles, with the config named. This
-   proves the model reaches a rate; it does not prove the RTL path.
+   preset, rate computed from moved bytes and cycles, with the config named
+   (`ci/testcases/dram.yaml`, case `stream-lpddr5-x16`). This proves the model
+   reaches a rate; it does not prove the RTL path.
 2. **Controller bench** (`hw/unittest/dram_ctrl/`). A DRAM behavioural model
    behind the controller and a protocol checker on the command bus. Cases:
    refresh collision, bank conflict, open and closed row transitions,
