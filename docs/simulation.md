@@ -11,6 +11,15 @@ SimX is a C++ cycle-level in-house simulator developed for Vortex. The relevant 
 - To install on your own system, [follow this document](install_vortex.md).
 - For the different Georgia Tech environments Vortex supports, [read this document](environment_setup.md).
 
+### SimX Issue Limits
+
+Two model limits bound the issue rate of a compute-only kernel:
+
+- Each warp has one instruction in the fetch pipe at a time. `Scheduler::schedule` suspends the warp when it fetches the instruction, and `Core::decode` resumes it after decode for non-stalling ops. One round trip (fetch latch 2 cycles + icache about 5 cycles + decode latch 1 cycle) takes about 10 cycles, so a core issues at most about `NUM_WARPS / 10` instructions per cycle. All warps share the one icache request and response port.
+- One FPU block holds at most two traces in its output channel (the default channel capacity), and each trace holds the block for the FMA latency. One block therefore sustains about `2 / (FMA_LATENCY + 2)` FMAs per cycle: 0.2 at the default latency of 8. Raise `VX_CFG_NUM_FPU_BLOCKS` to raise the FPU rate; with 4 blocks and 4 warps the fetch round trip binds first.
+
+Measured with `tests/regression/fpufma` (`-n1024`, 1 cluster x 4 cores, 4 warps, `--perf=1`): 4 FPU blocks with 32 or 4 threads retire 74,100 instructions in 177,388 cycles (IPC 0.418 per core, fpu=89%, alu=11%, no scoreboard or FPU stalls). 1 FPU block takes 361,868 cycles (IPC 0.205, fpu stall 20%).
+
 ### FGPA Simulation
 
 The guide to build the fpga with specific configurations is located [here.](fpga_setup.md) You can find instructions for both Xilinx and Altera based FPGAs.
