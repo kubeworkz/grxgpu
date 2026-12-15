@@ -79,3 +79,6 @@ Work that is planned but not built lives under [proposals/](proposals/).
 - [G100 / Hopper Parity — Candidate Features](proposals/g100_hopper_parity.md):
   the feature plan that compares G100 with Hopper — SM features, and the
   device memory, host link and operand-feed work that set the real gap
+- [G100 Path B — One DRAM-Class Channel and the PHY Boundary](proposals/dram_path_b.md):
+  the first-silicon memory path — LPDDR5 x16 standard, controller, ECC, model
+  and verification gates
