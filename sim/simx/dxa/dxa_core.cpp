@@ -120,6 +120,10 @@ public:
     std::array<InflightSlot, VX_CFG_DXA_MAX_INFLIGHT> inflight;
     std::deque<uint32_t>    issued_order;        // tag order, FIFO drain
 
+    // Bytes this receiver's barrier has been credited so far. Reset per
+    // receiver so a multicast replay credits each tile on its own.
+    uint32_t                bytes_written = 0;
+
     // smem_wr multicast replay state.
     uint32_t                mc_cta_idx = 0;      // 0..cta_indices.size()
     uint32_t                km_elem_idx = 0;     // 0..km_num_elems (K-major scatter)
@@ -412,6 +416,7 @@ private:
     // notify_done.
     w.work_list.back().last = true;
 
+    w.bytes_written = 0;
     w.state = WState::RUNNING;
     perf_stats_.gmem_reads += w.work_list.size();
 
@@ -482,6 +487,7 @@ private:
     // (barrier release) for this half.
     w.work_list.back().last = true;
 
+    w.bytes_written = 0;
     w.state = WState::RUNNING;
     perf_stats_.gmem_reads += w.work_list.size();
 
@@ -786,15 +792,24 @@ private:
     // Fused-pair halves each release: a pair emits two barrier events (one
     // per tile). The barrier, armed with expect_tx(2), releases only after
     // both events — i.e. after BOTH tiles are resident.
+    const uint32_t beat_bytes = __builtin_popcountll(byteen);
+    // An empty block write retires an element without moving any bytes, so the
+    // gather would repeat it on every cycle. Fail on the first one.
+    __assert(beat_bytes != 0,
+             "DXA write carried no bytes: core=" << w.req.core->id()
+             << " smem_addr=" << lw.smem_word_addr << " elem=" << e0);
+    const uint32_t total_bytes = w.bytes_written + beat_bytes;
     bool is_last_elem   = (ee == num_elems);
     bool is_last_work   = lw.last;
     bool is_last_replay = !w.is_multicast || (w.mc_cta_idx + 1 == w.cta_indices.size());
     if (is_last_work && is_last_elem && (w.is_multicast || is_last_replay)) {
       req.flags.dxa_notify_done   = 1;
       req.flags.dxa_notify_bar_id = w.req.bar_id + (w.is_multicast ? cta_warp_idx : 0u);
+      req.dxa_notify_bytes        = uint16_t(total_bytes);
     }
 
     lmem_ch.send(req);
+    w.bytes_written = total_bytes;
     ++w.writes_emitted;
     ++perf_stats_.lmem_writes;
 
@@ -806,8 +821,10 @@ private:
       w.km_elem_idx = 0;
       if (w.is_multicast && (w.mc_cta_idx + 1) < w.cta_indices.size()) {
         ++w.mc_cta_idx;
+        w.bytes_written = 0;
       } else {
         w.mc_cta_idx = 0;
+        w.bytes_written = 0;
         // Slot done — release.
         s.allocated = false;
         s.rsp_arrived = false;
@@ -818,15 +835,17 @@ private:
   }
 
   void release_all_barriers(Worker& w) {
-    // bar_id is RAW (encoded); decode at release call site.
+    // bar_id is RAW (encoded); decode at release call site. These paths release
+    // what was actually written, so a byte-counted barrier only unblocks when
+    // the bytes it declared really landed.
     if (w.is_multicast) {
       for (uint32_t cta : w.cta_indices) {
         uint32_t decoded = bar_decode_id(w.req.bar_id + cta, VX_CFG_NUM_BARRIERS);
-        w.req.core->barrier_event_release(decoded);
+        w.req.core->barrier_event_release(decoded, w.bytes_written);
       }
     } else {
       uint32_t decoded = bar_decode_id(w.req.bar_id, VX_CFG_NUM_BARRIERS);
-      w.req.core->barrier_event_release(decoded);
+      w.req.core->barrier_event_release(decoded, w.bytes_written);
     }
   }
 
@@ -849,6 +868,7 @@ private:
     w.mc_cta_idx = 0;
     w.km_elem_idx = 0;
     w.writes_emitted = 0;
+    w.bytes_written = 0;
   }
 
   // ── Members ──────────────────────────────────────────────────────────

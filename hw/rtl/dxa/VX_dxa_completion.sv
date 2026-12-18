@@ -34,6 +34,8 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     wire done_fire = any_dxa_wr && is_last;
     wire [BAR_ADDR_W-1:0] done_fire_bar = bank_wr_attr[BAR_ADDR_W-1:0];
+    wire [BAR_TX_BYTES_W-1:0] done_fire_tx = bank_wr_attr[BAR_ADDR_W +: BAR_TX_BYTES_W];
+    localparam TXBAR_DATAW = BAR_ADDR_W + BAR_TX_BYTES_W;
 
     // ════════════════════════════════════════════════════════════════════
     // Release-event FIFO.
@@ -47,7 +49,7 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // never fires releases faster than 1/cycle, so a per-cycle drain rate
     // ≥ 1/2 keeps the FIFO bounded. An assertion catches overflow.
     // ════════════════════════════════════════════════════════════════════
-    wire [BAR_ADDR_W-1:0] fifo_dout;
+    wire [TXBAR_DATAW-1:0] fifo_dout;
     wire fifo_empty;
     wire fifo_full;
     wire fifo_push = done_fire;
@@ -59,7 +61,7 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // backpressure granularity.
     localparam FIFO_DEPTH = (`VX_CFG_NUM_WARPS < 2) ? 2 : `VX_CFG_NUM_WARPS;
     VX_fifo_queue #(
-        .DATAW  (BAR_ADDR_W),
+        .DATAW  (TXBAR_DATAW),
         .DEPTH  (FIFO_DEPTH),
         .LUTRAM (1)
     ) compl_fifo (
@@ -67,7 +69,7 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .reset      (reset),
         .push       (fifo_push),
         .pop        (fifo_pop),
-        .data_in    (done_fire_bar),
+        .data_in    ({done_fire_tx, done_fire_bar}),
         .data_out   (fifo_dout),
         .empty      (fifo_empty),
         .full       (fifo_full),
@@ -77,7 +79,8 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     );
 
     assign txbar_bus_if.valid        = ~fifo_empty;
-    assign txbar_bus_if.data.addr    = fifo_dout;
+    assign txbar_bus_if.data.addr    = fifo_dout[BAR_ADDR_W-1:0];
+    assign txbar_bus_if.data.tx      = fifo_dout[BAR_ADDR_W +: BAR_TX_BYTES_W];
     assign txbar_bus_if.data.is_done = 1'b1;
 
     `RUNTIME_ASSERT(~(fifo_push && fifo_full),
@@ -92,8 +95,8 @@ module VX_dxa_completion import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 fifo_empty, txbar_bus_if.valid, txbar_bus_if.ready))
         end
         if (fifo_pop && !reset) begin
-            `TRACE(2, ("%t: %s: ACCEPTED bar_addr=0x%0h\n",
-                $time, INSTANCE_ID, txbar_bus_if.data.addr))
+            `TRACE(2, ("%t: %s: ACCEPTED bar_addr=0x%0h tx=%0d\n",
+                $time, INSTANCE_ID, txbar_bus_if.data.addr, txbar_bus_if.data.tx))
         end
         if (~reset && fifo_pop) begin
             $write("DXA_TL,%0d,DONE_DETECT,%s,bar=%0d\n",

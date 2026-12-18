@@ -1,0 +1,51 @@
+# Fresh 8x16 hierarchical RTLSIM model (not the lost original)
+generated=2026-11-30T02:50:09Z
+profile=g100-8x16
+trace_configs=-DVX_DBG_DEBUG_LEVEL=3 -DDBG_TRACE_CACHE -DDBG_TRACE_MEM
+repo=/home/ubuntu/vx/repo
+build=/home/ubuntu/vx/build
+model=/home/ubuntu/vx/model-trace
+
+## toolchain
+Verilator 5.054 2026-11-01 rev vUNKNOWN-built20261110-e4c9411
+gcc (conda-forge gcc 16.2.0-7) 16.2.0
+g++ (conda-forge gcc 16.2.0-7) 16.2.0
+GNU Make 4.4.1
+
+## configuration
+profile=g100-8x16
+XLEN=32
+JOBS=16
+VERILATOR_JOBS=4
+TOOLDIR=/home/ubuntu/vx/tools
+VORTEX_HOME=/home/ubuntu/vx/repo
+BUILDDIR=/home/ubuntu/vx/build
+generated=2026-11-29T23:28:25Z
+profile_source=commit 0b7e42cd2: 8x16 enabled by changing clusters/cores only; 4 warps/4 threads/socket 1/L2 off retained
+VX_CFG_NUM_CLUSTERS=8
+VX_CFG_NUM_CORES=16
+VX_CFG_NUM_WARPS=4
+VX_CFG_NUM_THREADS=4
+VX_CFG_SOCKET_SIZE=1
+VX_CFG_L2_ENABLED=0
+b932c482b62d8c40894f0628f5fbb3a50530cd0d74f6d4fb1964d6763d031f9f  /home/ubuntu/vx/repo/VX_config.toml
+9708e3ed30f6af7db3e0b53ccf2853c28677ea5775ceb78ab727e8d435f9ceba  /home/ubuntu/vx/build/sim/rtlsim/Makefile.hier
+00ce9cde2da6f58ff3aeaffc8a704d7d4a37d0a2b98a68bce24d26edef923173  /home/ubuntu/vx/build/sim/rtlsim/verilator.vlt
+6e85e8671bf66c9afb366e67a5c6e7308aa05708f608308036737fcf0628d0e6  /home/ubuntu/vx/build/config-used.txt
+
+## third_party
+0db0a4acfb30d7a2c26ad09540193c95493de00ec2526eba4805539bccd6b6f6  /home/ubuntu/vx/repo/third_party/softfloat/build/Linux-x86_64-GCC/softfloat.a
+64e7c24e38dca85a5859aefd84d916e2439f84285a79523bb71f62cedb640981  /home/ubuntu/vx/repo/third_party/ramulator/libramulator.so
+
+## child models
+VVX_cluster_flat_0
+VVX_cluster_flat_08
+VVX_cluster_flat_3
+VVX_cluster_flat_4
+VVX_cluster_flat_40
+VVX_cluster_flat_5
+VVX_cluster_flat_d
+VVX_cluster_flat_e
+
+## giant memory (object, maxrss_kb, finished_utc)
+none

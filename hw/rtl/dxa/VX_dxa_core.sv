@@ -228,14 +228,18 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign worker_idle[i] = worker_req_if[i].ready;
     end
 
+    wire busy_now = dcr_bus_if.req_valid | (|req_bus_valid) | ~(&worker_idle);
+
     reg dxa_busy_r;
     always @(posedge clk) begin
         if (reset)
             dxa_busy_r <= 1'b0;
         else
-            dxa_busy_r <= dcr_bus_if.req_valid | (|req_bus_valid) | ~(&worker_idle);
+            dxa_busy_r <= busy_now;
     end
-    assign busy = dxa_busy_r | dcr_bus_if.req_valid | (|req_bus_valid);
+    // The register only widens a one-cycle pulse for level-sensitive observers;
+    // OR-ing the live level back in keeps the rise combinational.
+    assign busy = dxa_busy_r | busy_now;
 
 `ifdef PERF_ENABLE
     always_comb begin

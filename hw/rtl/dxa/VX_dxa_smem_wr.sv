@@ -103,6 +103,15 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam CL_OFF_BITS  = `CLOG2(CL_SIZE);
     localparam SMEM_OFF_W   = `CLOG2(SMEM_WORD_SIZE);
     localparam SMEM_DATAW   = SMEM_WORD_SIZE * 8;
+    // Bytes a beat enables, summed per receiver by the completion credit.
+    function automatic [7:0] popcount_bytes(input [SMEM_WORD_SIZE-1:0] byteen);
+        integer i;
+        begin
+            popcount_bytes = '0;
+            for (i = 0; i < SMEM_WORD_SIZE; ++i)
+                popcount_bytes = popcount_bytes + 8'(byteen[i]);
+        end
+    endfunction
     localparam TAG_W        = `CLOG2(MAX_OUTSTANDING);
     localparam SEQ_W        = `CLOG2(MAX_OUTSTANDING + 1);
     localparam FILL_CAP     = CL_SIZE + SMEM_WORD_SIZE;
@@ -316,6 +325,15 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         end
     end
     wire [SMEM_WORD_SIZE-1:0] fb_word_byteen = scatter ? km_byteen : rm_byteen;
+
+    // Completion credit for this beat. tx_bytes_r holds the bytes already
+    // committed for the current receiver; the beat being presented must be
+    // added combinationally because its own fire has not happened yet. The
+    // counter is cleared on each receiver's last beat, so a multicast replay
+    // credits receiver N with receiver N's tile only.
+    wire [7:0] beat_bytes = popcount_bytes(fb_word_byteen);
+    reg [BAR_TX_BYTES_W-1:0] tx_bytes_r;
+    wire [BAR_TX_BYTES_W:0] tx_bytes_total = {1'b0, tx_bytes_r} + {1'b0, BAR_TX_BYTES_W'(beat_bytes)};
 
     // ════════════════════════════════════════════════════════════════════
     // sw-channel accept + load scheduling
@@ -712,6 +730,10 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [BAR_ADDR_W-1:0] smem_wr_attr_bar = is_multicast
         ? BAR_ADDR_W'(active_bar_addr + (BAR_ADDR_W'(replay_next_idx) << NB_BITS))
         : active_bar_addr;
+    wire [BAR_TX_BYTES_W-1:0] smem_wr_attr_tx = tx_bytes_total[BAR_TX_BYTES_W-1:0];
+    `RUNTIME_ASSERT(!smem_wr_attr_last || !tx_bytes_total[BAR_TX_BYTES_W],
+        ("%t: DXA transfer credited %0d bytes, which exceeds the %0d-bit completion credit",
+         $time, tx_bytes_total, BAR_TX_BYTES_W))
 
     // ════════════════════════════════════════════════════════════════════
     // SMEM bus wiring
@@ -721,7 +743,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign smem_bus_if.req_data.addr   = smem_wr_addr;
     assign smem_bus_if.req_data.data   = fb_word_data;
     assign smem_bus_if.req_data.byteen = fb_word_byteen;
-    assign smem_bus_if.req_data.attr   = {smem_wr_attr_last, smem_wr_attr_bar};
+    assign smem_bus_if.req_data.attr   = {smem_wr_attr_last, smem_wr_attr_tx, smem_wr_attr_bar};
     assign smem_bus_if.req_data.tag.uuid  = active_uuid;   // tag DXA write with its issuing uuid
     assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(active_core_id) << ENGINE_VALUE_W;
     assign smem_bus_if.rsp_ready       = 1'b0;
@@ -739,6 +761,14 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             wr_count_r <= '0;
         end else if (smem_req_fire) begin
             wr_count_r <= wr_count_r + 32'd1;
+        end
+    end
+
+    always @(posedge clk) begin
+        if (reset || transfer_start) begin
+            tx_bytes_r <= '0;
+        end else if (smem_req_fire) begin
+            tx_bytes_r <= smem_wr_attr_last ? '0 : (tx_bytes_r + BAR_TX_BYTES_W'(beat_bytes));
         end
     end
 

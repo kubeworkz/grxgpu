@@ -98,6 +98,9 @@ package VX_gpu_pkg;
     localparam BAR_ID_SHIFT = 8;
 
     localparam BAR_SIZE_W = `MAX(`MAX(NW_WIDTH, NGC_WIDTH), `CLOG2(`VX_CFG_MAX_BAR_EVENTS));
+    // Bytes a single completion can credit. An LMEM tile is bounded by the
+    // scratchpad size (16 KB today), so 16 bits covers the widest transfer.
+    localparam BAR_TX_BYTES_W = 16;
 
     localparam UOP_PACKLD = 0;
     localparam UOP_TCU = UOP_PACKLD + 1;
@@ -397,6 +400,22 @@ package VX_gpu_pkg;
     // Warp-Level Lane Gather Extension
     localparam INST_WGATHER =    4'h8; // ALU_TYPE_OTHER, alu_op[3]=1
 
+    // DPX-style fused integer ops. In the ALU_TYPE_OTHER namespace three of
+    // the four classes are taken (vote, shfl, wgather), so class 2'b11 is free
+    // and carries the whole op set; the sub-op rides imm20 the way WGATHER
+    // carries its source lane. This keeps INST_ALU_BITS at 4 and leaves the
+    // ALU_TYPE_ARITH codes, and their class/signed/sub decode, untouched.
+    localparam INST_ALU_DPX =     4'hC;
+    localparam INST_DPX_MIN3 =    3'b000;
+    localparam INST_DPX_MIN3_U =  3'b001;
+    localparam INST_DPX_MAX3 =    3'b010;
+    localparam INST_DPX_MAX3_U =  3'b011;
+    localparam INST_DPX_ADDMIN =  3'b100;
+    localparam INST_DPX_ADDMIN_U = 3'b101;
+    localparam INST_DPX_ADDMAX =  3'b110;
+    localparam INST_DPX_ADDMAX_U = 3'b111;
+    localparam INST_DPX_BITS =    3;
+
     ///////////////////////////////////////////////////////////////////////////
 
     localparam INST_M_MUL =      3'b000;
@@ -552,6 +571,12 @@ package VX_gpu_pkg;
 
     localparam DISPATCH_QSIZE = `VX_CFG_DISPATCH_QUEUE_SIZE;
 
+    // Dispatch-time mask override tags. A tag wraps, so the width must exceed the
+    // distance from a warp's split/join to the farthest instruction that takes the
+    // live mask: 512 covers the 155 fetches measured (with a non-wrapping tag).
+    localparam MASK_TAG_MAX_LIVE_DIST = 155;
+    localparam MASK_TAG_W = $clog2(4 * MASK_TAG_MAX_LIVE_DIST);
+
     localparam PER_OPC_WARPS = PER_ISSUE_WARPS / `VX_CFG_NUM_OPCS;
     localparam PER_OPC_NW_BITS = `CLOG2(PER_OPC_WARPS);
     localparam PER_OPC_NW_W = `UP(PER_OPC_NW_BITS);
@@ -639,6 +664,10 @@ package VX_gpu_pkg;
         logic                   is_arrive;
         logic                   is_sync;
         logic                   phase;
+        // Event path only: the attach counts bytes rather than transfers. The
+        // release credit then comes from tx, not from a fixed one.
+        logic                   is_tx_bytes;
+        logic [BAR_TX_BYTES_W-1:0] tx;
         logic [BAR_SIZE_W-1:0]  size_m1;
     } barrier_t;
 
@@ -653,6 +682,7 @@ package VX_gpu_pkg;
     } gbar_rsp_t;
 
     typedef struct packed {
+        logic [BAR_TX_BYTES_W-1:0] tx;
         logic [BAR_ADDR_W-1:0] addr;
         logic                  is_done;
     } txbar_t;
@@ -890,6 +920,7 @@ package VX_gpu_pkg;
         logic [NW_WIDTH-1:0]    wid;
         logic [NCTA_WIDTH-1:0]  cta_id;
         logic [`VX_CFG_NUM_THREADS-1:0] tmask;
+        logic [MASK_TAG_W-1:0] mgen;
         logic [PC_BITS-1:0]     PC;
         logic [31:0]            instr;
     `ifdef VX_CFG_EXT_C_ENABLE
@@ -902,6 +933,7 @@ package VX_gpu_pkg;
         logic [NW_WIDTH-1:0]        wid;
         logic [NCTA_WIDTH-1:0]      cta_id;
         logic [`VX_CFG_NUM_THREADS-1:0]    tmask;
+        logic [MASK_TAG_W-1:0] mgen;
         logic [PC_BITS-1:0]         PC;
         logic [EX_BITS-1:0]         ex_type;
         logic [INST_OP_BITS-1:0]    op_type;
@@ -922,6 +954,7 @@ package VX_gpu_pkg;
         logic [NW_WIDTH-1:0]        wid;
         logic [NCTA_WIDTH-1:0]      cta_id;
         logic [`VX_CFG_NUM_THREADS-1:0]    tmask;
+        logic [MASK_TAG_W-1:0] mgen;
         logic [PC_BITS-1:0]         PC;
         logic [EX_BITS-1:0]         ex_type;
         logic [INST_OP_BITS-1:0]    op_type;
@@ -944,6 +977,7 @@ package VX_gpu_pkg;
         logic [ISSUE_WIS_W-1:0]     wis;
         logic [NCTA_WIDTH-1:0]      cta_id;
         logic [`VX_CFG_NUM_THREADS-1:0]    tmask;
+        logic [MASK_TAG_W-1:0] mgen;
         logic [PC_BITS-1:0]         PC;
         logic [EX_BITS-1:0]         ex_type;
         logic [INST_OP_BITS-1:0]    op_type;
@@ -964,6 +998,7 @@ package VX_gpu_pkg;
         logic [NCTA_WIDTH-1:0]              cta_id;
         logic [SIMD_IDX_W-1:0]              sid;
         logic [`VX_CFG_SIMD_WIDTH-1:0]             tmask;
+        logic [MASK_TAG_W-1:0] mgen;
         logic [PC_BITS-1:0]                 PC;
         logic [EX_BITS-1:0]                 ex_type;
         logic [INST_OP_BITS-1:0]            op_type;
@@ -1056,6 +1091,9 @@ package VX_gpu_pkg;
         logic [PERF_CTR_BITS-1:0] mshr_stalls;
         logic [PERF_CTR_BITS-1:0] mem_stalls;
         logic [PERF_CTR_BITS-1:0] crsp_stalls;
+        logic [PERF_CTR_BITS-1:0] fences;
+        logic [PERF_CTR_BITS-1:0] flush_lt;
+        logic [PERF_CTR_BITS-1:0] flush_walk_lt;
     } cache_perf_t;
 
     typedef struct packed {
@@ -1193,6 +1231,7 @@ package VX_gpu_pkg;
         logic [PERF_CTR_BITS-1:0] stores;
         logic [PERF_CTR_BITS-1:0] ifetch_latency;
         logic [PERF_CTR_BITS-1:0] load_latency;
+        logic [PERF_CTR_BITS-1:0] fence_lt;
    } pipeline_perf_t;
 
     ///////////////////////// LSU memory Parameters ///////////////////////////
@@ -1241,7 +1280,7 @@ package VX_gpu_pkg;
     } lsu_rsp_data_t;
 
     // DXA lmem tag and attr widths for DMA arb.
-    localparam DXA_LMEM_ATTR_W = (BAR_ADDR_W + 1);
+    localparam DXA_LMEM_ATTR_W = (BAR_ADDR_W + BAR_TX_BYTES_W + 1);
     localparam DXA_LMEM_ENGINE_TAG_W = UUID_WIDTH + 1;
     localparam DXA_LMEM_TAG_W = DXA_LMEM_ENGINE_TAG_W + NC_BITS;
     localparam DXA_LMEM_OUT_TAG_W = DXA_LMEM_TAG_W + `ARB_SEL_BITS(`VX_CFG_NUM_DXA_CORES, 1);
