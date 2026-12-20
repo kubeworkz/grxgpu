@@ -89,7 +89,8 @@ private:
   // the frame kick is forwarded to every cluster's raster engine instead.
   void forward_delegated_launch();
 
-  Kmu::Ptr    kmu_;
+  Kmu::Ptr      kmu_;
+  KmuRouter::Ptr kmu_router_;
   std::vector<Cluster::Ptr> clusters_;
   std::vector<core_barrier_t> gbarriers_;
   Memory::Ptr memsim_;

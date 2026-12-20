@@ -56,9 +56,7 @@ public:
   void warp_done(uint32_t wid);
 
   // True while CTAs remain to dispatch or active slots hold live warps.
-  bool running() const {
-    return has_cta_ || has_pending_ || kmu_->running();
-  }
+  bool running() const;
 
   // Kernel start PC of the most recently dispatched CTA. The Fragment Work
   // Distributor reuses it as the entry PC for injected fragment-wave warps
@@ -109,6 +107,11 @@ private:
   kmu_req_t pending_cta_;
   Word      cur_kernel_pc_;
   std::vector<bool> warp_init_mask_;
+  // RTL VX_cta_dispatch DISPATCH pipeline: one cycle to select a free warp,
+  // then one cycle to launch it.
+  bool      launch_valid_;
+  uint32_t  launch_wid_;
+  WarpMask  dispatched_warps_;
 
   // Cluster co-residency: the first CTA of a cluster reserves K consecutive
   // usable slots (pre-wrapping the tail to 0 if the window would overrun the

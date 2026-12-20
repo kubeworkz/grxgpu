@@ -1598,17 +1598,17 @@ void TxArbiter<Type>::on_tick() {
   for (uint32_t o = 0; o < O; ++o) {
     BitVector<> requests(R);
     for (uint32_t r = 0; r < R; ++r) {
-      uint32_t i = o * R + r;
+      uint32_t i = r * O + o;
       if (i >= I)
         continue;
       requests.set(r, !Inputs.at(i).empty());
     }
     if (requests.any()) {
       uint32_t g = arbiters_.at(o).grant(requests);
-      uint32_t i = o * R + g;
+      uint32_t i = g * O + o;
       auto& req_in = Inputs.at(i);
       auto& req = req_in.peek();
-      if (Outputs.at(o).try_send(RspType(req, i), delay_)) {
+      if (Outputs.at(o).try_send(RspType(req, g), delay_)) {
         DT(4, this->name() << " req" << i << "_" << o << ": " << req);
         req_in.pop();
       }
@@ -1644,6 +1644,7 @@ public:
   TxCrossBar(
     const SimContext& ctx,
     const char* name,
+    ArbiterType type,
     uint32_t num_inputs,
     uint32_t num_outputs,
     std::function<uint32_t(const Type& req)> output_sel,
@@ -1656,7 +1657,8 @@ public:
     , lg2_inputs_(log2ceil(num_inputs))
     , lg2_outputs_(log2ceil(num_outputs))
     , output_sel_(output_sel)
-    , collisions_(0) {
+    , collisions_(0)
+    , arbiters_(num_outputs, {type, num_inputs}) {
     assert(num_inputs <= 64);
     assert(num_outputs <= 64);
     assert(ispow2(num_outputs));
@@ -1671,10 +1673,11 @@ public:
   TxCrossBar(
     const SimContext& ctx,
     const char* name,
+    ArbiterType type,
     uint32_t num_inputs,
     uint32_t num_outputs,
     std::function<uint32_t(const Type& req)> output_sel
-  ) : TxCrossBar<Type>(ctx, name, num_inputs, num_outputs,
+  ) : TxCrossBar<Type>(ctx, name, type, num_inputs, num_outputs,
       output_sel, ((num_inputs > 2) || (num_outputs > 2)) ? 1 : 0)
   {}
 
@@ -1684,7 +1687,9 @@ public:
 
 protected:
   void on_reset() {
-    //--
+    for (auto& arb : arbiters_) {
+      arb.reset();
+    }
   }
   void on_tick();
 
@@ -1693,6 +1698,7 @@ protected:
   uint32_t lg2_outputs_;
   std::function<uint32_t(const Type& req)> output_sel_;
   uint64_t collisions_;
+  std::vector<Arbiter> arbiters_;
 
   friend class SimObject<TxCrossBar<Type>>;
 };
@@ -1706,8 +1712,7 @@ void TxCrossBar<Type>::on_tick() {
 
   // process incoming requests
   for (uint32_t o = 0; o < O; ++o) {
-    int32_t input_idx = -1;
-    bool has_collision = false;
+    BitVector<> requests(I);
     for (uint32_t i = 0; i < I; ++i) {
       auto& req_in = Inputs.at(i);
       if (req_in.empty())
@@ -1715,26 +1720,23 @@ void TxCrossBar<Type>::on_tick() {
       auto& req = req_in.peek();
       uint32_t output_idx = 0;
       if (lg2_outputs_ != 0) {
-        // select output index
         output_idx = output_sel_(req);
-        // skip if input is not going to current output
         if (output_idx != o)
           continue;
       }
-      if (input_idx != -1) {
-        has_collision = true;
-        break;
-      }
-      input_idx = i;
+      requests.set(i);
     }
-    if (input_idx != -1) {
-      auto& req_in = Inputs.at(input_idx);
-      auto& req = req_in.peek();
-      if (Outputs.at(o).try_send(RspType(req, input_idx), delay_)) {
-        DT(4, this->name() << " req" << input_idx << "_" << o << ": " << req);
-        req_in.pop();
-      }
-      collisions_ += has_collision;
+    if (requests.none())
+      continue;
+    uint32_t input_idx = arbiters_.at(o).grant(requests);
+    auto& req_in = Inputs.at(input_idx);
+    auto& req = req_in.peek();
+    if (Outputs.at(o).try_send(RspType(req, input_idx), delay_)) {
+      DT(4, this->name() << " req" << input_idx << "_" << o << ": " << req);
+      req_in.pop();
+    }
+    if (requests.count() > 1) {
+      collisions_++;
     }
   }
 }
@@ -1842,7 +1844,7 @@ void TxRxArbiter<Req, Rsp>::on_tick() {
         r = rsp.tag & (R-1);
         out_rsp.tag = rsp.tag >> lg2_num_reqs_;
       }
-      uint32_t i = o * R + r;
+      uint32_t i = r * O + o;
       if (RspOut.at(i).try_send(out_rsp, rsp_delay_)) {
         DT(4, this->name() << " rsp" << o << "_" << i << ": " << out_rsp);
         rsp_in.pop();
@@ -1887,7 +1889,7 @@ public:
     , lg2_inputs_(log2ceil(num_inputs)) {
 
     if (num_inputs != 1 || num_outputs != 1) {
-      crossbar_ = ReqXbar::Create(name, num_inputs, num_outputs, output_sel, req_delay);
+      crossbar_ = ReqXbar::Create(name, type, num_inputs, num_outputs, output_sel, req_delay);
       for (uint32_t i = 0; i < num_inputs; ++i) {
         ReqIn.at(i).bind(&crossbar_->Inputs.at(i));
       }

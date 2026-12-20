@@ -12,6 +12,12 @@
 // limitations under the License.
 
 #include "kmu.h"
+#include "constants.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cstdio>
+#include <cstdlib>
 
 using namespace vortex;
 
@@ -31,6 +37,10 @@ Kmu::Kmu(const SimContext& ctx, const char* name)
   warp_step_[0]    = warp_step_[1]    = warp_step_[2]    = 1;
   group_origin_[0] = group_origin_[1] = group_origin_[2] = 0;
   intra_offset_[0] = intra_offset_[1] = intra_offset_[2] = 0;
+
+  uint32_t num_cores = VX_CFG_NUM_CLUSTERS * NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
+  queues_.resize(num_cores);
+  pop_pending_.assign(num_cores, false);
 }
 
 void Kmu::on_reset() {
@@ -42,6 +52,10 @@ void Kmu::on_reset() {
   cta_id_          = 0;
   group_origin_[0] = group_origin_[1] = group_origin_[2] = 0;
   intra_offset_[0] = intra_offset_[1] = intra_offset_[2] = 0;
+  for (auto& q : queues_) q.clear();
+  std::fill(pop_pending_.begin(), pop_pending_.end(), false);
+  rr_ = 0;
+  last_target_ = 0;
 }
 
 void Kmu::dcr_write(uint32_t addr, uint32_t value) {
@@ -85,7 +99,7 @@ void Kmu::start() {
   }
 }
 
-bool Kmu::step(kmu_req_t* req) {
+bool Kmu::peek_req(kmu_req_t* req) const {
   if (!running_) return false;
 
   // Effective block_idx = group_origin + intra_offset.
@@ -119,7 +133,10 @@ bool Kmu::step(kmu_req_t* req) {
   req->is_first_of_cluster = (intra_offset_[0] == 0)
                           && (intra_offset_[1] == 0)
                           && (intra_offset_[2] == 0);
+  return true;
+}
 
+void Kmu::advance_req() {
   // Advance the intra-cluster offset first (fills the cluster), then the
   // group_origin in (X, Y, Z) order when the inner loop wraps.
   ++cta_id_;
@@ -161,6 +178,72 @@ bool Kmu::step(kmu_req_t* req) {
       }
     }
   }
+}
 
+bool Kmu::peek_cta(uint32_t core_id, kmu_req_t* req) const {
+  if (core_id >= queues_.size()) return false;
+  auto& q = queues_.at(core_id);
+  if (q.empty()) return false;
+  *req = q.front();
   return true;
+}
+
+void Kmu::pop_cta(uint32_t core_id) {
+  if (core_id >= pop_pending_.size()) return;
+  assert(!pop_pending_.at(core_id));
+  pop_pending_.at(core_id) = true;
+}
+
+bool Kmu::has_cta(uint32_t core_id) const {
+  return core_id < queues_.size() && !queues_.at(core_id).empty();
+}
+
+void Kmu::route_ctas() {
+  // ready reflects the pre-pop buffer occupancy, matching the RTL stream
+  // buffer: a full buffer cannot accept a new CTA in the cycle it pops.
+  constexpr size_t kCtaQueueDepth = 2;
+  std::vector<bool> ready(queues_.size());
+  for (size_t c = 0; c < queues_.size(); ++c) {
+    ready[c] = queues_[c].size() < kCtaQueueDepth;
+  }
+
+  int target = -1;
+  kmu_req_t req;
+  if (this->peek_req(&req)) {
+    if (req.is_first_of_cluster) {
+      const uint32_t n = uint32_t(ready.size());
+      for (uint32_t i = 1; i <= n; ++i) {
+        uint32_t c = (rr_ + i) % n;
+        if (ready[c]) {
+          target = int(c);
+          break;
+        }
+      }
+    } else if (last_target_ < ready.size() && ready[last_target_]) {
+      target = int(last_target_);
+    }
+  }
+
+  for (uint32_t c = 0; c < pop_pending_.size(); ++c) {
+    if (!pop_pending_[c]) continue;
+    assert(!queues_[c].empty());
+    queues_[c].pop_front();
+    pop_pending_[c] = false;
+  }
+
+  if (target >= 0) {
+    queues_[target].push_back(req);
+    if (req.is_first_of_cluster) rr_ = uint32_t(target);
+    last_target_ = uint32_t(target);
+    this->advance_req();
+  }
+}
+
+KmuRouter::KmuRouter(const SimContext& ctx, const char* name, Kmu* kmu)
+  : SimObject<KmuRouter>(ctx, name)
+  , kmu_(kmu)
+{}
+
+void KmuRouter::on_tick() {
+  kmu_->route_ctas();
 }

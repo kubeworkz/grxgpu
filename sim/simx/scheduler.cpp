@@ -109,6 +109,10 @@ void Scheduler::on_reset() {
 
   stalled_warps_.reset();
   stalled_warps_next_.reset();
+  deferred_resume_pending_.reset();
+  deferred_resume_apply_.reset();
+  deferred_resume_apply2_.reset();
+  deferred_resume_apply3_.reset();
   active_warps_.reset();
   std::fill(in_async_trap_.begin(), in_async_trap_.end(), false);
   std::fill(trap_epoch_.begin(), trap_epoch_.end(), 0);
@@ -163,6 +167,7 @@ void Scheduler::activate_warp(uint32_t wid, const cta_warp_record_t& rec) {
 
   while (!warp.ipdom_stack.empty()) warp.ipdom_stack.pop();
 
+  warp.dbg_instrs = warp.dbg_br = warp.dbg_fp = warp.dbg_ld = warp.dbg_sf = 0;
   active_warps_.set(wid);
   // CTA activation is not the registered suspend/resume path; clear both the
   // current and next stall state so the freshly-dispatched warp is immediately
@@ -179,17 +184,16 @@ void Scheduler::activate_warp(uint32_t wid, const cta_warp_record_t& rec) {
      << ", mscratch=0x" << std::hex << warp.mscratch << std::dec);
 }
 
+void Scheduler::advance_cta() {
+  uint32_t wid;
+  cta_warp_record_t rec;
+  if (cta_dispatcher_->step(active_warps_, &wid, &rec)) {
+    activate_warp(wid, rec);
+  }
+}
+
 instr_trace_t* Scheduler::schedule(const WarpMask& warp_mask) {
   int scheduled_warp = -1;
-
-  // Dispatch one CTA warp
-  {
-    uint32_t wid;
-    cta_warp_record_t rec;
-    if (cta_dispatcher_->step(active_warps_, &wid, &rec)) {
-      activate_warp(wid, rec);
-    }
-  }
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   // Inject ready fragment waves into free warp slots (RASTER dispatch v2).
@@ -215,6 +219,18 @@ instr_trace_t* Scheduler::schedule(const WarpMask& warp_mask) {
     wspawn_.valid = false;
     this->resume(0);
   }
+
+  // Branch results unlock the warp one cycle later than other stalling
+  // results in RTL: branch_ctl_if is registered after result_if fires.
+  for (uint32_t wid = 0; wid < VX_CFG_NUM_WARPS; ++wid) {
+    if (deferred_resume_apply3_.test(wid) && active_warps_.test(wid) && stalled_warps_next_.test(wid)) {
+      stalled_warps_next_.reset(wid);
+    }
+  }
+  deferred_resume_apply3_ = deferred_resume_apply2_;
+  deferred_resume_apply2_ = deferred_resume_apply_;
+  deferred_resume_apply_ = deferred_resume_pending_;
+  deferred_resume_pending_.reset();
 
   // pick next ready warp
   for (size_t wid = 0, nw = VX_CFG_NUM_WARPS; wid < nw; ++wid) {
@@ -297,6 +313,14 @@ void Scheduler::resume(uint32_t wid) {
   DT(3, core_->name() << " warp-state: wid=" << wid << ", stalled=false");
 }
 
+void Scheduler::defer_resume(uint32_t wid) {
+  if (active_warps_.test(wid) && stalled_warps_next_.test(wid)) {
+    deferred_resume_pending_.set(wid);
+  }
+}
+
+
+
 void Scheduler::advance_pc(const instr_trace_t* trace, uint32_t inc) {
   // Drop stale post-trap fetches. A trace whose trap_epoch trails the
   // warp's current epoch was scheduled BEFORE the most recent async
@@ -325,6 +349,13 @@ bool Scheduler::setTmask(uint32_t wid, const ThreadMask& tmask) {
       ++fwd_retired_;
     }
 #endif
+    if (std::getenv("VX_CTA_TRACE")) {
+      std::fprintf(stderr, "D counts core=%u wid=%u block=(%u,%u) instr=%llu br=%llu fp=%llu lsu=%llu sfu=%llu\n",
+                   core_->id(), wid, warp.cta_csrs.block_idx[0], warp.cta_csrs.block_idx[1],
+                   (unsigned long long)warp.dbg_instrs, (unsigned long long)warp.dbg_br,
+                   (unsigned long long)warp.dbg_fp, (unsigned long long)warp.dbg_ld,
+                   (unsigned long long)warp.dbg_sf);
+    }
     cta_dispatcher_->warp_done(wid);
     return false;
   }

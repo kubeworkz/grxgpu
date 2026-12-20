@@ -26,7 +26,7 @@ public:
 	std::vector<SimChannel<instr_trace_t*>> Inputs;
 	std::vector<SimChannel<instr_trace_t*>> Outputs;
 
-	Dispatcher(const SimContext& ctx, const char* name, Core* core, uint32_t buf_size, uint32_t block_size, uint32_t num_lanes);
+	Dispatcher(const SimContext& ctx, const char* name, Core* core, uint32_t buf_size, uint32_t block_size, uint32_t num_lanes, bool use_priority = false);
 
 	virtual ~Dispatcher();
 
@@ -41,6 +41,8 @@ private:
 	uint32_t num_blocks_;
 	uint32_t num_packets_;
 	uint32_t batch_idx_;
+	bool     use_priority_;
+	bool     fence_mode_;
 	std::vector<int> block_pids_;
 
 	friend class SimObject<Dispatcher>;

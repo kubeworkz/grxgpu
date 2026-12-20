@@ -26,9 +26,11 @@ MemCoalescer::MemCoalescer(
   uint32_t queue_size,
   uint32_t delay
 ) : SimObject<MemCoalescer>(ctx, name)
-  , ReqIn(this)
-  , RspOut(this)
-  , ReqOut(output_size, this)
+  // Single-entry ingress: one request in build/drain flight at a time; a
+  // second request waits upstream rather than in local queue slack.
+  , ReqIn(this, 1)
+  , RspOut(this, 1)
+  , ReqOut(output_size, SimChannel<MemReq>(this, 1))
   , RspIn(output_size, this)
   , input_size_(input_size)
   , output_size_(output_size)
@@ -105,8 +107,9 @@ void MemCoalescer::on_tick() {
       }
     }
 
-    // send memory response
-    RspOut.send(out_rsp, 1);
+    // RTL VX_mem_coalescer passes responses combinationally to the
+    // lmem_switch, which provides the registered response stage.
+    RspOut.send(out_rsp, 0);
     DT(4, this->name() << " mem-rsp: " << out_rsp);
 
     // track remaining responses

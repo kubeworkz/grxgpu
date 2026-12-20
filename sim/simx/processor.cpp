@@ -62,6 +62,9 @@ ProcessorImpl::ProcessorImpl()
     clusters_.at(i) = Cluster::Create(sname, i, this);
   }
 
+  // Route KMU CTAs after the cores tick, matching the RTL arbiter output buffer.
+  kmu_router_ = KmuRouter::Create("kmu_router", kmu_.get());
+
   // create L3 cache; when L3 is enabled it is the LLC, otherwise it is a
   // transparent bypass arbiter and the L2 (or L1) is the LLC.
   l3cache_ = Cache::Create("l3cache", Cache::Config{

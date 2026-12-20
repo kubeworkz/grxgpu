@@ -33,7 +33,7 @@
 using namespace vortex;
 
 SfuUnit::SfuUnit(const SimContext& ctx, const char* name, Core* core)
-	: FuncUnit<VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core)
+	: FuncUnit<VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, 6)
 #ifdef VX_CFG_EXT_DXA_ENABLE
 	, dxa_req_out(this)
 #endif
@@ -678,6 +678,15 @@ void SfuUnit::on_tick() {
 		bool release_warp = trace->fetch_stall;
 		if (std::get_if<WctlType>(&trace->op_type)) {
 			release_warp = wctl_unit_->process(trace);
+			// RTL wakes a warp from warp-control at warp_ctl_if (registered after
+			// execute), independently of the SFU result writeback latency. Release
+			// here as soon as the warp-control state is resolved instead of waiting
+			// for the trace to drain through the SFU result pipeline.
+			auto wctl_type = std::get<WctlType>(trace->op_type);
+			if (trace->fetch_stall && trace->eop && release_warp && wctl_type != WctlType::BAR) {
+				core_->resume(trace->wid);
+				release_warp = false;
+			}
 		} else if (std::get_if<CsrType>(&trace->op_type)) {
 			csr_unit_->process(trace);
 #ifdef VX_CFG_EXT_DXA_ENABLE

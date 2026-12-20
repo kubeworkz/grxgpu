@@ -152,7 +152,8 @@ module VX_socket import VX_gpu_pkg::*;
         .REPL_POLICY    (`VX_CFG_ICACHE_REPL_POLICY),
         .NC_ENABLE      (0),
         .CORE_OUT_BUF   (3),
-        .MEM_OUT_BUF    (2)
+        .MEM_OUT_BUF    (2),
+        .IS_LLC         (DCACHE_IS_LLC)
     ) icache (
     `ifdef PERF_ENABLE
         .cache_perf     (icache_perf),

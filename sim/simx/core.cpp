@@ -60,15 +60,15 @@ public:
     , sequencers_(VX_CFG_NUM_WARPS)
     , mpm_class_(0)
     , ibuffers_(VX_CFG_NUM_WARPS)
+    , ibuffer_staged_(VX_CFG_NUM_WARPS, false)
     , operands_(VX_CFG_ISSUE_WIDTH)
     , dispatchers_((uint32_t)FUType::Count)
     , func_units_((uint32_t)FUType::Count)
     , lmem_switch_(VX_CFG_NUM_LSU_BLOCKS)
     , mem_coalescers_(VX_CFG_NUM_LSU_BLOCKS)
-    , fetch_latch_(ctx, "fetch_latch", 2, 2)
+    , fetch_latch_(ctx, "fetch_latch", 2, 3)
     , decode_latch_(ctx, "decode_latch", 1, 2)
     , pending_icache_(VX_CFG_NUM_WARPS)
-    , commit_arbs_(VX_CFG_ISSUE_WIDTH)
     , ibuffer_arbs_(VX_CFG_ISSUE_WIDTH, {ArbiterType::GTO, PER_ISSUE_WARPS})
     , fu_locked_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
     , fu_credits_(VX_CFG_ISSUE_WIDTH, std::vector<uint32_t>((uint32_t)FUType::Count, 0))
@@ -226,7 +226,7 @@ public:
     // initialize dispatchers
     dispatchers_.at((int)FUType::ALU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_ALU_BLOCKS, VX_CFG_NUM_ALU_LANES);
     dispatchers_.at((int)FUType::FPU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_FPU_BLOCKS, VX_CFG_NUM_FPU_LANES);
-    dispatchers_.at((int)FUType::LSU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_LSU_BLOCKS, VX_CFG_NUM_LSU_LANES);
+    dispatchers_.at((int)FUType::LSU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_LSU_BLOCKS, VX_CFG_NUM_LSU_LANES, true);
     dispatchers_.at((int)FUType::SFU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_SFU_BLOCKS, VX_CFG_NUM_SFU_LANES);
   #ifdef VX_CFG_EXT_TCU_ENABLE
     dispatchers_.at((int)FUType::TCU) = SimPlatform::instance().create_object<Dispatcher>(name.c_str(), simobject_, VX_CFG_DISPATCH_QUEUE_SIZE, VX_CFG_NUM_TCU_BLOCKS, VX_CFG_NUM_TCU_LANES);
@@ -264,13 +264,16 @@ public:
   #endif
   #endif
 
-    // commit arbiters — per-iw inputs are filled at runtime in commit() by
-    // routing per-block FU outputs to commit_arbs_[trace->wid % VX_CFG_ISSUE_WIDTH]
-    // (no static binding because the iw is not knowable at setup time when
-    // NUM_*_BLOCKS < VX_CFG_ISSUE_WIDTH).
+    // commit queues — per-iw, per-FU staging fed at runtime in commit() by
+    // routing per-block FU outputs on trace->wid (no static binding because
+    // the iw is not knowable at setup time when NUM_*_BLOCKS <
+    // VX_CFG_ISSUE_WIDTH). Selection happens inside commit() itself so a
+    // granted beat retires one registered stage after the FU presents it.
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
-      snprintf(sname, 100, "%s-commit-arb%d", name.c_str(), iw);
-      commit_arbs_.at(iw) = TraceArbiter::Create(sname, ArbiterType::RoundRobin, (uint32_t)FUType::Count, 1);
+      auto& queues = commit_queues_.emplace_back();
+      for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
+        queues.emplace_back(std::make_unique<SimChannel<instr_trace_t*>>(simobject_, 2));
+      }
     }
 
     this->reset();
@@ -323,6 +326,10 @@ public:
   // ----- Pipeline stages (private) -----
 
   void schedule() {
+    // The CTA dispatcher is an independent control FSM; it must advance every
+    // cycle even when the core cannot accept another fetch.
+    scheduler_->advance_cta();
+
     // profiling
     perf_stats_.active_warps += scheduler_->active_warps().count();
     perf_stats_.stalled_warps += scheduler_->stalled_warps().count();
@@ -540,6 +547,8 @@ public:
         auto& ibuffer = ibuffers_.at(wid);
         if (ibuffer->empty())
           continue;
+        if (!ibuffer_staged_.at(wid))
+          continue;
 
         // check scoreboard against sequencer micro-op (handles uop WAW/RAW)
         auto trace = ibuffer->peek();
@@ -686,6 +695,9 @@ public:
         ++perf_stats_.scrb_stalls;
       }
     }
+    for (uint32_t wid = 0; wid < VX_CFG_NUM_WARPS; ++wid) {
+      ibuffer_staged_.at(wid) = !ibuffers_.at(wid)->empty();
+    }
   }
 
   void execute() {
@@ -723,10 +735,10 @@ public:
   }
 
   void commit() {
-    // Fan-in: route per-block FU outputs to per-iw commit arbs by trace->wid.
+    // Fan-in: route per-block FU outputs to per-iw commit queues by trace->wid.
     // Each FU has NUM_*_BLOCKS outputs; the original iw was lost during
     // dispatcher aggregation, so we recover it from the warp id and try_send
-    // into the matching commit_arb input slot.
+    // into the matching commit queue.
     for (uint32_t fu = 0; fu < (uint32_t)FUType::Count; ++fu) {
       auto& func_unit = func_units_.at(fu);
       uint32_t nb = func_unit->num_blocks();
@@ -736,26 +748,45 @@ public:
           continue;
         auto trace = fu_out.peek();
         uint32_t iw = trace->wid % VX_CFG_ISSUE_WIDTH;
-        auto& arb_in = commit_arbs_.at(iw)->Inputs.at(fu);
+        auto& arb_in = *commit_queues_.at(iw).at(fu);
         if (arb_in.try_send(trace)) {
           // Release the warp as soon as its stalling instruction's result leaves
           // the functional unit — the branch target / fence / warp-control is
           // resolved at that point. The release lands in stalled_warps so the
           // scheduler observes it next cycle.
           if (trace->eop && trace->resume_warp) {
-            scheduler_->resume(trace->wid);
+            if (std::get_if<BrType>(&trace->op_type)) {
+              scheduler_->defer_resume(trace->wid);
+            } else {
+              scheduler_->resume(trace->wid);
+            }
           }
           fu_out.pop();
         }
       }
     }
 
-    // process completed instructions
+    // process completed instructions: one beat per issue slice per cycle,
+    // granted fixed-priority in EX-unit order (ALU highest, then LSU, SFU,
+    // FPU, TCU) — a busy higher class starves lower ones' writebacks.
+    static constexpr FUType kCommitPrio[] = {
+      FUType::ALU, FUType::LSU, FUType::SFU, FUType::FPU,
+    #ifdef VX_CFG_EXT_TCU_ENABLE
+      FUType::TCU,
+    #endif
+    };
     for (uint32_t iw = 0; iw < VX_CFG_ISSUE_WIDTH; ++iw) {
-      auto& commit_arb = commit_arbs_.at(iw);
-      if (commit_arb->Outputs.at(0).empty())
+      SimChannel<instr_trace_t*>* granted = nullptr;
+      for (auto fu : kCommitPrio) {
+        auto& queue = *commit_queues_.at(iw).at((uint32_t)fu);
+        if (!queue.empty()) {
+          granted = &queue;
+          break;
+        }
+      }
+      if (!granted)
         continue;
-      auto trace = commit_arb->Outputs.at(0).peek().data;
+      auto trace = granted->peek();
 
       // advance to commit stage
       DT(3, simobject_->name() << "-pipeline commit: " << *trace);
@@ -799,7 +830,7 @@ public:
       trace->~instr_trace_t();
       trace_pool_.deallocate(trace, 1);
 
-      commit_arb->Outputs.at(0).pop();
+      granted->pop();
     }
   }
 
@@ -842,6 +873,7 @@ public:
       ibuffer->pop();
     }
     ibuf_inflight_.at(wid) = 0;
+    ibuffer_staged_.at(wid) = false;
     // The sequencer may cache the just-flushed trace in state_.current_uop
     // (set by seq->get() during a prior issue tick where the trace stalled
     // on scoreboard or FU lock). That cached pointer is now dangling —
@@ -976,6 +1008,7 @@ private:
   Scheduler::Ptr scheduler_;
 
   std::vector<TFifo<instr_trace_t*>::Ptr> ibuffers_;
+  std::vector<bool> ibuffer_staged_;
   Scoreboard::Ptr scoreboard_;
   std::vector<Operands::Ptr> operands_;
   std::vector<Dispatcher::Ptr> dispatchers_;
@@ -997,7 +1030,9 @@ private:
 
   mutable PerfStats perf_stats_;
 
-  std::vector<TraceArbiter::Ptr> commit_arbs_;
+  // [iw][fu] commit staging: FU outputs land here one registered stage
+  // before retirement; commit() grants among them fixed-priority.
+  std::vector<std::vector<std::unique_ptr<SimChannel<instr_trace_t*>>>> commit_queues_;
 
   std::vector<Arbiter> ibuffer_arbs_;
 

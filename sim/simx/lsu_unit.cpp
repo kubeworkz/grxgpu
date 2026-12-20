@@ -74,7 +74,10 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 }
 
 LsuUnit::LsuUnit(const SimContext& ctx, const char* name, Core* core)
-	: FuncUnit<VX_CFG_NUM_LSU_BLOCKS>(ctx, name, core)
+	// Hold the multi-stage result pipeline between the LSU slice response
+	// interface and commit: VX_lsu_slice rsp_buf, rsp_arb OUT_BUF(3) and
+	// VX_lane_gather OUT_BUF(3), modeled by the output delay and depth.
+	: FuncUnit<VX_CFG_NUM_LSU_BLOCKS>(ctx, name, core, 3)
 #ifdef TCU_META_ENABLE
 	, TcuReqIn(this)
 	, TcuRspOut(this)
@@ -208,11 +211,10 @@ void LsuUnit::process_response_step(uint32_t b) {
 
 	auto trace = entry.trace;
 	auto& output = Outputs.at(b);
-	// Only stall if THIS response would terminate the request and the
-	// output is full (we'd lose the trace forwarding). Non-terminal
-	// responses can still update entry state without touching output.
-	bool is_terminal = (entry.count == lsu_rsp.mask.count()) && entry.eop;
-	if (is_terminal && output.full())
+	// Every response fragment retires through its own writeback slot, one
+	// per cycle, so a full output backpressures the whole response stream,
+	// not just the final fragment.
+	if (output.full())
 		return; // stall
 	DT(3, this->name() << " mem-rsp: " << lsu_rsp);
 	assert(entry.count != 0);
@@ -261,11 +263,24 @@ void LsuUnit::process_response_step(uint32_t b) {
 		}
 	}
 	entry.count -= lsu_rsp.mask.count(); // track remaining
-	if (entry.count == 0) {
+	bool is_final = (entry.count == 0);
+	if (is_final) {
 		state.pending_reqs.release(lsu_rsp.tag);
-		if (entry.eop) {
-			output.send(trace, 1);
-		}
+	}
+	if (is_final && entry.eop) {
+		// RTL result path: VX_lsu_slice rsp_buf (1), rsp_arb OUT_BUF(3) (1),
+		// VX_lane_gather OUT_BUF(3) (1); Core::commit models the commit arb.
+		output.send(trace, 3);
+	} else {
+		// A non-final fragment still spends a commit-port slot: it drains
+		// as a writeback-less beat that carries no retirement, so a
+		// multi-fragment load holds the commit port for one cycle per
+		// fragment instead of retiring in a single beat.
+		auto beat_alloc = core_->trace_pool().allocate(1);
+		auto beat = new (beat_alloc) instr_trace_t(*trace);
+		beat->wb = false;
+		beat->eop = false;
+		output.send(beat, 3);
 	}
 	pending_loads_ -= lsu_rsp.mask.count();
 	lsu_rsp_in.pop();
@@ -287,7 +302,28 @@ void LsuUnit::ingest_inputs(uint32_t b) {
 	auto lsu_type_tag = std::get_if<LsuType>(&trace->op_type);
 	if (lsu_type_tag && *lsu_type_tag == LsuType::FENCE && !state.req_queue.empty())
 		return;
+	// Reserve pending-pool slots for load/AMO beats at admission, matching
+	// RTL lsu_slice ready gating when the pending index buffer is full.
+	uint32_t slots = 0;
+	const bool is_store = lsu_type_tag && *lsu_type_tag == LsuType::STORE;
+	const bool is_fence = lsu_type_tag && *lsu_type_tag == LsuType::FENCE;
+	const bool is_amo = std::get_if<AmoType>(&trace->op_type) != nullptr;
+	if (!is_store && !is_fence) {
+		uint32_t active = 0;
+		for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+			if (trace->tmask.test(t)) ++active;
+		}
+		if (active != 0) {
+			slots = (active + VX_CFG_NUM_LSU_LANES - 1) / VX_CFG_NUM_LSU_LANES;
+		}
+	}
+	if (slots != 0
+		&& state.pending_reqs.size() + state.reserved_load_slots + slots > VX_CFG_LSU_PENDING_SIZE)
+		return;
+	(void)is_amo;
 	state.req_queue.push(trace);
+	state.req_slots.push_back(slots);
+	state.reserved_load_slots += slots;
 	input.pop();
 }
 
@@ -318,7 +354,11 @@ void LsuUnit::process_request_step(uint32_t b) {
 	// not gated by the fence lock — its entries still hold fence release via
 	// pending_reqs.empty().
 	if (b == 0 && !TcuReqIn.empty()) {
-		if (!state.pending_reqs.full() && !core_->lmem_switch(0)->ReqIn.full()) {
+		// TCU metadata requests share the LSU scheduler pending pool with the
+		// LSU client, so they must reserve against slots held by queued LSU
+		// load/AMO requests too.
+		if (state.pending_reqs.size() + state.reserved_load_slots < VX_CFG_LSU_PENDING_SIZE
+		 && !core_->lmem_switch(0)->ReqIn.full()) {
 			LsuReq lsu_req = TcuReqIn.peek();
 			uint32_t count = lsu_req.mask.count();
 			std::vector<mem_addr_size_t> lane_entries(VX_CFG_NUM_LSU_LANES);
@@ -399,6 +439,8 @@ void LsuUnit::process_request_step(uint32_t b) {
 		fence_start_cyc[b] = SimPlatform::instance().cycles();
 		core_->lmem_switch(b)->ReqIn.send(lsu_req);
 		DT(3, this->name() << " fence-flush: " << lsu_req);
+		state.reserved_load_slots -= state.req_slots.front();
+		state.req_slots.pop_front();
 		state.req_queue.pop();
 		return;
 	}
@@ -506,6 +548,10 @@ void LsuUnit::process_request_step(uint32_t b) {
 
 		uint32_t tag = 0;
 		if (!is_write || is_amo) {
+			__assert(state.reserved_load_slots > 0 && state.req_slots.front() > 0,
+				"LSU pending-pool slot reservation underflow");
+			--state.reserved_load_slots;
+			--state.req_slots.front();
 			// pending_reqs allocation: AMOs need a return, so they're tracked
 			// the same way as loads. Encode AMO width in lsu_args so the
 			// existing response formatter sign-extends correctly.
@@ -539,8 +585,12 @@ void LsuUnit::process_request_step(uint32_t b) {
 
 	if (state.remain_addrs == 0) {
 		if (direct_commit) {
-			Outputs.at(b).send(trace);
+			// no_rsp_buf (1) + rsp_arb (1) + lane_gather (1), minus the
+			// commit queue stage that Core::commit adds on the load path.
+			Outputs.at(b).send(trace, 2);
 		}
+		state.reserved_load_slots -= state.req_slots.front();
+		state.req_slots.pop_front();
 		state.req_queue.pop();
 	}
 }
@@ -549,12 +599,11 @@ void LsuUnit::on_tick() {
 	core_->perf_stats().load_latency += pending_loads_;
 
 	for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
-		// Drain-before-fill ordering: consume responses, dispatch from req_queue
-		// as it stood at the start of this cycle, THEN ingest one new trace for
-		// next cycle. Dispatching before ingest makes req_queue a 1-cycle stage
-		// rather than a same-tick passthrough.
-		this->process_response_step(b);
+		// Register the pending-pool release on the clock edge: dispatch before
+		// consuming responses so a slot released this tick is only reusable on
+		// the next tick, matching the RTL allocator.
 		this->process_request_step(b);
 		this->ingest_inputs(b);
+		this->process_response_step(b);
 	}
 }

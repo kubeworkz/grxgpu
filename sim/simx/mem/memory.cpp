@@ -32,6 +32,10 @@ using namespace vortex;
 
 class Memory::Impl {
 private:
+	// The platform memory crossbar completes a registered response handshake
+	// at the device boundary. Use the default one-cycle channel transfer for
+	// it; an explicit zero delay would bypass that response register.
+
 	Memory*   simobject_;
 	Config    config_;
 	std::vector<std::pair<uint32_t, MemRsp>> pending_amo_rsps_;

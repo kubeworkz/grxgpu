@@ -102,6 +102,11 @@ struct warp_t {
 
   // CTA CSR values set at dispatch time
   cta_csrs_t                        cta_csrs;
+  uint64_t                          dbg_instrs = 0;
+  uint64_t                          dbg_br = 0;
+  uint64_t                          dbg_fp = 0;
+  uint64_t                          dbg_ld = 0;
+  uint64_t                          dbg_sf = 0;
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   // Per-lane fragment stamp, delivered WITH the launch (the raster engine
@@ -127,6 +132,8 @@ public:
   instr_trace_t* schedule(const WarpMask& warp_mask);
   void suspend(uint32_t wid);
   void resume(uint32_t wid);
+  void defer_resume(uint32_t wid);
+  void advance_cta();
   // Advance the warp's PC by `inc` bytes (called at decode with 2 or 4
   // depending on is_rvc; mirrors RTL warp_pcs update on decode_sched_if).
   // Pass the trace whose decode is firing so a stale post-trap fetch
@@ -243,6 +250,10 @@ private:
   WarpMask active_warps_;
   WarpMask stalled_warps_;       // registered (current) state read by schedule()
   WarpMask stalled_warps_next_;  // next-state written by suspend()/resume()
+  WarpMask deferred_resume_pending_;
+  WarpMask deferred_resume_apply_;
+  WarpMask deferred_resume_apply2_;
+  WarpMask deferred_resume_apply3_;
   // Per-warp gate set on async-trap entry, cleared on mret. Lets the
   // RTU callback drain decide when it is safe to fire a follow-on
   // CB_YIELD on the same warp.
