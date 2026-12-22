@@ -22,6 +22,7 @@
 - [Debugging](debugging.md): debugging configurations for each Vortex driver
 - [Kernel Debugging](kernel_debugging.md): source-level kernel debugging with GDB and OpenOCD
 - [Perfetto Analysis](perfetto_analysis.md): performance analysis with Perfetto traces
+- [SimX vs RTL Load Latency Breakdown](simx_vs_rtl_load_lat_breakdown.md): cycle breakdown for the first-miss and last-hit loads in `sgemv -m16 -n64`
 - [Synthesis and Power Analysis](synthesis_analysis.md): FPGA/ASIC synthesis flows and PPA reporting
 - [SimObject Framework](simobject.md): the SimX simulator's component model
 - [Coding Guidelines — Verilog](coding_guidelines_verilog.md)
