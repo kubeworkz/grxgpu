@@ -1,0 +1,13 @@
+tree: /tmp/shape16-param.tree (227246991 bytes)
+stage: Verilator Tree Dump (format 0x3900) from <e633038> to <e7686572>
+VX_cluster               1
+VX_socket__pi            16
+VX_core__pi              16
+VX_cache_cluster__pi     32
+VX_cache_wrap__pi        34
+--- cluster body (lines 11655..15145) ---
+sockets_in_cluster_body: 16
+--- memory port arrays ---
+l2_mem_bus_if_in_cluster_body: l2_mem_bus_if__BRA__0__KET__ l2_mem_bus_if__BRA__1__KET__ 
+per_cluster_mem_bus_if: 2
+per_socket_mem_bus_if:  32

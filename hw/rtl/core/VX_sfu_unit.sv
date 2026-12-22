@@ -183,6 +183,11 @@ import VX_raster_pkg::*;
         .result_if  (pe_result_if[PE_IDX_WCTL])
     );
 
+`ifdef EXT_GFX_ANY_ENABLE
+    // Fragment-record read port shared by the CSR unit and the graphics window.
+    VX_gfx_win_rd_if #(.NUM_LANES (NUM_LANES), .NUM_PORTS (1)) gfxw_frag_rd_if();
+`endif
+
     VX_csr_unit #(
         .INSTANCE_ID (`SFORMATF(("%s-csr", INSTANCE_ID))),
         .CORE_ID   (CORE_ID),
@@ -205,6 +210,10 @@ import VX_raster_pkg::*;
         .sched_csr_if   (sched_csr_if),
         .result_if      (pe_result_if[PE_IDX_CSRS]),
         .dcr_csr_if     (dcr_csr_if)
+    `ifdef EXT_GFX_ANY_ENABLE
+        ,
+        .frag_rd_if     (gfxw_frag_rd_if)
+    `endif
     );
 
 `ifdef VX_CFG_EXT_DXA_ENABLE
@@ -357,7 +366,9 @@ import VX_raster_pkg::*;
         .cons_rd_if    (gfxw_cons_rd_if),
         .cons_wr_if    (gfxw_cons_wr_if),
         // FWD raster payload write port (2nd consumer write port)
-        .rast_wr_if    (gfxw_rast_wr_if)
+        .rast_wr_if    (gfxw_rast_wr_if),
+        // Fragment-record CSR read port
+        .frag_rd_if    (gfxw_frag_rd_if)
     `ifdef VX_CFG_EXT_RTU_ENABLE
         ,
         .rtu_bus_if (rtu_bus_if),

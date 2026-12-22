@@ -170,7 +170,7 @@ public:
             // notify_bar_id arrives in raw (encoded) form: low byte = cta_no,
             // bits[30:8] = bar_no. Decode to flat barrier index before release.
             uint32_t decoded = bar_decode_id(req.flags.dxa_notify_bar_id, VX_CFG_NUM_BARRIERS);
-            core->barrier_event_release(decoded);
+            core->barrier_event_release(decoded, req.dxa_notify_bytes);
           }
         });
       }

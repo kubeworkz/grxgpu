@@ -72,7 +72,12 @@ module VX_gfx_window import VX_gpu_pkg::*, VX_gfx_window_pkg::*; #(
     // FWD raster payload write port (the raster distributor stages each lane's
     // frag_payload_t word into the window). Highest write priority, so its
     // `ready` is constant and the distributor never stalls.
-    VX_gfx_win_wr_if.slave                                    rast_wr_if
+    VX_gfx_win_wr_if.slave                                    rast_wr_if,
+
+    // Fragment-record CSR read port: FRAG_POS/FRAG_PID are the raster-seeded
+    // record words, so the CSR unit reads them straight out of the window. One
+    // slot per read, one cycle of latency, like every other window read.
+    VX_gfx_win_rd_if.slave                                 frag_rd_if
 
 `ifdef VX_CFG_EXT_RTU_ENABLE
     ,
@@ -98,7 +103,7 @@ module VX_gfx_window import VX_gpu_pkg::*, VX_gfx_window_pkg::*; #(
     localparam RAM_SIZE    = `VX_CFG_NUM_WARPS * WIN_GROUPS * GFXW_SLOT_COUNT;
     localparam RAM_ADDRW   = `CLOG2(RAM_SIZE);
     localparam RAM_DATAW   = 32 * NUM_LANES;
-    localparam RD_PORTS    = CONS_RD_PORTS + 1;   // + the core-op port
+    localparam RD_PORTS    = CONS_RD_PORTS + 2;   // + the core-op port + the frag-CSR port
 
     // The address packs {warp, simd-group, slot}; both strides must be powers of
     // two or the concatenation below degenerates into a multiplier.
@@ -202,6 +207,11 @@ module VX_gfx_window import VX_gpu_pkg::*, VX_gfx_window_pkg::*; #(
         assign ram_rden[p + 1]  = 1'b1;
         assign cons_rd_if.data[p] = ram_rdata[p + 1];
     end
+
+    // Fragment-record CSR port (mirror RD_PORTS-1): serves FRAG_POS/FRAG_PID.
+    assign ram_raddr[RD_PORTS-1] = win_addr(frag_rd_if.req.wid, frag_rd_if.req.tbase, frag_rd_if.req.slot[0]);
+    assign ram_rden[RD_PORTS-1]  = 1'b1;
+    assign frag_rd_if.data[0]    = ram_rdata[RD_PORTS-1];
 
     // ── raster seed (top priority: constant ready) ─────────────────────────
     assign req_rast    = rast_wr_if.valid;

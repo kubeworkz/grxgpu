@@ -30,7 +30,10 @@ module VX_om_arb import VX_gpu_pkg::*, VX_om_pkg::*; #(
     VX_om_bus_if.master    bus_out_if [NUM_OUTPUTS]
 );
 
-    localparam REQ_DATAW  = UUID_WIDTH + NUM_LANES * (1 + 2 * `VX_OM_DIM_BITS + $bits(om_color_t) + `VX_OM_DEPTH_BITS + 1);
+    // The arbiter buffers the raw request word, so this must list every field of
+    // VX_om_bus_if.req_data_t in order: a missing field silently drops itself and
+    // everything above it in the struct (uuid, coverage mask) on every request.
+    localparam REQ_DATAW  = UUID_WIDTH + NUM_LANES * (1 + 2 * `VX_OM_DIM_BITS + $bits(om_color_t) + `VX_OM_DEPTH_BITS + 1) + 1 + NUM_LANES * 32;
 
     wire [NUM_INPUTS-1:0]                 req_valid_in;
     wire [NUM_INPUTS-1:0][REQ_DATAW-1:0]  req_data_in;

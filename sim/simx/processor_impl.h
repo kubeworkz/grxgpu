@@ -38,6 +38,13 @@ public:
 
   void reset();
 
+  // Re-arm the model for a kernel launch. Clears microarchitectural state but
+  // preserves the architectural perf counters, which in the RTL clear only
+  // with the core.
+  void launch_reset();
+
+  bool preserve_perf() const { return preserve_perf_; }
+
   int run();
 
   // Single-cycle step; see Processor::cycle() doc. Lazily initializes
@@ -82,7 +89,8 @@ private:
   // the frame kick is forwarded to every cluster's raster engine instead.
   void forward_delegated_launch();
 
-  Kmu::Ptr    kmu_;
+  Kmu::Ptr      kmu_;
+  KmuRouter::Ptr kmu_router_;
   std::vector<Cluster::Ptr> clusters_;
   std::vector<core_barrier_t> gbarriers_;
   Memory::Ptr memsim_;
@@ -96,6 +104,7 @@ private:
   // kmu_->start()). reset() clears it so a back-to-back kernel launch
   // via cycle() re-dispatches the KMU.
   bool is_cycle_initialized_;
+  bool preserve_perf_ = false;
 };
 
 }

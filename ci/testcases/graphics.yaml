@@ -384,6 +384,17 @@ tests:
   app: gfx_draw3d
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
+# Fragment-record CSR readback (FRAG_POS / FRAG_PID): the fragment shader logs the
+# {pos, pid} record it read back and the host checks every shaded pixel against
+# the coverage walk. The app validates itself on each model, so no image golden
+# is needed. Runs on both drivers so either one can regress on its own.
+- id: gfx_frag_csr
+  via: blackbox
+  app: gfx_frag_csr
+  drivers:
+  - simx
+  - rtlsim
+  configs: -DVX_CFG_EXT_RASTER_ENABLE
 - id: gfx_draw3d-9
   via: blackbox
   drivers:
@@ -539,6 +550,7 @@ tests:
 # both drivers, cycles must agree within tolerance (see model_parity.yaml).
 - id: model_parity-tex
   check: model_parity
+  shape: {clusters: 1, cores: 4}
   # Execution passes and retired instructions match exactly; only the cycle
   # counts diverge (~12%). The memory-backed gfx window reads TEX operands
   # synchronously (one-cycle RAM latency) where the SimX TEX model still assumes
@@ -551,17 +563,35 @@ tests:
   args: -i toad.png -r toad_ref_f0.png -f 0 -g 0
 - id: model_parity-raster
   check: model_parity
-  # Pre-existing: both drivers render the correct image, but the SimX raster
-  # model retires a different instruction count than RTL (simx 12422 vs rtlsim
-  # 11894 — rtlsim matches the recorded perf baseline). Predates the gfx-window
-  # redesign; needs the SimX raster fragment model aligned to RTL.
-  known_issue: "pre-existing SimX-vs-RTL raster instruction-count divergence (execution passes, images match)"
+  shape: {clusters: 1, cores: 4}
   via: blackbox
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
+# Fragment-record CSR readback (FRAG_POS / FRAG_PID) on both models. The app is
+# self-checking: the shader logs the record it read and the host checks every
+# shaded pixel against the coverage walk, so each leg is validated on its own.
+# The parity case below runs the same app on both models and checks the cycle
+# estimate and the retired-instruction count against each other. It needed the
+# SimX fragment-launch prologue skip to line the two instruction models up.
+- id: model_parity-frag-csr
+  check: model_parity
+  shape: {clusters: 1, cores: 4}
+  via: blackbox
+  app: gfx_frag_csr
+  configs: -DVX_CFG_EXT_RASTER_ENABLE
+  touches:
+  - hw/rtl/core/VX_csr_unit.sv
+  - hw/rtl/core/VX_sfu_unit.sv
+  - hw/rtl/gfx/VX_gfx_window.sv
+  - hw/rtl/raster/VX_raster_dispatch.sv
+  - sim/simx/csr_unit.cpp
+  - sim/simx/sfu_unit.cpp
+  - sim/simx/scheduler.cpp
+  - tests/graphics/gfx_frag_csr
 - id: model_parity-om
   check: model_parity
+  shape: {clusters: 1, cores: 4}
   via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
@@ -579,7 +609,7 @@ tests:
   via: blackbox
   app: gfx_tex
   args: -i toad.png -r toad_ref_f0.png -f 0 -g 0
-  configs: -DVX_CFG_EXT_TEX_ENABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_ISSUE_WIDTH=4
 
 # Perf-regression twin of the model_parity-raster benchmark (same run, cycles-vs-baseline).
 - id: perf_gate-raster
@@ -587,7 +617,7 @@ tests:
   via: blackbox
   app: gfx_raster
   args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_ISSUE_WIDTH=4
 
 # Perf-regression twin of the model_parity-om benchmark (same run, cycles-vs-baseline).
 - id: perf_gate-om
@@ -595,18 +625,18 @@ tests:
   via: blackbox
   app: gfx_om
   args: -w 128 -h 128 -r whitebox_128.png
-  configs: -DVX_CFG_EXT_OM_ENABLE
+  configs: -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_ISSUE_WIDTH=4
 
 # Full-pipeline (TEX+RASTER+OM) parity + perf-gate on box.cgltrace — catches
 # cross-FF-unit interactions the per-unit model_parity/perf_gate cases miss.
 - id: model_parity-draw3d
   check: model_parity
-  # Pre-existing: both drivers render box.cgltrace correctly (rtlsim retires
-  # 143143 instrs, matching the recorded perf baseline), but the SimX graphics
-  # model retires far fewer (~71753) than RTL. The instruction-count divergence
-  # predates the gfx-window redesign and is a SimX graphics-model fidelity gap,
-  # not a functional error; needs the SimX raster/OM fragment model aligned.
-  known_issue: "pre-existing SimX-vs-RTL graphics instruction-count divergence (execution passes, image matches baseline)"
+  shape: {clusters: 1, cores: 4}
+  # Both drivers render box.cgltrace correctly and retire the same instruction
+  # count (203280 over the trace's two draw calls). The second draw re-enters the
+  # fragment shader at its dispatch window instead of re-running the 4-instruction
+  # CTA prologue: the RTL's warp_init_mask_r and warp_pcs survive a kernel launch,
+  # because a raster launch always carries ctx_id 0.
   via: blackbox
   app: gfx_draw3d
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
@@ -616,4 +646,4 @@ tests:
   via: blackbox
   app: gfx_draw3d
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_ISSUE_WIDTH=4

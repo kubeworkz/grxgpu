@@ -1,0 +1,29 @@
+# Repository revision for the 2026-12-11 aarch64 SimX 128-cubed run
+
+- Repository: https://github.com/kubeworkz/grxgpu
+- Branch: dxa-credit-fix
+- Code under test: the tree staged to the server is stamped
+  /home/ubuntu/grxgpu-t4/SOURCE_REV.txt = 21e7627db
+  (docs(evidence): file the 32-thread 512³ run and quote 84.0 FLOP/cycle in §11)
+- HEAD at filing: dadf57b32 (docs(install_vortex): name the llvm-vortex clang
+  revision, not gcc, as the thing that moves a simulated cycle count)
+- No non-docs commit exists between 21e7627db and dadf57b32, so the device and
+  host code under test is the same tree; only docs differ.
+- The server copy is a staged tarball, not a git worktree: it has SOURCE_REV.txt
+  and no .git directory, so `git status` is unavailable there.
+- Build tree: /home/ubuntu/grxgpu-t4/build32 on the server, configure --xlen=32
+  --tooldir=/home/ubuntu/tools-4c836512 --osversion=ubuntu/focal
+
+## Submodules of the filing worktree (git submodule status)
+
+ e5a599b8c002ec9d792bbb691ac8563bb3fa7372 third_party/cocogfx
+ 355c388ed0899643d41194aed22d3bd2c09e84b3 third_party/cvfpu
+ aaf5736dffa521603b681fd5853760c671446c85 third_party/hardfloat
+ e62c84a6f0e06566ba6e182d308434b4532068a5 third_party/ramulator
+ b51ef8f3201669b2288104c28546fc72532a1ea4 third_party/softfloat
+
+## Worktree state at filing
+
+- Tracked changes: third_party/cocogfx shows a modified-worktree flag. The run
+  does not build or read cocogfx.
+- Untracked: scratchpad/ (not part of the build).

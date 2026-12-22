@@ -58,6 +58,12 @@ module VX_tcu_tfr_shared_mul import VX_tcu_pkg::*;  #(
 `define TFR_MUL_F16_ENABLE
 `endif
 
+`ifdef VX_CFG_TCU_MXFP6_ENABLE
+`define TFR_MUL_F6_ENABLE
+`elsif VX_CFG_TCU_NVFP6_ENABLE
+`define TFR_MUL_F6_ENABLE
+`endif
+
 
 `ifdef TFR_MUL_F16_ENABLE
     // F16 / BF16 / TF32
@@ -174,6 +180,48 @@ module VX_tcu_tfr_shared_mul import VX_tcu_pkg::*;  #(
 `endif
 `endif
 
+`ifdef TFR_MUL_F6_ENABLE
+    // MXFP6 / NVFP6
+    wire [TCK-1:0][24:0]      mul_f6_sig;
+    wire [TCK-1:0][EXP_W-1:0] mul_f6_exp;
+    fedp_excep_t [TCK-1:0]    mul_f6_exc;
+
+    wire [SF-1:0][TCK-1:0][24:0]      mul_f6_sig_s;
+    wire [SF-1:0][TCK-1:0][EXP_W-1:0] mul_f6_exp_s;
+    fedp_excep_t [SF-1:0][TCK-1:0]    mul_f6_exc_s;
+
+    for (genvar s = 0; s < SF; ++s) begin : g_mul_f6_sf
+        VX_tcu_tfr_mul_f6 #(
+            .N(N),
+            .TCK(TCK),
+            .W(W),
+            .WA(WA),
+            .EXP_W(EXP_W),
+            .USE_DSP(USE_DSP)
+        ) mul_f6 (
+            .clk        (clk),
+            .valid_in   (valid_in),
+            .req_id     (req_id),
+            .vld_mask   (vld_mask),
+            .fmt_f      (fmt_s[3:0]),
+            .a_row      (a_row),
+            .b_col      (b_col),
+            .sf_a       (sf_a[s]),
+            .sf_b       (sf_b[s]),
+            .result_sig (mul_f6_sig_s[s]),
+            .result_exp (mul_f6_exp_s[s]),
+            .exceptions (mul_f6_exc_s[s])
+        );
+    end
+
+    for (genvar i = 0; i < TCK; ++i) begin : g_mul_f6_lane
+        localparam SF_SLOT = (i * SF) / TCK;
+        assign mul_f6_sig[i] = mul_f6_sig_s[SF_SLOT][i];
+        assign mul_f6_exp[i] = mul_f6_exp_s[SF_SLOT][i];
+        assign mul_f6_exc[i] = mul_f6_exc_s[SF_SLOT][i];
+    end
+`endif
+
 `ifdef VX_CFG_TCU_INT8_ENABLE
     // I8 / U8
     wire [TCK-1:0][24:0] mul_int8_sig;
@@ -250,6 +298,12 @@ module VX_tcu_tfr_shared_mul import VX_tcu_pkg::*;  #(
     `endif
     `endif
 
+    `ifdef TFR_MUL_F6_ENABLE
+        .sig_f6     (mul_f6_sig),
+        .exp_f6     (mul_f6_exp),
+        .exc_f6     (mul_f6_exc),
+    `endif
+
     `ifdef VX_CFG_TCU_INT8_ENABLE
         .sig_int8   (mul_int8_sig),
     `endif
@@ -293,4 +347,8 @@ endmodule
 
 `ifdef TFR_MUL_F16_ENABLE
 `undef TFR_MUL_F16_ENABLE
+`endif
+
+`ifdef TFR_MUL_F6_ENABLE
+`undef TFR_MUL_F6_ENABLE
 `endif

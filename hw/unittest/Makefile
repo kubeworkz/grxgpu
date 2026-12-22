@@ -25,6 +25,9 @@ all:
 	$(MAKE) -C fsqrt_unit
 	$(MAKE) -C fcvt_unit
 	$(MAKE) -C fdivsqrt_unit
+	$(MAKE) -C amo_unit
+	$(MAKE) -C dpx_alu
+	$(MAKE) -C bar_tx
 
 run:
 	$(MAKE) -C generic_queue run
@@ -53,12 +56,20 @@ run:
 	$(MAKE) -C fsqrt_unit run
 	$(MAKE) -C fcvt_unit run
 	$(MAKE) -C fdivsqrt_unit run
+	$(MAKE) -C amo_unit run
+	$(MAKE) -C dpx_alu run
+	$(MAKE) -C bar_tx run
 
 # T0 JTAG debug path. RV32-only: the boot image is RV32 and the SRAM/result
 # map assumes 32-bit addressing, so the catalog lane that runs it is pinned to
 # xlen 32. Kept out of `all`/`run` so a 64-bit tree does not try to build it.
 run-t0:
 	$(MAKE) -C t0_dbg run
+
+# One 16-core cluster behind the SBA. RV32-only for the same reason as run-t0,
+# and it asserts the 16-core shape, so the catalog lane pins both.
+run-t0-cluster:
+	$(MAKE) -C t0_cluster run
 
 # FPU arithmetic units only — executed (not just built) so CI gates correctness.
 run-fpu:
@@ -149,4 +160,7 @@ clean:
 	$(MAKE) -C fsqrt_unit clean
 	$(MAKE) -C fcvt_unit clean
 	$(MAKE) -C fdivsqrt_unit clean
+	$(MAKE) -C amo_unit clean
+	$(MAKE) -C dpx_alu clean
+	$(MAKE) -C t0_cluster clean
 	$(MAKE) -C t0_dbg clean

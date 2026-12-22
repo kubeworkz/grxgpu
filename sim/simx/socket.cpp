@@ -77,7 +77,10 @@ public:
     // connect l1 caches to outgoing memory interfaces
     for (uint32_t i = 0; i < VX_CFG_L1_MEM_PORTS; ++i) {
       snprintf(sname, 100, "%s-l1_arb%d", name.c_str(), i);
-      auto l1_arb = MemArbiter::Create(sname, ArbiterType::RoundRobin, 2 * overlap, overlap);
+      // RTL VX_mem_bus_arb on the shared L1 port uses REQ_OUT_BUF(3) and
+      // RSP_OUT_BUF(3): both the request and response boundary are registered
+      // one-cycle stages.
+      auto l1_arb = MemArbiter::Create(sname, ArbiterType::RoundRobin, 2 * overlap, overlap, 1, 1);
 
       if (i < overlap) {
         icaches_->mem_req_out.at(i).bind(&l1_arb->ReqIn.at(i));

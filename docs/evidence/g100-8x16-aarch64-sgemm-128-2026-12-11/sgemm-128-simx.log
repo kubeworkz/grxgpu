@@ -1,0 +1,23 @@
+open device connection
+config: test=(8 clusters x 16 cores, DXA=2) device=(8 clusters x 128 cores), wait timeout=86400s
+input type: fp16, output type: fp32
+WGMMA tile: M=4, N=8, K=8
+CTA tile: M=16 (warps=4)
+grid: 16x8
+block: 16x1
+matrix A: 128x128
+matrix B: 128x128
+smem: 768 bytes
+allocate device memory
+A_addr=0x10000
+B_addr=0x18000
+C_addr=0x20000
+upload source data
+load kernel module
+start device
+download result
+wait for completion (timeout 86400s)
+Elapsed time: 192501 ms
+verify result
+PERF: instrs=512768, cycles=304168, IPC=1.686
+PASSED!

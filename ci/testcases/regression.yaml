@@ -172,6 +172,14 @@ tests:
   - simx
   app: vecadd
   flags: --nohup
+# Word-granularity device copy. Fixed 4 KiB (-n 4096 words) so the run stays
+# short at any shape; it checks the copy itself, not a size sweep.
+- id: copybuf-1
+  via: blackbox
+  drivers:
+  - simx
+  app: copybuf
+  args: -n4096
 - id: async-gbarrier
   # Its own case rather than part of isa-1a: global barriers across the
   # default 8-cluster device.

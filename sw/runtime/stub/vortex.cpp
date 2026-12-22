@@ -31,6 +31,7 @@
 #include "dispatcher.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <dlfcn.h>
 #include <iostream>
 #include <string>
@@ -41,6 +42,7 @@ namespace {
 // One backend per process; reused across vx_device_open calls.
 void*       g_backend_lib = nullptr;
 callbacks_t g_backend_cb  {};
+const char* g_backend_name = nullptr;
 
 } // anonymous namespace
 
@@ -56,6 +58,7 @@ vx_result_t dispatcher_get_callbacks(const callbacks_t** out) {
 
     const char* drv = std::getenv("VORTEX_DRIVER");
     if (drv == nullptr) drv = "simx";   // default backend
+    g_backend_name = drv;
     std::string lib = std::string("libvortex-") + drv + ".so";
 
     void* h = dlopen(lib.c_str(), RTLD_LAZY);
@@ -84,6 +87,13 @@ vx_result_t dispatcher_get_callbacks(const callbacks_t** out) {
     g_backend_lib = h;
     *out = &g_backend_cb;
     return VX_SUCCESS;
+}
+
+// Only SimX carries the gate-breakdown counters; the hardware-backed drivers
+// run the same RTL that leaves those CSRs undecoded.
+bool dispatcher_has_tcu_gate_counters() {
+    return g_backend_name != nullptr
+        && std::strcmp(g_backend_name, "simx") == 0;
 }
 
 } // namespace vx

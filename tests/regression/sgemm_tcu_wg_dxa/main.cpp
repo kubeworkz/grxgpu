@@ -208,11 +208,13 @@ using otype_t = typename vt::OTYPE::dtype;
 
 // fp32-accumulating FEDP rounds the running sum every accumulation step, so
 // the deviation from an exact dot product grows like sqrt(K). The RTL FEDP
-// rounds more aggressively than the simx model: for the standard data set the
-// rtlsim tail reaches ~26 ULP at K=256 and ~65 ULP at K=512 (4096 elements),
-// while simx stays within 12 ULP. 5*sqrt(K) ULP (~1.4e-5 relative at K=512)
-// covers the observed tail with margin at large output counts, yet a missing
-// tile or dropped product still lands hundreds-to-thousands of ULP above it.
+// rounds more aggressively than the simx model: the reported rtlsim tail is
+// ~26 ULP at K=256 and ~65 ULP at K=512 (4096 elements), against ~12 ULP on
+// simx. Those tails are unfiled -- no log under docs/evidence/ records a
+// device ULP figure, and this test prints only PASSED! -- so they are
+// reported, not reproduced. 5*sqrt(K) ULP (~1.4e-5 relative at K=512) covers
+// them with margin at large output counts, yet a missing tile or dropped
+// product still lands hundreds-to-thousands of ULP above it.
 static int fp32_ulp_budget(uint32_t K) {
   int b = (int)std::ceil(5.0 * std::sqrt((double)K));
   if (b < FLOAT_ULP_MIN) {
@@ -271,6 +273,9 @@ vx_device_h device = nullptr;
 vx_buffer_h A_buffer = nullptr;
 vx_buffer_h B_buffer = nullptr;
 vx_buffer_h C_buffer = nullptr;
+#ifdef WGMMA_PROFILE_WAIT
+vx_buffer_h stats_buffer = nullptr;
+#endif
 
 vx_queue_h  queue   = nullptr;
 vx_module_h module_ = nullptr;
@@ -303,6 +308,9 @@ void cleanup() {
     if (A_buffer) vx_buffer_release(A_buffer);
     if (B_buffer) vx_buffer_release(B_buffer);
     if (C_buffer) vx_buffer_release(C_buffer);
+#ifdef WGMMA_PROFILE_WAIT
+    if (stats_buffer) vx_buffer_release(stats_buffer);
+#endif
 
     if (kernel)  vx_kernel_release(kernel);
     if (module_) vx_module_release(module_);
@@ -459,9 +467,17 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_buffer_address(B_buffer, &kernel_arg.B_addr));
   RT_CHECK(vx_buffer_create(device, sizeC * sizeof(otype_t), VX_MEM_WRITE, &C_buffer));
   RT_CHECK(vx_buffer_address(C_buffer, &kernel_arg.C_addr));
+#ifdef WGMMA_PROFILE_WAIT
+  uint32_t num_blocks = grid_dim[0] * grid_dim[1];
+  RT_CHECK(vx_buffer_create(device, num_blocks * sizeof(phase_stats_t), VX_MEM_WRITE, &stats_buffer));
+  RT_CHECK(vx_buffer_address(stats_buffer, &kernel_arg.stats_addr));
+#endif
   std::cout << "A_addr=0x" << std::hex << kernel_arg.A_addr << std::dec << std::endl;
   std::cout << "B_addr=0x" << std::hex << kernel_arg.B_addr << std::dec << std::endl;
   std::cout << "C_addr=0x" << std::hex << kernel_arg.C_addr << std::dec << std::endl;
+#ifdef WGMMA_PROFILE_WAIT
+  std::cout << "stats_addr=0x" << std::hex << kernel_arg.stats_addr << std::dec << std::endl;
+#endif
 
   // Generate source data
   std::vector<itype_t> h_A(sizeA);
@@ -508,6 +524,9 @@ int main(int argc, char *argv[]) {
 
   // Host result buffer — must outlive the async read enqueued below.
   std::vector<otype_t> h_C(sizeC);
+#ifdef WGMMA_PROFILE_WAIT
+  std::vector<phase_stats_t> h_stats(num_blocks);
+#endif
 
   auto time_start = std::chrono::high_resolution_clock::now();
 
@@ -559,6 +578,55 @@ int main(int argc, char *argv[]) {
   auto time_end = std::chrono::high_resolution_clock::now();
   double elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(time_end - time_start).count();
   printf("Elapsed time: %lg ms\n", elapsed);
+
+#ifdef WGMMA_PROFILE_WAIT
+  {
+    vx_event_h stats_ev = nullptr;
+    RT_CHECK(vx_enqueue_read(queue, h_stats.data(), stats_buffer, 0,
+      h_stats.size() * sizeof(phase_stats_t), 0, nullptr, &stats_ev));
+    uint64_t timeout_ns = (uint64_t)wait_timeout_s * 1000000000ull;
+    if (vx_event_wait_value(stats_ev, 1, timeout_ns) != 0) {
+      std::cerr << "Error: stats read timed out." << std::endl;
+      cleanup();
+      return -1;
+    }
+    vx_event_release(stats_ev);
+
+    const char* names[] = {
+      "dxa_fetch_wait", "reuse_barrier_wait", "store_barrier_wait"
+    };
+    uint64_t sums[3] = {};
+    uint64_t mins[3] = {};
+    uint64_t maxs[3] = {};
+    for (size_t i = 0; i < h_stats.size(); ++i) {
+      const phase_stats_t& s = h_stats[i];
+      uint32_t vals[3] = {
+        s.dxa_wait_cycles, s.reuse_barrier_cycles,
+        s.store_barrier_cycles
+      };
+      for (int j = 0; j < 3; ++j) {
+        sums[j] += vals[j];
+        if (i == 0 || vals[j] < mins[j]) mins[j] = vals[j];
+        if (i == 0 || vals[j] > maxs[j]) maxs[j] = vals[j];
+      }
+    }
+    printf("WGMMA_PROFILE_WAIT: blocks=%zu\n", h_stats.size());
+    for (int j = 0; j < 3; ++j) {
+      printf("WGMMA_PROFILE_WAIT: %s avg=%llu min=%llu max=%llu\n",
+        names[j],
+        (unsigned long long)(sums[j] / h_stats.size()),
+        (unsigned long long)mins[j],
+        (unsigned long long)maxs[j]);
+    }
+    uint64_t barrier_sum = sums[1] + sums[2];
+    uint64_t barrier_min = mins[1] + mins[2];
+    uint64_t barrier_max = maxs[1] + maxs[2];
+    printf("WGMMA_PROFILE_WAIT: barrier_wait_total avg=%llu min=%llu max=%llu\n",
+      (unsigned long long)(barrier_sum / h_stats.size()),
+      (unsigned long long)barrier_min,
+      (unsigned long long)barrier_max);
+  }
+#endif
 
   std::cout << "verify result" << std::endl;
   int errors = 0;

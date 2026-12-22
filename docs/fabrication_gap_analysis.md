@@ -199,18 +199,20 @@ The fused `vx_dxa_issue_2d_wg_pair` was implemented in **simx only**; the RTL DX
 
 **Fix:** aligned simx and RTL on a **two-sibling-release contract** — a fused pair is two independent single-tile transfers (A then B), each releasing its barrier once; the barrier armed with `expect_tx(2)` opens only after both tiles drain (identical timing to the old one-release contract). `hw/rtl/dxa/VX_dxa_unit.sv` splits the pair into two sibling requests through the existing single-request pipeline with a small 3-state FSM (A → B → SFU rsp) and one SFU writeback; simx drops its `pair_pending_` last-only release gate. Kernel `expect_tx(1)→(2)` and the TGM FSM `event_attach(1)→(2)` updated to match.
 
-**Verified bit-identical to simx on rtlsim (1-cluster × 4-core):**
+**Verified on rtlsim (1-cluster × 4-core, 8 threads); retired instructions match simx, cycles do not:**
 
 | Test | Result | Instrs / Cycles / IPC |
 |------|--------|----------------------|
-| DB kernel K=64 | **PASSED** | 69,056 / 48,349 / 1.428 |
-| DB kernel K=512 | **PASSED** | 483,008 / 277,492 / 1.741 |
+| DB kernel K=64 | **PASSED** | 21,808 / 15,807 / 1.380 |
+| DB kernel K=512 | **PASSED** | 153,968 / 98,812 / 1.558 |
+
+SimX reports 13,984 and 85,346 cycles for the same two runs, so cycle parity is not claimed. Logs: `docs/evidence/g100-discovery-2026-10-13/`.
 
 Build note: the rtlsim Makefile pins `-O1` to dodge a Verilator `V3FuncOpt` crash triggered by the new RTL at default `-O2` (known flaky Verilator bug; `-O0` trips a separate csa_tree codegen bug).
 
 **9b. FEDP fp32 accumulation drift (❌ Open, P1)**
 
-On identical data the RTL FEDP fp32 datapath drifts **~3–5× more** than the simx model at deep K (simx stays within 12 ULP at K=512; RTL tail reaches ~65 ULP). Root cause: both accumulate with per-step rounding (RTL's `FACC_LATENCY = clog2(...)·(FADD+FRND)` chain, simx's per-word `rv_fadd_s`), but the RTL rounds more aggressively per step. The test now budgets `5·√K` ULP so rtlsim passes, but simx **under-models** per-step rounding and is the optimistic side of the pair.
+On identical data the RTL FEDP fp32 datapath drifts **~3–5× more** than the simx model at deep K (simx stays within 12 ULP at K=512; RTL tail reaches ~65 ULP). Both tails are unfiled: no log under `docs/evidence/` records a device ULP figure. Root cause: both accumulate with per-step rounding (RTL's `FACC_LATENCY = clog2(...)·(FADD+FRND)` chain, simx's per-word `rv_fadd_s`), but the RTL rounds more aggressively per step. The test now budgets `5·√K` ULP so rtlsim passes, but simx **under-models** per-step rounding and is the optimistic side of the pair.
 
 **Why it matters for tapeout:** power/perf characterization and any bit-exact multi-device contract need the model to match silicon. Align simx's FEDP to round per lane-add, then re-verify the K-battery on both stacks.
 

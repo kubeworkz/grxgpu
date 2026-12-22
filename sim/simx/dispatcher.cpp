@@ -16,7 +16,7 @@
 
 using namespace vortex;
 
-Dispatcher::Dispatcher(const SimContext& ctx, const char* name, Core* core, uint32_t buf_size, uint32_t block_size, uint32_t num_lanes)
+Dispatcher::Dispatcher(const SimContext& ctx, const char* name, Core* core, uint32_t buf_size, uint32_t block_size, uint32_t num_lanes, bool use_priority)
   : SimObject<Dispatcher>(ctx, name)
   , Inputs(VX_CFG_ISSUE_WIDTH, this)
   // physical block count, matches downstream FU; each output is the per-FU
@@ -28,6 +28,8 @@ Dispatcher::Dispatcher(const SimContext& ctx, const char* name, Core* core, uint
   , num_blocks_(VX_CFG_ISSUE_WIDTH / block_size)
   , num_packets_(VX_CFG_NUM_THREADS / num_lanes)
   , batch_idx_(0)
+  , use_priority_(use_priority)
+  , fence_mode_(false)
   , block_pids_(block_size, 0)
 {}
 
@@ -35,12 +37,32 @@ Dispatcher::~Dispatcher() {}
 
 void Dispatcher::on_reset() {
   batch_idx_ = 0;
+  fence_mode_ = false;
   for (auto& bp : block_pids_) {
     bp = 0;
   }
 }
 
 void Dispatcher::on_tick() {
+  auto detect_fence = [&]() {
+    for (uint32_t k = 0; k < num_blocks_; ++k) {
+      for (uint32_t b = 0; b < block_size_; ++b) {
+        auto& input = Inputs.at(k * block_size_ + b);
+        if (input.empty())
+          continue;
+        auto* lsu_tag = std::get_if<LsuType>(&input.peek()->op_type);
+        if (lsu_tag && *lsu_tag == LsuType::FENCE)
+          return true;
+      }
+    }
+    return false;
+  };
+  // Fence-free kernels stay round-robin: fixed priority only helps fence
+  // ordering, and it slows down kernels such as vecadd.
+  if (use_priority_ && !fence_mode_ && detect_fence()) {
+    fence_mode_ = true;
+  }
+
   // process inputs
   uint32_t block_sent = 0;
   for (uint32_t b = 0; b < block_size_; ++b) {
@@ -126,8 +148,30 @@ void Dispatcher::on_tick() {
 
   // advance to next batch once all blocks in the current batch have been processed
   if (block_sent == block_size_) {
-    // round-robin batch selection
-    batch_idx_ = (batch_idx_ + 1) % num_blocks_;
+    if (use_priority_ && !fence_mode_ && detect_fence()) {
+      fence_mode_ = true;
+    }
+    if (fence_mode_) {
+      // Match VX_lane_dispatch's fixed-priority arbiter under a fence so
+      // each warp's fence stays ordered with its stores.
+      uint32_t next_batch = 0;
+      for (uint32_t k = 0; k < num_blocks_; ++k) {
+        bool has_trace = false;
+        for (uint32_t b = 0; b < block_size_; ++b) {
+          if (!Inputs.at(k * block_size_ + b).empty()) {
+            has_trace = true;
+            break;
+          }
+        }
+        if (has_trace) {
+          next_batch = k;
+          break;
+        }
+      }
+      batch_idx_ = next_batch;
+    } else {
+      batch_idx_ = (batch_idx_ + 1) % num_blocks_;
+    }
     for (auto& bp : block_pids_) {
       bp = 0;
     }

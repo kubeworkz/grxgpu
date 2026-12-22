@@ -318,14 +318,20 @@ compute are serialized per tick, so no cycle improvement is observed.
 K=512) with zero correctness errors. The stage-offset DXA smem writes
 and lmem_desc reads correctly address the two smem stages.
 
+**Unfiled:** every figure in this section comes from SimX runs made while
+the TGM was built, and none has a log under `docs/evidence/`. The table
+below also shows only K=64 and K=512, though the text claims all five
+sizes pass. Each IPC value below is `vx_device_dump_perf`'s global figure
+(total instructions over the slowest core's cycles), not a per-core rate.
+
 | K | Single-Buffer Cycles | Double-Buffer Cycles | Status |
 |---|---------------------|---------------------|--------|
 | 64 | 133,100 | 133,024 | ✅ PASSED |
 | 512 | 1,051,056 | 1,050,304 | ✅ PASSED |
 
 The negligible cycle difference (−0.07%) is expected in SimX due to
-DXA/compute serialization. On real hardware, the overlap would provide
-~2× throughput improvement by hiding DXA latency behind compute.
+DXA/compute serialization. The ~2× gain claimed for real hardware is an
+estimate; no silicon or RTL run of this pair exists.
 
 ### 7.4 Instruction count reduction
 
@@ -337,18 +343,19 @@ kernel setup, the TGM dispatch, and the store.
 | Metric | Software K-loop | TGM FSM | Ratio |
 |--------|----------------|---------|-------|
 | Instructions | 483,008 | 7,168 | **67× fewer** |
-| Cycles (SimX) | 275,676 | 1,050,304 | 3.85× slower |
+| Cycles (SimX) | 275,676 | 1,050,304 | 3.81× slower |
 | IPC | 1.752 | 0.007 | |
 
 The cycle regression in SimX is expected: the single-threaded FSM
 serializes all 4 warps × K-tiles through one engine, while the software
-K-loop has 4 warps in flight with instruction-level parallelism. On real
-hardware, the DXA prefetch overlap would recover most of this gap.
+K-loop has 4 warps in flight with instruction-level parallelism. The
+recovery claimed for real hardware is unmeasured.
 
 ### 7.5 Correctness verification
 
 All K sizes pass with 64×64 fp16 GEMM on G100 (SimX, 16 cores,
-double-buffer FSM, default CONFIGS):
+double-buffer FSM, default CONFIGS). This is the one place that shape is
+paired with these instruction counts:
 
 | K | Instrs | Cycles | IPC | Status |
 |---|--------|--------|-----|--------|
@@ -367,9 +374,9 @@ double-buffer FSM, default CONFIGS):
 | 256 | 246,464 | 147,312 | 1.673 |
 | 512 | 483,008 | 275,676 | 1.752 |
 
-TGM delivers **67× instruction reduction** at K=512 (7K vs 483K).
-The cycle gap is the FSM serialization cost, closed by pipeline overlap
-on real hardware.
+The instruction reduction is real; the cycle cost is the FSM
+serialization, and closing it on real hardware is an expectation, not a
+result.
 
 ### 7.6 Config mismatch pitfall (resolved)
 

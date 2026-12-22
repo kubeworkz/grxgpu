@@ -50,6 +50,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     output wire perf_write_miss,
     output wire perf_evictions,
     output wire perf_mshr_stall,
+    output wire [PERF_CTR_BITS-1:0] perf_flush_walk,
 `endif
 
     // Core request
@@ -196,6 +197,15 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire [`CS_LINE_SEL_BITS-1:0] flush_sel;
     wire [`CS_WAY_SEL_WIDTH-1:0] flush_way;
 
+    // Flush request handling. At the LLC, the request is a local completion:
+    // it responds without a lower cache or memory access. At lower levels it
+    // is forwarded downstream as a read miss and the returned response is
+    // replayed without installing the dummy address line in the cache.
+    reg [MSHR_SIZE-1:0] flush_table;
+    wire flush_req_st0 = st0.req.valid && st0.req.is_creq && ~st0.req.is_replay
+                      && st0.req.attr[MEM_ATTR_FLUSH_OFFS];
+    wire flush_fill_sel;
+
     // Fill-forwarding sideband.
     // fwd_head: the pending-chain head is a forwardable read this cycle;
     // fwd_fire: it completes at the forward-response port; fwd_pending: a
@@ -273,7 +283,6 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire no_pending_req = ~pipe_inflight && mreq_queue_empty;
 
     VX_cache_flush #(
-        .BANK_ID    (BANK_ID),
         .CACHE_SIZE (CACHE_SIZE),
         .LINE_SIZE  (LINE_SIZE),
         .NUM_BANKS  (NUM_BANKS),
@@ -292,6 +301,20 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .mshr_empty  (mshr_empty),
         .bank_empty  (no_pending_req)
     );
+
+`ifdef PERF_ENABLE
+    // Counts every cycle of the set walk, including cycles the walk is held
+    // off by a full mreq queue: the bank still advances during the flush.
+    reg [PERF_CTR_BITS-1:0] perf_flush_walk_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            perf_flush_walk_r <= '0;
+        end else if (flush_valid) begin
+            perf_flush_walk_r <= perf_flush_walk_r + PERF_CTR_BITS'(1);
+        end
+    end
+    assign perf_flush_walk = perf_flush_walk_r;
+`endif
 
     // wb_hold pauses the commit while a multi-beat per-sector writeback drains
     // (0 for single-sector lines, so the baseline pipe is unaffected).
@@ -345,6 +368,17 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
                        && ~mreq_queue_alm_full && ~mshr_alm_full && ~pipe_stall;
 
     wire [MSHR_ADDR_WIDTH-1:0] mem_rsp_id = mem_rsp_tag[MSHR_ADDR_WIDTH-1:0];
+    assign flush_fill_sel = fill_enable && flush_table[mem_rsp_id];
+
+    // Track whether each MSHR entry carries a forwarded flush request so its
+    // response is not installed as a cache line and its replay returns zero.
+    always @(posedge clk) begin
+        if (reset) begin
+            flush_table <= '0;
+        end else if (mshr_allocate_st0 && ~pipe_stall) begin
+            flush_table[mshr_alloc_id] <= (IS_LLC == 0) && flush_req_st0;
+        end
+    end
 
     // A fill's sector lives only in the staging buffer until its data-array
     // write at stD, so with deferred stages (PIPE_EX>0) a back-to-back fill
@@ -358,7 +392,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             if (reset) begin
                 fill_busy <= '0;
             end else if (~pipe_stall) begin
-                fill_busy <= PIPE_EX'({fill_busy, (mem_rsp_fire && ~is_passthru_fill_sel)});
+                fill_busy <= PIPE_EX'({fill_busy, (mem_rsp_fire && ~is_passthru_fill_sel && ~flush_fill_sel)});
             end
         end
         assign fill_inflight = (| fill_busy);
@@ -422,7 +456,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         sel_req.req.is_flush = flush_enable;
         sel_req.req.is_creq  = creq_enable || replay_enable;
         sel_req.req.is_replay = replay_enable;
-        sel_req.req.is_passthru_fill = is_passthru_fill_sel;
+        sel_req.req.is_passthru_fill = is_passthru_fill_sel || flush_fill_sel;
         sel_req.req.rw       = replay_mux ? replay_rw : (amo_wb_pending ? 1'b1 : core_req_rw);
         sel_req.req.attr     = amo_wb_pending ? amo_wb_attr : (core_req_valid ? core_req_attr : '0);
         sel_req.req.way_idx  = flush_way;
@@ -560,10 +594,11 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     );
 
     // S0 lookup delta (single combinational driver). The AMO requester is forced
-    // non-pending so it never coalesces onto a prior same-line entry.
+    // non-pending so it never coalesces onto a prior same-line entry. A flush
+    // request always takes the miss path (or local completion at the LLC).
     always @(*) begin
         lk_st0 = '0;
-        lk_st0.is_hit       = (| tag_matches_st0);
+        lk_st0.is_hit       = (| tag_matches_st0) && ~flush_req_st0;
         lk_st0.is_dirty     = evict_dirty_st0;
         lk_st0.is_refill    = st0.req.is_fill && line_present_any_st0;
         lk_st0.evict_dirty_mask = evict_dirty_mask_st0;
@@ -637,9 +672,19 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     );
 
     // a passthru-AMO replay carries its result word instead of an installed
-    // line, so it counts as a hit at the commit stage.
-    wire eff_hit_st1 = st1.lk.is_hit || is_amo_replay_st1;
-    wire eff_hit_stc = stC.lk.is_hit || is_amo_replay_st1;
+    // line, so it counts as a hit at the commit stage. LLC flush requests also
+    // complete locally; forwarded flush replays complete after the lower-level
+    // flush response returns.
+    wire flush_local_st1 = (IS_LLC != 0) && st1.req.valid && st1.req.is_creq
+                        && ~st1.req.is_replay && st1.req.attr[MEM_ATTR_FLUSH_OFFS];
+    wire flush_local_stc = (IS_LLC != 0) && stC.req.valid && stC.req.is_creq
+                        && ~stC.req.is_replay && stC.req.attr[MEM_ATTR_FLUSH_OFFS];
+    wire flush_replay_st1 = st1.req.valid && st1.req.is_creq && st1.req.is_replay
+                         && flush_table[st1.req.mshr_id];
+    wire flush_replay_stc = stC.req.valid && stC.req.is_creq && stC.req.is_replay
+                         && flush_table[stC.req.mshr_id];
+    wire eff_hit_st1 = st1.lk.is_hit || is_amo_replay_st1 || flush_local_st1 || flush_replay_st1;
+    wire eff_hit_stc = stC.lk.is_hit || is_amo_replay_st1 || flush_local_stc || flush_replay_stc;
     `RUNTIME_ASSERT (~(st1.req.valid && st1.req.is_replay && ~eff_hit_st1), ("missed mshr replay"))
 
     // ========================================================================
@@ -722,11 +767,11 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // downstream response returns (fill/dequeue frees it), so never release it.
     wire mshr_release_st1;
     if (WRITEBACK) begin : g_mshr_release
-        assign mshr_release_st1 = st1.lk.is_hit && ~is_amo_fwd_st1;
+        assign mshr_release_st1 = (st1.lk.is_hit || flush_local_st1) && ~is_amo_fwd_st1;
     end else begin : g_mshr_release_ro
         // keep missed writes in MSHR if a pending entry exists for the line, so a
         // pending fill arriving without the write content replays them locally.
-        assign mshr_release_st1 = (st1.lk.is_hit || (st1.req.rw && ~st1.lk.mshr_pending)) && ~is_amo_fwd_st1;
+        assign mshr_release_st1 = (st1.lk.is_hit || flush_local_st1 || (st1.req.rw && ~st1.lk.mshr_pending)) && ~is_amo_fwd_st1;
     end
     wire mshr_release_fire = mshr_finalize_st1 && mshr_release_st1 && ~pipe_stall;
 
@@ -944,7 +989,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         `UNUSED_VAR ({amo_rd_fwd_mask, amo_rd_fwd_data})
     end
 
-    wire [`CS_WORD_WIDTH-1:0] crsp_queue_data = is_amo_replay_st1 ? amo_ptw_word_st1
+    wire [`CS_WORD_WIDTH-1:0] crsp_queue_data = (flush_local_stc || flush_replay_stc) ? '0
+                                              : is_amo_replay_st1 ? amo_ptw_word_st1
                                               : (amo_hit_st1 ? amo_rsp_data : read_word_fwd_stc);
 
     // ========================================================================
@@ -960,7 +1006,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // ========================================================================
     reg fwd_active_r;
 
-    wire fwd_stage = mem_rsp_fire && ~is_passthru_fill_sel;
+    wire fwd_stage = mem_rsp_fire && ~is_passthru_fill_sel && ~flush_fill_sel;
     wire fwd_close = replay_valid && fwd_active_r
                   && (replay_rw || replay_amo.amo_valid);
 
@@ -974,6 +1020,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // orphaned mid-link.
     assign fwd_head    = fwd_active_r && replay_valid
                       && ~replay_rw && ~replay_amo.amo_valid
+                      && ~flush_table[replay_id]
                       && ~crsp_queue_valid && ~pipe_stall;
     assign fwd_pending = fwd_active_r && replay_valid;
     assign fwd_fire    = fwd_head && crsp_queue_ready;
@@ -984,7 +1031,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         end else begin
             if (fwd_stage) begin
                 fwd_active_r <= 1'b1;
-            end else if (fwd_close) begin
+            end else if (fwd_close || flush_fill_sel) begin
                 fwd_active_r <= 1'b0;
             end
         end
@@ -1038,7 +1085,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire [MEM_TAG_WIDTH-1:0] mreq_queue_tag;
     wire mreq_queue_rw;
 
-    wire is_fill_or_flush_stc = stC.req.is_fill || (stC.req.is_flush && WRITEBACK);
+    wire is_fill_or_flush_stc = (stC.req.is_fill || (stC.req.is_flush && WRITEBACK))
+                             && ~stC.req.is_passthru_fill;
     wire do_fill_or_flush_stc = stC.req.valid && is_fill_or_flush_stc;
     // a sector refill keeps the resident line (no eviction), so never writes back.
     wire do_writeback_stc = do_fill_or_flush_stc && stC.lk.is_dirty && ~stC.lk.is_refill;
@@ -1120,7 +1168,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             // fill request on a read/write miss (one sector); multi-beat writeback
             // on a dirty eviction. The two are mutually exclusive (a writeback is a
             // fill/flush commit; a fill request is a creq commit).
-            wire fill_req_push = (do_read_stc || do_write_stc) && ~stC.lk.is_hit && ~stC.lk.mshr_pending && ~pipe_stall;
+            wire fill_req_push = (do_read_stc || do_write_stc) && ~eff_hit_stc && ~stC.lk.mshr_pending && ~pipe_stall;
             assign mreq_queue_push   = fill_req_push || wb_beat_accept;
             assign mreq_queue_addr   = is_wb_beat ? wb_mreq_addr : rd_mreq_addr;
             assign mreq_queue_rw     = is_wb_beat;
@@ -1151,7 +1199,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             `UNUSED_VAR ({is_wb_beat, wb_beat_accept, wb_mreq_addr, wb_data_sec, wb_byteen_sec, wb_sector, evict_addr_stc, stC.lk.evict_tag, stC.lk.is_dirty, stC.lk.evict_dirty_mask})
         end
     end else begin : g_mreq_queue_ro
-        assign mreq_queue_push = (do_read_stc && ~stC.lk.is_hit && ~stC.lk.mshr_pending) && ~pipe_stall;
+        assign mreq_queue_push = (do_read_stc && ~eff_hit_stc && ~stC.lk.mshr_pending) && ~pipe_stall;
         assign mreq_queue_addr = rd_mreq_addr;
         assign mreq_queue_rw = 0;
         assign mreq_queue_data = '0;

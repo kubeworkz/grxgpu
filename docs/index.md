@@ -22,6 +22,7 @@
 - [Debugging](debugging.md): debugging configurations for each Vortex driver
 - [Kernel Debugging](kernel_debugging.md): source-level kernel debugging with GDB and OpenOCD
 - [Perfetto Analysis](perfetto_analysis.md): performance analysis with Perfetto traces
+- [SimX vs RTL Load Latency Breakdown](simx_vs_rtl_load_lat_breakdown.md): cycle breakdown for the first-miss and last-hit loads in `sgemv -m16 -n64`
 - [Synthesis and Power Analysis](synthesis_analysis.md): FPGA/ASIC synthesis flows and PPA reporting
 - [SimObject Framework](simobject.md): the SimX simulator's component model
 - [Coding Guidelines — Verilog](coding_guidelines_verilog.md)
@@ -71,3 +72,14 @@ Detailed architectural specifications for Vortex subsystems live under
   - [SimX Simulator Architecture](designs/simx_simulator_architecture.md)
   - [gem5 Integration](designs/vortex_gem5_integration.md)
   - [Continuous Integration Design](designs/continuous_integration.md)
+
+## Proposals
+
+Work that is planned but not built lives under [proposals/](proposals/).
+
+- [G100 / Hopper Parity — Candidate Features](proposals/g100_hopper_parity.md):
+  the feature plan that compares G100 with Hopper — SM features, and the
+  device memory, host link and operand-feed work that set the real gap
+- [G100 Path B — One DRAM-Class Channel and the PHY Boundary](proposals/dram_path_b.md):
+  the first-silicon memory path — LPDDR5 x16 standard, controller, ECC, model
+  and verification gates

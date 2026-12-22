@@ -71,6 +71,7 @@ module VX_alu_int import VX_gpu_pkg::*; #(
 
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] alu_in1 = execute_if.data.rs1_data;
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] alu_in2 = execute_if.data.rs2_data;
+    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] alu_in3 = execute_if.data.rs3_data;
 
     wire [1:0] wg_src_offset = execute_if.data.op_args.alu.imm20[1:0]; // group-relative source index
 
@@ -133,6 +134,35 @@ module VX_alu_int import VX_gpu_pkg::*; #(
         assign msc_result_w[i] = `VX_CFG_XLEN'($signed(alu_in1[i][31:0] << alu_in2_imm[i][4:0])); // SLLW
     end
 
+    // DPX fused forms: min/max over three sources and add-then-clamp. The
+    // third source is a plain execute operand (WGATHER already reads it), so
+    // the only new state is the sub-op carried in imm20.
+    reg [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] dpx_result;
+    wire [INST_DPX_BITS-1:0] dpx_op = INST_DPX_BITS'(execute_if.data.op_args.alu.imm20);
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_dpx_result
+        wire [`VX_CFG_XLEN-1:0] dpx_a = alu_in1[i];
+        wire [`VX_CFG_XLEN-1:0] dpx_b = alu_in2[i];
+        wire [`VX_CFG_XLEN-1:0] dpx_c = alu_in3[i];
+        wire [`VX_CFG_XLEN-1:0] dpx_sum = dpx_a + dpx_b;
+        wire [`VX_CFG_XLEN-1:0] smin_ab = ($signed(dpx_a) < $signed(dpx_b)) ? dpx_a : dpx_b;
+        wire [`VX_CFG_XLEN-1:0] smax_ab = ($signed(dpx_a) > $signed(dpx_b)) ? dpx_a : dpx_b;
+        wire [`VX_CFG_XLEN-1:0] umin_ab = (dpx_a < dpx_b) ? dpx_a : dpx_b;
+        wire [`VX_CFG_XLEN-1:0] umax_ab = (dpx_a > dpx_b) ? dpx_a : dpx_b;
+        always @(*) begin
+            case (dpx_op)
+                INST_DPX_MIN3:     dpx_result[i] = ($signed(smin_ab) < $signed(dpx_c)) ? smin_ab : dpx_c;
+                INST_DPX_MIN3_U:   dpx_result[i] = (umin_ab < dpx_c) ? umin_ab : dpx_c;
+                INST_DPX_MAX3:     dpx_result[i] = ($signed(smax_ab) > $signed(dpx_c)) ? smax_ab : dpx_c;
+                INST_DPX_MAX3_U:   dpx_result[i] = (umax_ab > dpx_c) ? umax_ab : dpx_c;
+                INST_DPX_ADDMIN:   dpx_result[i] = ($signed(dpx_sum) < $signed(dpx_c)) ? dpx_sum : dpx_c;
+                INST_DPX_ADDMIN_U: dpx_result[i] = (dpx_sum < dpx_c) ? dpx_sum : dpx_c;
+                INST_DPX_ADDMAX:   dpx_result[i] = ($signed(dpx_sum) > $signed(dpx_c)) ? dpx_sum : dpx_c;
+                INST_DPX_ADDMAX_U: dpx_result[i] = (dpx_sum > dpx_c) ? dpx_sum : dpx_c;
+                default:           dpx_result[i] = dpx_sum;
+            endcase
+        end
+    end
+
     // VOTE
     wire [NUM_LANES-1:0] vote_true, vote_false;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_vote_calc
@@ -162,7 +192,6 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     // (branch's last_tid) when the nominal lane is masked — partial-warp safe.
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] wgather_result;
     if (NUM_LANES > 1) begin : g_wgather
-        wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] alu_in3 = execute_if.data.rs3_data;
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_i
             wire [LANE_BITS-1:0] nominal  = (LANE_BITS'(i) & ~LANE_BITS'(3)) | LANE_BITS'(wg_src_offset);
             wire [LANE_BITS-1:0] src_lane = execute_if.data.header.tmask[nominal] ? nominal : last_tid;
@@ -231,6 +260,7 @@ module VX_alu_int import VX_gpu_pkg::*; #(
                     2'b00: alu_result[i] = vote_result[i];
                     2'b01: alu_result[i] = shfl_result[i];
                     2'b10: alu_result[i] = wgather_result[i];
+                    2'b11: alu_result[i] = dpx_result[i];  // DPX fused ops
                     default: alu_result[i] = vote_result[i];
                 endcase
             end else begin
@@ -281,7 +311,7 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     alu_header_t alu_hdr_in;
     always @(*) begin
         alu_hdr_in = execute_if.data.header;
-        if ((execute_if.data.op_args.alu.xtype == ALU_TYPE_OTHER) && alu_op[3]) begin
+        if ((execute_if.data.op_args.alu.xtype == ALU_TYPE_OTHER) && (alu_op == INST_ALU_BITS'(INST_WGATHER))) begin
             // WGATHER writes the FULL nibble (every non-source lane), regardless
             // of the active mask, so the gathered value is materialised even in
             // masked lanes — the consumer can then read any nibble lane under a

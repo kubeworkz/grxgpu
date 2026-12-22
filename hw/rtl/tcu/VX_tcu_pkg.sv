@@ -35,6 +35,9 @@ package VX_tcu_pkg;
     localparam TCU_MXBF8_ID = 9;
     localparam TCU_MXFP4_ID = 10;
     localparam TCU_NVFP4_ID = 11;
+    // FP6 is stored padded to 8 bits: six bits do not tile the 32-bit word.
+    localparam TCU_MXFP6_ID = 12;
+    localparam TCU_NVFP6_ID = 13;
     // Supported integer-point types (prefer setting unsigned versions to even)
     localparam TCU_I32_ID   = 16;
     localparam TCU_I8_ID    = 17;
@@ -113,9 +116,11 @@ package VX_tcu_pkg;
     localparam TCU_WG_B_BLOCK_SIZE = TCU_WG_FEDP_K * TCU_TC_N;
     localparam TCU_WG_B_SUB_BLOCKS = TCU_BLOCK_CAP / TCU_WG_B_BLOCK_SIZE;
 
-    // Symmetric sparse flag (NT=4, NT=16: block_em == block_en)
-    // WGMMA always uses full interleaved layout, so SYM_SPARSE is forced off.
-    localparam SYM_SPARSE = `VX_CFG_TCU_WGMMA_ENABLED ? 0 : (TCU_BLOCK_EM == TCU_BLOCK_EN);
+    // Symmetric sparse flag (NT=4, NT=16: block_em == block_en).
+    // Must stay geometry-only: the WMMA sparse schedule is built from it by
+    // both this datapath and wmma_config_t, and the WGMMA_SP path sizes its
+    // B candidate set independently (TCU_WG_B_BLOCK_SIZE_SP).
+    localparam SYM_SPARSE = (TCU_BLOCK_EM == TCU_BLOCK_EN);
 
     // B micro-tiling (sparse 2:4)
     // NT=8/32: standard interleaved layout (tcK × tcN × 2 = NT lanes per block)
@@ -172,30 +177,54 @@ package VX_tcu_pkg;
 
     localparam TCU_MAX_INPUTS = TCU_TC_K * TCU_MAX_ELT_RATIO;
 
-    function automatic int unsigned mx_fedp_sf_count(
-        input int unsigned data_bits,
-        input int unsigned block_elems
-    );
-        automatic int unsigned sparse_ratio = `VX_CFG_TCU_SPARSE_ENABLED ? 2 : 1;
-        automatic int unsigned fedp_elems = TCU_WG_FEDP_K * (32 / data_bits) * sparse_ratio;
-        return (fedp_elems + block_elems - 1) / block_elems;
-    endfunction
+    // Scale factors consumed per FEDP step, per element width: ceil(fedp_elems /
+    // block_elems). These stay plain constant expressions: a function call in a
+    // package parameter is re-expanded at every use site, and inside a generate
+    // scope that expansion carries the instance path, which stops elaboration.
+    localparam TCU_MX_SPARSE_RATIO  = `VX_CFG_TCU_SPARSE_ENABLED ? 2 : 1;
+    localparam TCU_MX_FEDP_ELEMS_8B = TCU_WG_FEDP_K * (32 / 8) * TCU_MX_SPARSE_RATIO;
+    localparam TCU_MX_FEDP_ELEMS_4B = TCU_WG_FEDP_K * (32 / 4) * TCU_MX_SPARSE_RATIO;
 
-    function automatic int unsigned mx_max_fedp_sf();
-        automatic int unsigned max_sf = 1;
+    // Selected by the same ifdefs the datapath uses: the *_ENABLED mirrors in
+    // VX_config.vh come from the toml baseline and do not follow -D overrides.
+    localparam TCU_MX_SF_FP8 =
     `ifdef VX_CFG_TCU_FP8_ENABLE
-        max_sf = `MAX(max_sf, mx_fedp_sf_count(8, 32));
+        (TCU_MX_FEDP_ELEMS_8B + 31) / 32;
+    `else
+        1;
     `endif
-    `ifdef VX_CFG_TCU_MXFP4_ENABLE
-        max_sf = `MAX(max_sf, mx_fedp_sf_count(4, 32));
-    `endif
-    `ifdef VX_CFG_TCU_NVFP4_ENABLE
-        max_sf = `MAX(max_sf, mx_fedp_sf_count(4, 16));
-    `endif
-        return max_sf;
-    endfunction
 
-    localparam TCU_MX_MAX_SF = mx_max_fedp_sf();
+    localparam TCU_MX_SF_MXFP6 =
+    `ifdef VX_CFG_TCU_MXFP6_ENABLE
+        (TCU_MX_FEDP_ELEMS_8B + 31) / 32;
+    `else
+        1;
+    `endif
+
+    localparam TCU_MX_SF_NVFP6 =
+    `ifdef VX_CFG_TCU_NVFP6_ENABLE
+        (TCU_MX_FEDP_ELEMS_8B + 15) / 16;
+    `else
+        1;
+    `endif
+
+    localparam TCU_MX_SF_MXFP4 =
+    `ifdef VX_CFG_TCU_MXFP4_ENABLE
+        (TCU_MX_FEDP_ELEMS_4B + 31) / 32;
+    `else
+        1;
+    `endif
+
+    localparam TCU_MX_SF_NVFP4 =
+    `ifdef VX_CFG_TCU_NVFP4_ENABLE
+        (TCU_MX_FEDP_ELEMS_4B + 15) / 16;
+    `else
+        1;
+    `endif
+
+    localparam TCU_MX_MAX_SF = `MAX(`MAX(TCU_MX_SF_FP8, TCU_MX_SF_MXFP6),
+                                `MAX(`MAX(TCU_MX_SF_NVFP6, TCU_MX_SF_MXFP4),
+                                     `MAX(TCU_MX_SF_NVFP4, 1)));
 
     `ifdef VX_CFG_TCU_TF32_ENABLE
         localparam TCU_EXP_BITS = 10;
@@ -226,6 +255,8 @@ package VX_tcu_pkg;
             TCU_FP8_ID:  return 4;
             TCU_BF8_ID:  return 5;
             TCU_TF32_ID: return 8;
+            TCU_MXFP6_ID: return 3;
+            TCU_NVFP6_ID: return 2;
             default:     return 0;
         endcase
     endfunction
@@ -238,6 +269,8 @@ package VX_tcu_pkg;
             TCU_FP8_ID:  return 3;
             TCU_BF8_ID:  return 2;
             TCU_TF32_ID: return 10;
+            TCU_MXFP6_ID: return 2;
+            TCU_NVFP6_ID: return 3;
             default:     return 0;
         endcase
     endfunction
@@ -250,6 +283,8 @@ package VX_tcu_pkg;
             TCU_FP8_ID:  return 7;
             TCU_BF8_ID:  return 7;
             TCU_TF32_ID: return 18;
+            TCU_MXFP6_ID: return 5;
+            TCU_NVFP6_ID: return 5;
             default:     return 0;
         endcase
     endfunction
@@ -265,7 +300,9 @@ package VX_tcu_pkg;
             TCU_I8_ID,
             TCU_U8_ID,
             TCU_MXFP8_ID,
-            TCU_MXBF8_ID:
+            TCU_MXBF8_ID,
+            TCU_MXFP6_ID,
+            TCU_NVFP6_ID:
                 return 8;
             TCU_FP32_ID,
             TCU_I32_ID,
@@ -290,7 +327,8 @@ package VX_tcu_pkg;
 
     function automatic logic tcu_fmt_is_mx(input logic [TCU_FMT_WIDTH-1:0] fmt);
         case (fmt)
-            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID, TCU_NVFP4_ID:
+            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID, TCU_NVFP4_ID,
+            TCU_MXFP6_ID, TCU_NVFP6_ID:
                 return 1'b1;
             default:
                 return 1'b0;
@@ -299,8 +337,8 @@ package VX_tcu_pkg;
 
     function automatic int unsigned mx_scale_block_size(input logic [TCU_FMT_WIDTH-1:0] fmt);
         case (fmt)
-            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID: return 32;
-            TCU_NVFP4_ID:                                          return 16;
+            TCU_MXFP8_ID, TCU_MXBF8_ID, TCU_MXFP4_ID, TCU_MXFP6_ID: return 32;
+            TCU_NVFP4_ID, TCU_NVFP6_ID:                             return 16;
             default:                                               return 1;
         endcase
     endfunction
@@ -347,6 +385,8 @@ package VX_tcu_pkg;
             TCU_MXBF8_ID: `TRACE(level, ("mxbf8"))
             TCU_MXFP4_ID: `TRACE(level, ("mxfp4"))
             TCU_NVFP4_ID: `TRACE(level, ("nvfp4"))
+            TCU_MXFP6_ID: `TRACE(level, ("mxfp6"))
+            TCU_NVFP6_ID: `TRACE(level, ("nvfp6"))
             TCU_I32_ID:   `TRACE(level, ("i32"))
             TCU_I8_ID:    `TRACE(level, ("i8"))
             TCU_U8_ID:    `TRACE(level, ("u8"))

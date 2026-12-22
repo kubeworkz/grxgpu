@@ -5,14 +5,16 @@ include $(ROOT_DIR)/config.mk
 TESTS := \
     basic demo dogfood dropout dotproduct dotproduct2 mstress io_addr \
     arith printf diverge sort fence                                   \
-    vecadd vecadd_v1 sgemm sgemmx sgemm_v1 conv3 relu sgemv           \
+    vecadd vecadd_v1 copybuf fpufma sgemm sgemmx sgemm_v1 conv3 relu sgemv \
     sgemm2 sgemm2_v1 madmax stencil3d raycast bfs jacobi pathfinder   \
     softmax                                                           \
     sgemm_tcu sgemm_tcu_mx sgemm_tcu_sp_mx sgemm_tcu_wg sgemm_tcu_wg_mx sgemm_tcu_sp sgemm_tcu_wg_sp  \
     sgemm2_dxa sgemm2_tcu sgemm_tcu_wg_dxa sgemm_tcu_wg_sp_dxa        \
     sgemm2_dxa_mcast sgemm_tcu_wg_dxa_mcast                           \
     dxa_copy dxa_copy_mcast dxa_kmajor_check                          \
-    async_barrier async_gbarrier packld wgather wsync                 \
+    async_barrier async_gbarrier packld wgather wsync wsync_pairs     \
+    async_barrier_tx                                                  \
+    dpx_dp                                                            \
     occupancy multikernel
 
 # --- common exclude list ---------------------------------------------

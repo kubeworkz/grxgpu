@@ -14,6 +14,7 @@
 #pragma once
 
 #include <array>
+#include <deque>
 #include <mempool.h>
 #include <ringqueue.h>
 #include "func_unit.h"
@@ -127,6 +128,12 @@ private:
 	// Per-block LSU state. Each member is a named hardware sub-block.
 	struct lsu_state_t {
 		RingQueue<instr_trace_t*> req_queue{VX_CFG_LSU_QUEUE_IN_SIZE};
+		// Pending-pool slots reserved by load/AMO traces waiting in req_queue.
+		// RTL takes the pending slot when the request enters the queue, so a
+		// full pending pool blocks issue rather than letting a queue of loads
+		// sit outside the pool.
+		std::deque<uint32_t> req_slots;
+		uint32_t reserved_load_slots = 0;
 		// In-flight LSU requests, keyed by the tag the LSU allocates on
 		// issue. Stores the originating trace + per-lane (tid, addr, size)
 		// info needed to write the response back to the right registers.
@@ -140,6 +147,8 @@ private:
 
 		void reset() {
 			this->req_queue.clear();
+			this->req_slots.clear();
+			this->reserved_load_slots = 0;
 			this->pending_reqs.clear();
 			this->fence.reset();
 			this->addr_list.clear();

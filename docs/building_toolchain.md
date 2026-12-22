@@ -155,13 +155,21 @@ make -j$(nproc) build-qemu
 > enable **both `RISCV` and `X86`** in `LLVM_TARGETS_TO_BUILD` and
 > **enable `lld`** so the host link step has a working `ld.lld`.
 
-> **v3.0 pin:** branch `vortex_3.x` (LLVM 20.1.8, commit
-> `87f0227c`). The Vortex-specific `+xvortex` / `+zicond`
-> target-feature flags require this branch — upstream LLVM does
-> not recognize them.
+> **v3.0 pin:** branch `vortex_3.x` (LLVM 20.1.8). Build a **pinned
+> commit** of that branch, not the tip, so a rebuild reproduces the
+> same compiler. `87f0227c` is only the upstream base the branch is
+> rebased on; the `[RISCV][Vortex]` patches (e.g.
+> `RISCVVortexKEntry.cpp`) live in the commits after it, so checking
+> that SHA out yields stock LLVM that drops `+xvortex` and the
+> `__vx_kentry_*` stubs — KMU kernels then launch with
+> `VX_CSR_CTA_ENTRY` pointing at `_start` and jump to themselves
+> forever. The Vortex-specific `+xvortex` / `+zicond` target-feature
+> flags require this branch — upstream LLVM does not recognize them.
+> The aarch64 toolchain in use is `4c836512a6`; see the build record
+> below.
 
 ```bash
-git clone --recursive --branch vortex_3.x https://github.com/vortexgpgpu/llvm.git llvm_vortex
+git clone --branch vortex_3.x https://github.com/vortexgpgpu/llvm.git llvm_vortex
 cd llvm_vortex
 mkdir build && cd build
 
@@ -184,6 +192,59 @@ make -j$(nproc)
 make install
 ```
 
+### aarch64 build record (2026-12-11)
+
+The `llvm-vortex` toolchain installed on the aarch64 build host at
+`$HOME/tools-4c836512/llvm-vortex` was built **static** at the **pinned
+commit** `4c836512a6`, not with shared libraries at the branch tip. This
+is the exact recipe:
+
+```bash
+set -euo pipefail
+REV=4c836512a60c0b965bb298104e084cd0f07ca962
+PREFIX=$HOME/tools-4c836512/llvm-vortex
+SRC=$HOME/llvm-src-4c836512
+BUILD=$HOME/llvm-build-4c836512-static
+
+if [ ! -d "$SRC" ]; then
+  git clone --branch vortex_3.x https://github.com/vortexgpgpu/llvm.git "$SRC"
+fi
+git -C "$SRC" checkout --detach "$REV"
+
+mkdir -p "$BUILD" "$PREFIX"
+cd "$BUILD"
+cmake -G "Unix Makefiles" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+  -DLLVM_ENABLE_PROJECTS="clang;lld" \
+  -DLLVM_TARGETS_TO_BUILD="RISCV;X86" \
+  -DLLVM_ABI_BREAKING_CHECKS=FORCE_OFF \
+  -DLLVM_INCLUDE_BENCHMARKS=OFF \
+  -DLLVM_INCLUDE_EXAMPLES=OFF \
+  -DLLVM_INCLUDE_TESTS=OFF \
+  "$SRC/llvm"
+make -j16
+make install
+"$PREFIX/bin/llvm-config" --version --targets-built --build-mode --assertion-mode --shared-mode
+"$PREFIX/bin/clang" --version
+echo BUILD_DONE
+```
+
+The script body above is `~/build-llvm-4c836512.sh` on that host, line for
+line. `make -j16` matches the 16 vCPU host; use `-j$(nproc)` elsewhere. On the
+installed tree, `llvm-config --version --targets-built --build-mode
+--assertion-mode --shared-mode` reports `20.1.8`, `RISCV X86`, `Release`,
+`OFF`, `static`. The lib dir holds `libLLVM*.a` and no `libLLVM*.so`; the
+final lines of the script print those values after a rerun.
+
+A from-scratch rebuild on 2026-12-11 reported the same values
+(20.1.8, RISCV X86, Release, OFF, static, 109 `libLLVM*.a`), so this
+recipe is proven to reproduce.
+
+A device build that uses this clang reaches the x86_64 host's cycle count
+only after a clean rebuild of the device dirs; see the
+[128³ aarch64 run record](../evidence/g100-8x16-aarch64-sgemm-128-2026-12-11/run-record.md).
+
 ### Notes
 
 - **Do not set** `LLVM_DEFAULT_TARGET_TRIPLE` or `DEFAULT_SYSROOT`
@@ -193,13 +254,21 @@ make install
   `--target` keeps working. The Vortex device build passes
   `--target=riscv$(XLEN)-unknown-elf` explicitly (see
   `tests/{kernel,regression,opencl,hip}/common.mk`).
+- The `vortex_3.x` checkout has no `.gitmodules`, so `--recursive` on
+  the clone would change nothing. The aarch64 build above clones without
+  it.
 - `LLVM_ENABLE_PROJECTS="clang;lld"` adds `lld` so the toolchain
   ships with `ld.lld` (some host-link toolchains require it; the
   Vortex device flow uses it via `-fuse-ld=lld`).
 - `BUILD_SHARED_LIBS=ON` produces `libLLVM*.so` rather than static
-  archives. Tools built against this LLVM (e.g.
+  archives. Tools built against such an LLVM (e.g.
   [SPIRV-LLVM-Translator](https://github.com/KhronosGroup/SPIRV-LLVM-Translator))
-  need `LD_LIBRARY_PATH=$LLVM_PREFIX/lib` at runtime.
+  need `LD_LIBRARY_PATH=$LLVM_PREFIX/lib` at runtime. The aarch64 build
+  above leaves the flag off, so it installs `libLLVM*.a` and needs no
+  `LD_LIBRARY_PATH` for LLVM itself; a tool that links against it links
+  the archives. The x86_64 laptop's `~/tools/llvm-vortex` is the
+  shared kind: same `4c836512a6` commit, `llvm-config --shared-mode`
+  says `shared`, and the lib dir holds 109 `libLLVM*.so`.
 
 ### SPIRV-LLVM-Translator (optional, required for chipStar / SPIR-V code path)
 

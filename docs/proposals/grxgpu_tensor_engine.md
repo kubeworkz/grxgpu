@@ -5,9 +5,16 @@
 **Scope:** `sim/simx/dxa/`, `sim/simx/tcu/`, `hw/rtl/dxa/`,
 `sw/kernel/include/vx_dxa.h`, `sw/kernel/include/vx_tensor.h`,
 `tests/regression/sgemm_tcu_wg_dxa/`
-**Baseline:** K=512 GEMM, 512×512×512 fp16, G100 config (8 clusters × 16 cores):
-28,080,063 cycles, IPC 1.345, TCU gate 100% B-only stall, scrb 92%, sfu 96%.
-**Related:** [mmu_optimization_proposal.md](mmu_optimization_proposal.md)
+**Current 512³ result (filed 2026-12-10):** 512×512×512 fp16 GEMM, G100 config (8 clusters × 16 cores):
+13,796,500 cycles, IPC 2.238, 30,881,792 retired instructions (§8.1, current HEAD),
+`PASSED!` with profiling on. TCU gate 100% B-only. The log and run record are in
+[g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md),
+so the cycles, IPC, instruction count and gate share are reproducible. §8.3 has a
+filed 32-thread CORE profile.
+**Related:** [mmu_optimization_proposal.md](mmu_optimization_proposal.md),
+[g100_hopper_parity.md](g100_hopper_parity.md) (the SM-level Hopper features,
+and the device-memory, host-link and operand-feed candidates this proposal's
+§11 levers feed into)
 
 ---
 
@@ -17,15 +24,21 @@ This design is the product of an extended microarchitectural study of the
 WGMMA (warpgroup matrix-multiply-accumulate) tensor path in SimX. Every
 optimization we tried — fused ALU setup-uops, double/triple buffering,
 dual-DXA cores, L2 parallel ports, tbuf victim caching, B-first issue
-reordering — converged on the same measured facts:
+reordering — was judged against the same profiling picture. Some rows below
+have no filed log; they are marked unfiled:
 
 | Metric | Value | Meaning |
 |--------|-------|---------|
 | TCU gate stall (b_only) | **100%** | Every WGMMA group waits on the B tile |
-| scrb (scoreboard) | 92% | Cores stalled waiting for operand delivery |
-| sfu (DXA) utilization | 96% | The data-movement unit is nearly saturated |
+| scrb (scoreboard) | 92% | Cores stalled waiting for operand delivery — unfiled |
+| sfu (DXA) utilization | 96% | The data-movement unit is nearly saturated — unfiled |
 | TCU stall (tcu) | **0%** | The tensor unit itself never waits |
-| ALU instruction mix | 62% | Setup-uop overhead dominates the instruction stream |
+| ALU instruction mix | 62% | Setup-uop overhead dominates the instruction stream — unfiled |
+
+The `scrb` 92%, `sfu` 96% and ALU 62% rows have no filed log and record no
+thread geometry. The filed 32-thread CORE profile reports `scrb` 0%, `sfu`
+14% of the instruction mix and alu 29% on the same case (§8.3). The 100%
+`b_only` row is filed (§8.2).
 
 **The tensor compute is free. Operand delivery is the entire problem.**
 
@@ -41,7 +54,7 @@ We ran **9 independent experiments** attacking the 100% b_only gate stall
 from every angle — kernel-level, dispatch-level, memory-subsystem, and
 pipeline-depth. None moved the stall:
 
-| # | Experiment | b_only gate | avg_pend_b | Cycles (K=512) | Δ vs baseline | Verdict |
+| # | Experiment | b_only gate | avg_pend_b | Cycles (K=512, 64×64 grid) | Δ vs baseline | Verdict |
 |---|-----------|------------|------------|----------------|---------------|---------|
 | 0 | **Baseline (A-first dual-pipe)** | 100% | 1.8 | 659,656 | — | — |
 | 1 | B-first dispatch swap | 100% | 1.8 | 660,894 | +0.19% | ❌ no help |
@@ -51,7 +64,18 @@ pipeline-depth. None moved the stall:
 | 5 | DXA bypass port attempt | — | — | — | — | ❌ wrong bottleneck |
 | 6 | Reverse tick order (B before A) | — | — | killed (4h47m) | +56% wall | ❌ hurts badly |
 | 7 | Triple-buffer pipeline | 100% | 1.8 | 1,329,452 | +101.5% | ❌ no gate change |
-| 8 | 1024² scale test | 100% | 1.8 | 111,140,698 | 4.006× (linear) | ✅ scaling confirmed |
+| 8 | 1024² scale test | 100% | 1.8 | 111,140,698 → 55,253,809 | 4.006× → 4.005× | ✅ scaling confirmed |
+
+**Unfiled:** no log under `docs/evidence/` records any count in this table, so the
+cycles are reported, not reproducible. The column describes a “64x64 grid” run at
+K=512, the wording of the fused-descriptor commit: neither the matrix shape nor the
+operation count is recorded, and it is not the 512³ run in the header. Its baseline
+is 674,449 cycles before the fusion and 659,656 after. Row 8 is the exception.
+Its counts belong to the 512³ series, so the 4.006× is against the old
+27,747,759-cycle run, and its second value, 55,253,809, is the 1024² result of the
+current 512³ run, 4.005× of the filed 13,796,500 (§8.4). Two experiments also carry the
+same 1,329,452. Read the column as a ranking of experiments, not as a cycle
+measurement.
 
 **The 100% b_only gate stall with avg_pend_b=1.8 is an irreducible
 architectural constant** of the current DXA+L2 memory subsystem.
@@ -115,7 +139,8 @@ Why this kills the B-only stall by construction:
   the RTL DXA has no cross-worker coordination, so per-request release is
   the only portable semantics; see §8.6.)
 - **Halved issue overhead.** One DXA instruction, one wgather pair per stage
-  instead of two. Directly attacks the 62% ALU setup-uop mix.
+  instead of two. Directly attacks the 62% ALU setup-uop mix (unfiled —
+  no log, no thread geometry).
 - **Architectural headroom.** On real hardware the fused descriptor maps to a
   dual-ported fetch: the engine splits (A, B) across two independent memory
   ports *inside* the transfer. SimX's shared L2 arbiter masks this, but the
@@ -131,7 +156,8 @@ opcode, no new funct7 — pure encoding reuse.
 
 The kernel currently owns the pipeline: per K-iteration it must select the
 barrier, compute stage pointers, issue the prefetch, wait, compute, wait
-again. Our fused-ALU experiment showed this costs 62% of all instructions.
+again. Our fused-ALU experiment showed this costs 62% of all instructions
+(unfiled; no log, no thread geometry).
 
 Inverted design: the tensor unit owns a small pipeline FSM per CTA. The
 kernel issues one range-descriptor op — `tgemm tile(i, j, k-range)` — and
@@ -268,11 +294,13 @@ multicast).
 | Barrier events per stage | 2 | 2 | Two sibling releases (opens once both tiles land) |
 | DXA instructions (kernel) | ~62% ALU mix | ↓ | Fewer setup-uops |
 | b_only gate stall | 100% | ↓ | B reads start with A's |
-| Cycles (K=512) | 28,080,063 | ↓ | Fewer stalls, fewer instrs |
+| Cycles (512³) | 13,796,500 | ↓ | Fewer stalls, fewer instrs |
 
 The honest caveat from our prior experiments: instruction-count reductions
 (fused ALU: −2.7% instrs, scrb 92→76%) did **not** move cycles because
-sfu=98% (DXA saturation) became the binding constraint. The fused descriptor
+sfu=98% (DXA saturation) became the binding constraint. Those figures come
+from runs with no filed log; the filed 32-thread profile puts `sfu` at 14%
+of the instruction mix (§8.3). The fused descriptor
 attacks that constraint directly — fewer queue entries, one transfer instead
 of two — so cycles have a real chance to move this time. If they don't, the
 experiment still validates the ISA contract for Phase 2, where the pipeline
@@ -283,7 +311,7 @@ FSM removes the DXA-issue serialization entirely.
 ## 5. Validation plan
 
 1. **K=64 smoke:** correctness (PASSED/FAILED) + IPC sanity (~0.77).
-2. **K=512 full:** cycles vs 28,080,063 baseline; IPC vs 1.345.
+2. **K=512 full:** cycles vs 13,796,500; IPC vs 2.238.
 3. **TCU profile (`VORTEX_PROFILING=11`):** b_only %, avg_pend_b,
    tbuf_stalls vs baseline.
 4. **CORE profile (`VORTEX_PROFILING=1`):** scrb %, sfu %, instruction
@@ -312,7 +340,8 @@ the fused descriptor (Phase 1) is the enabling contract for everything after.
 
 1. **Does the fused transfer actually beat the L2 arbiter in SimX?**
    **Answered: partially.** The dual-pipe fused descriptor achieved −1.62%
-   (28.20M → 27.75M cycles) by splitting A and B across two DXA workers.
+   (28.20M → 27.75M cycles, unfiled — no log) by splitting A and B across two
+   DXA workers.
    But the 100% b_only gate stall persists — the L2 arbiter is NOT the
    bottleneck (DXA has 0 GMEM ports through it; traffic goes SFU → core
    LSU → L1 → socket). The stall is an internal DXA pipeline timing
@@ -320,7 +349,7 @@ the fused descriptor (Phase 1) is the enabling contract for everything after.
 2. **Can kernel-level pipelining fix the b_only stall?**
    **Answered: no.** 9 experiments (dispatch reordering, pipeline deepening,
    port increases, tick reordering) all confirmed the 100% b_only gate
-   stall with avg_pend_b=1.8 is irreducible at the current DXA
+   stall with avg_pend_b=1.8 (unfiled) is irreducible at the current DXA
    implementation level. The next lever must be hardware-level.
 3. **Pair + multicast interaction.** Out of scope now; a fused descriptor
    with multicast would need per-receiver dual-tile replay. Deferred.
@@ -333,6 +362,20 @@ the fused descriptor (Phase 1) is the enabling contract for everything after.
 
 ## 8. Measured results (SimX, G100 config, 512×512×512 fp16)
 
+The 512³ current-HEAD count in §8.1 and the per-core gate counters quoted at
+the end of §8.2 are filed in
+[g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md).
+The other counts in this section have no filed log and are reported, not
+reproducible: the four historical rows of §8.1, the per-core table of §8.2,
+and the 1024² column of §8.4. "Unfiled" means exactly that: no log under
+`docs/evidence/` holds the number, so it cannot be checked.
+
+One 128³ case does have a filed log on a second host architecture:
+[g100-8x16-aarch64-sgemm-128-2026-12-11](../evidence/g100-8x16-aarch64-sgemm-128-2026-12-11/run-record.md)
+reports the same 304,168 cycles and the same `kernel.vxbin` as the x86_64
+laptop once the device compiler revision and the device objects match. That
+record covers the 128³ shape only.
+
 ### 8.1 Fused A+B dual-pipe (current HEAD on main)
 
 | Config | Cycles | IPC | Δ vs original |
@@ -341,24 +384,24 @@ the fused descriptor (Phase 1) is the enabling contract for everything after.
 | Fused A+B single-worker | 28,203,780 | 1.304 | 0% |
 | Fused A+B dual-pipe (2 workers) | 27,747,759 | 1.325 | −1.62% |
 | 4-worker (no benefit) | 28,430,761 | 1.293 | +0.8% |
-| **Two-release pair (current HEAD)** | **13,760,999** | **2.244** | **−51.2%** |
+| **Two-release pair (current HEAD, filed)** | **13,796,500** | **2.238** | **−51.1%** |
 
 > ⚠️ The top four rows predate the fp16-in/fp32-out path and the
 > config-derivation fix, so their instruction count (36,767,744) is stale —
-> the current HEAD run issues 30,881,792 instructions at IPC 2.244. The win
+> the current HEAD run issues 30,881,792 instructions at IPC 2.238. The win
 > in the last row is NOT from the two-release alignment; it reflects the
 > kernel/config stack that has since landed.
 >
 > **The two-release alignment itself is perf-neutral.** It is a pure
 > correctness/semantics change in SimX (each pair half releases its barrier
 > once, same observable timing). Confirmed by the 64×64 A/B: DB kernel
-> K=64 (69,056 instrs, IPC 1.428) and K=512 (483,008 instrs, IPC 1.741)
+> K=64 (21,808 instrs, IPC 1.380) and K=512 (153,968 instrs, IPC 1.558)
 > are **bit-identical** before and after the alignment, on both simx and the
 > Verilated rtlsim driver.
 
-### 8.2 TCU gate-stall profile (VORTEX_PROFILING=11, current HEAD)
+### 8.2 TCU gate-stall profile (VORTEX_PROFILING=11)
 
-**Per-core (all 128 cores identical):**
+**Per-core (all 128 cores identical) in the earlier reported run, no filed log:**
 
 | Metric | Value | Interpretation |
 |--------|-------|----------------|
@@ -373,55 +416,81 @@ the fused descriptor (Phase 1) is the enabling contract for everything after.
 
 **Aggregate (128 cores):** total_b_only = 3,145,728, avg_pend_b = 1.8.
 
-### 8.3 CORE profile (VORTEX_PROFILING=1, pre-alignment baseline)
+**Filed run (2026-12-10, same config and profiler, 512³):** per core
+`b_only` = 7,168 (100% of gate events), `avg_pend_b` = 2.4, `tbuf_stalls` =
+7,168, `tbuf_cache_hits` = 0, `lmem_reads` = 3,072; totals 917,504 gate stalls,
+393,216 LMEM reads, 917,504 held cycles, printed as 0.1% of cycles. The counter
+values differ from the table above, so the table is not evidence from that log;
+the 100% b_only share and the zero cache hits are the same in both. The held
+cycles also show that `100% b_only` is a share of gate events, not of time:
+the gates are not where most of the 13.8M cycles go. Log and record:
+[g100-8x16-sgemm-512-2026-12-10](../evidence/g100-8x16-sgemm-512-2026-12-10/run-record.md).
 
-| Stall | % | Interpretation |
-|-------|---|----------------|
-| **scrb** | **92%** | Cores stalled waiting for DXA results |
-| **sfu** | **96%** | DXA pipeline nearly saturated |
-| tcu | 0% | Tensor unit never stalls — always operand-starved |
-| fetch/ibuf/opds/alu/lsu | 0% | Not the bottleneck |
+### 8.3 CORE profile (VORTEX_PROFILING=1)
 
-Instruction mix: alu=62% (setup-uop overhead), tcu=22% (WGMMA), sfu=10%
-(DXA loads), lsu=6%. Load latency: 13.68 cycles avg.
+**32-thread geometry, filed 2026-12-10.** The run is filed in
+[g100-8x16-t32-core-512-2026-12-10](../evidence/g100-8x16-t32-core-512-2026-12-10/run-record.md):
+3,196,416 cycles, 959,488 instructions, IPC 0.300, `PASSED!`. All 128 cores
+printed the same stall and instruction-mix lines.
 
-**Key finding:** scrb=92% + sfu=96% confirms the DXA tile fetch latency is
-the binding constraint. No further DXA worker parallelism (2→4) helps
-because the single shared L2 arbiter pipe serializes all GMEM reads. The
-bottleneck has moved from DXA workers to the **memory subsystem**.
+| Metric | Value |
+|--------|-------|
+| **scrb** | **0%** (one core 2%) |
+| sfu, alu, lsu, opds, tcu, fetch, ibuf, fpu | 0% |
+| Instruction mix alu / lsu / sfu / fpu / tcu | 29% / 1% / 14% / 1% / **55%** |
+| Scheduler idle | 103% (100–106% per core) |
+| Occupancy / SIMT utilization | 4.0 warps (100%) / 32.0 (100%) |
+| Per core | 7,496 instrs, IPC 0.002, 768 loads, 2,304 stores |
+| `load_lat`, all cores | 24,458 cycles (3,753–40,681 per core) |
+| `tcu_uops` | 524,288, `array_util~=0%` |
 
-**The 100% b_only gate stall with avg_pend_b=1.8 is confirmed as an
-irreducible architectural constant** of the current DXA+L2 memory
-subsystem — unchanged across config evolution, kernel changes, and the
-the two-release alignment.
+No stall counter is hot at this geometry, and more than half of the retired
+instructions are TCU work.
 
-### 8.4 Scale test: 1024×1024×512 (32K CTAs)
+**What to use.** The filed 32-thread profile shows scrb 0%, sfu 14% of the
+instruction mix, alu 29% and tcu 55% on the same 3,196,416-cycle run. An older
+report gave scrb 92% and sfu 96%, but it has no log and no thread geometry, so
+it is not evidence for this geometry and the DXA-stall argument built on it is
+not supported at 32 threads. The TCU gate reading of §8.2 is filed separately.
 
-| Metric | 512² (8K CTAs) | 1024² (32K CTAs) | Ratio |
+**Gate stalls.** The filed 512³ TCU-gate log puts the gate stall at 100%
+`b_only` with `avg_pend_b` 2.4; the filed 32-thread TCU-gate run puts it at 32%
+`b_only` and 68% `both` with `avg_pend_b` 19.6. Both hold few cycles — 0.1% of
+the run — so the gates are not where the cycles go, whatever the profile.
+
+### 8.4 Scale test: 1024×1024×512 (8,192 CTAs)
+
+| Metric | 512³ (2,048 CTAs, filed) | 1024² (8,192 CTAs) | Ratio |
 |--------|----------------|------------------|-------|
 | Instrs | 30,881,792 | 123,521,024 | 3.999× ✅ |
-| Cycles | 13,760,999 | 55,253,809 | 4.015× ✅ |
-| IPC | 2.244 | 2.236 | 0.996× (≈identical) |
+| Cycles | 13,796,500 | 55,253,809 | 4.005× ✅ |
+| IPC | 2.238 | 2.236 | 1.000× (≈identical) |
 | Correctness | PASSED | PASSED | — |
 
+> The CTA counts come from the grid shape: the filed log prints `grid: 64x32`
+> for the 512³ run, which is 2,048 CTAs of 16×8 output elements, and 1024² is
+> four times that grid. Earlier revisions of this table said 8K and 32K, four
+> times too many.
+>
 > The 1024² result was measured on the current HEAD (two-release pair,
-> fp16+config-derivation fixes, VORTEX_PROFILING=11). IPC is essentially
-> identical (2.236 vs 2.244), confirming the pipeline scales linearly.
-> The b_only gate count is 4.00× (12,585,408 / 3,145,728), confirming
-> the gate stall is perfectly linear and occupancy-independent.
+> fp16+config-derivation fixes, VORTEX_PROFILING=11) but has no filed log. IPC
+> is essentially identical (2.236 vs 2.238), consistent with linear scaling.
+> The reported b_only gate count ratio is 4.00× (12,585,408 / 3,145,728) on
+> those unfiled counters; the filed 512³ log counts 917,504 gate stalls.
 
 **The gate stall pattern is perfectly linear and occupancy-independent.**
-Every core shows the exact same signature: 100% b_only, avg_pend_b=1.8,
-zero cache hits. The B tile arrives 1.8 cycles late on average — just
-enough to stall every WGMMA gate. This is an architectural constant that
-doesn't change with CTA count.
+In the unfiled run every core shows the same signature: 100% b_only,
+avg_pend_b=1.8, zero cache hits. The B tile arrives 1.8 cycles late on
+average — just enough to stall every WGMMA gate. The filed 512³ log gives
+`avg_pend_b` 2.4 (§8.2). This is an architectural constant that doesn't
+change with CTA count.
 
 ### 8.5 Scale test: 2048×2048×512 (131K CTAs)
 
 > This was attempted with the old dual-pipe stack (pre-fp16/config-derivation fixes)
 > and ran for 4d+ on the 2-core EPYC before timing out. With the current HEAD's
 > 4× IPC improvement, a 2048² run would take ~55h wall on the 2-core EPYC —
-> not practical to re-run. The 1024² result (linear scaling to 32K CTAs)
+> not practical to re-run. The 1024² result (linear scaling to 8,192 CTAs)
 > provides sufficient evidence that the pipeline scales cleanly.
 
 ### 8.6 Bugs fixed
@@ -450,12 +519,16 @@ two sibling requests through the existing single-request pipeline with a
 small 3-state FSM (A → B → SFU rsp) and one SFU writeback; simx drops its
 `pair_pending_` last-only release gate so each half releases independently.
 
-**Verified on rtlsim (1-cluster × 4-core), bit-identical to simx:**
+**Verified on rtlsim (1-cluster × 4-core, 8 threads); retired instructions
+match simx, cycles do not:**
 
 | Test | Result | Instrs / Cycles / IPC |
 |------|--------|----------------------|
-| DB kernel K=64 | **PASSED** | 69,056 / 48,349 / 1.428 |
-| DB kernel K=512 | **PASSED** | 483,008 / 277,492 / 1.741 |
+| DB kernel K=64 | **PASSED** | 21,808 / 15,807 / 1.380 |
+| DB kernel K=512 | **PASSED** | 153,968 / 98,812 / 1.558 |
+
+SimX reports 13,984 and 85,346 cycles for the same two runs, so cycle parity
+is not claimed. Logs: `docs/evidence/g100-discovery-2026-10-13/`.
 
 Build note: the rtlsim Makefile pins `-O1` — the new RTL triggers a
 Verilator `V3FuncOpt` crash at default `-O2` (a known flaky Verilator bug),
@@ -589,6 +662,9 @@ For P=16 CTAs in a cluster:
 Compare to DXA B-fetch latency: avg 13.68 cycles per element × 64 elements
 = 876 cycles. But DXA fetches are pipelined (inflight window), so the
 **wall-clock** DXA B-fetch is ~50-100 cycles (bounded by GMEM pipeline depth).
+Both figures come from the unfiled profile; the filed 32-thread run reports a
+mean `load_lat` of 24,458 cycles per core, so check the ratio before you
+rely on it.
 
 **The DSMEM path is 19× slower than DXA for B delivery** (1,920 vs ~100
 cycles). This means the persistent CTA model **hurts** for small P but
@@ -607,8 +683,9 @@ DSMEM_latency < GMEM_savings
 For G100 config with 16 cores/cluster:
 - DSMEM cost: 15 × 64 × 2 = 1,920 cycles
 - GMEM savings: 15 × 192 = 2,880 B saved, but DXA bandwidth is
-  already saturated (sfu=96%), so the savings don't translate to
-  fewer cycles — the DXA is the bottleneck, not GMEM bandwidth.
+  already saturated (sfu=96%, unfiled — no log, no thread geometry), so
+  the savings don't translate to fewer cycles — the DXA is the bottleneck,
+  not GMEM bandwidth.
 
 **Critical insight:** The 100% b_only gate stall means the TCU is always
 waiting for B. If B arrives via DSMEM (1,920 cycles) instead of DXA
@@ -659,7 +736,7 @@ irreducible at the current DXA pipeline level. The remaining levers are:
 
 | Lever | Phase | Expected impact | Difficulty |
 |-------|-------|----------------|------------|
-| Self-pipelining TCU FSM | 2 | Eliminates per-iter DXA issue (62% ALU) | High |
+| Self-pipelining TCU FSM | 2 | Eliminates per-iter DXA issue (62% ALU, unfiled) | High |
 | Tensor-dedicated memory path | 4 | Enables dual-ported B fetch | Medium |
 | Size-symmetric tiles | 5 | Eliminates A/B asymmetry class | Low |
 | Persistent CTAs + DSMEM | 5+ | GMEM bandwidth sharing | High |
@@ -689,7 +766,7 @@ cur = nxt;                                      // 1 ALU
 swap(cur_a, nxt_a); swap(cur_b, nxt_b);        // 3 ALU
 ```
 
-CORE profile (VORTEX_PROFILING=1) confirms:
+CORE profile (VORTEX_PROFILING=1) in the unfiled run reports:
 
 | Component | % | Interpretation |
 |-----------|---|----------------|
@@ -697,6 +774,9 @@ CORE profile (VORTEX_PROFILING=1) confirms:
 | TCU | 22% | Actual WGMMA compute (the only useful work) |
 | SFU | 10% | DXA loads |
 | LSU | 6% | Stores |
+
+These are the unfiled numbers; the filed 32-thread profile puts alu at 29%
+and tcu at 55% (§8.3).
 
 **62% of all instructions are overhead.** The TCU computes for 22% of the
 instruction stream. The kernel spends 3× more instructions managing the
@@ -867,8 +947,12 @@ static inline void vx_tgm(...) {
 | TCU instruction mix | 22% | ~80% | +58 pp |
 | Cycles per K-tile | ~100-200 | ~85-155 | −7-22% |
 | Total instructions (K=512) | 574,976 | ~80,000 | −86% |
-| scrb stall | 92% | ~40-50% | −42-52 pp |
+| scrb stall | 92% (unfiled) | ~40-50% | −42-52 pp |
 | IPC | 1.325 | ~2.0-2.5 | +50-90% |
+
+The current column comes from the unfiled profile, which reports alu 62% and
+`scrb` 92%; the filed 32-thread profile puts alu at 29% and `scrb` at 0%
+(§8.3), so read the deltas as the direction of travel, not as a forecast.
 
 The instruction count drops by 87.5%. The scrb stall drops because the
 core spends less time waiting for setup-uops. IPC improves because the
@@ -903,3 +987,62 @@ reduction enables future optimizations:
 4. **Self-tuning pipeline depth.** The FSM can dynamically adjust
    prefetch depth based on DXA latency measurements — deep pipeline
    for high-latency GMEM, shallow for cache-resident tiles.
+
+---
+
+## 11. Path to an H100-class rate
+
+The filed 512³ run is 38.9 GFLOPS at the 2 GHz design clock; H100 dense FP16 is
+989 TFLOPS. The 25,400× between them comes from two gaps, and each gap has its
+own levers. Take them in this order: geometry first, then the feed, then the
+width.
+
+**Gap 1 — datapath geometry, 16×.** One tensor block issues `TC_M × TC_N ×
+TC_K` MACs per cycle: 8 at the 4-thread block (2×2×2) and 128 at the 32-thread
+block (8×4×4). With 4 blocks per core, 128 cores and 2 GHz that is 16 TFLOPS
+and 262 TFLOPS ([gpu_chip_design](../designs/gpu_chip_design.md) §2.1). The
+kernel's WGMMA tile makes the same step, 4×8×8 (256 MACs) to 16×16×16
+(4,096). Gap 1 is a config value: 16 × 19.46 = 311 FLOP/cycle is the ceiling for
+the filed run's shape. The 32-thread run keeps 27% of it: 84.0 FLOP/cycle
+([g100-8x16-t32-sgemm-512-2026-12-10](../evidence/g100-8x16-t32-sgemm-512-2026-12-10/run-record.md)).
+Cycles fall 4.32×, not 16×, because IPC falls from 2.238 to 0.300: the feed
+limit of gap 2 is still there at the wide geometry.
+
+**Gap 2 — utilization, 1.9%.** The filed run retires 19.46 FLOP/cycle for the
+whole chip. One 2 GHz core issues 1,024 FLOP/cycle at the wide geometry, so the
+whole chip can issue 128 × 1,024 = 131,072 FLOP/cycle. The run is 19.46 / 1,024
+= 1.9% of one wide core, and 19.46 / 131,072 = 0.015% of the chip — the same
+ratio scaled by the 128 cores, which is the 0.015% of the 262 TFLOPS ceiling
+that §2.1 quotes. Read 1.9% as the chip's rate in one core's units. The 98% that
+one core's rate is missing goes to operand delivery, not to math. The unfiled
+profile put 62% of the instruction stream in ALU setup, `scrb` at 92% and `sfu`
+at 96%; the filed 32-thread profile puts alu at 29%, `tcu` at 55%, `scrb` at 0%
+and `sfu` at 14% of the mix (§8.3). The tensor unit itself never stalls — `tcu`
+is 0% in both profiles (§8.2).
+
+| Order | Lever | Gap closed | Budget | Cost |
+|---|---|---|---|---|
+| 1 | 32-thread geometry (config) | 1 — 16× | 19.46 → 84.0 measured; 311 ceiling | one config value |
+| 2 | Phase 2 self-pipelining FSM (§10) | 2 | −96% instructions, `scrb` 92 → 40–50% on the unfiled baseline, cycles −7 to −22% | SimX model + kernel |
+| 3 | Tensor-dedicated memory path (§2.5) | 2 | dual-ported B fetch under the wide tile | L2 slice, RTL ports |
+| 4 | Size-symmetric tiles (§2.3) | 2 | removes the `b_only` class (A 4×8 against B 8×8) | descriptor check |
+| 5 | 4× datapath width | neither — it is the ceiling | 262 → 1,048 TFLOPS, H100 parity | silicon |
+
+Lever 5 is the only one that reaches 989 TFLOPS, and the only one that needs new
+hardware instead of a better-fed datapath: at 4,096 FLOP/clk/SM the chip would
+match H100's per-SM rate ([gpu_chip_design](../designs/gpu_chip_design.md) §2.1).
+Levers 1–4 decide whether that datapath is fed at all. Today it is fed at
+8.2% at the wide geometry (84.0 of 1,024 FLOP/cycle) and at 1.9% in the filed
+4-thread run.
+
+**The PTA cannot raise GPU TFLOPS.** It is a weight-stationary analog tile of
+8×8, 6-bit, 5.09% rms error, one shot = `PTA_TS+2` cycles, reachable only from
+the host over CXL at about 64 GB/s per link, with no ISA extension and no
+instruction that reaches it ([pta_chiplet_host_path](pta_chiplet_host_path.md)).
+Its priced effect is on load traffic, not on MACs: 32× at best, 25× at
+`Tw` = 100,000, 2.11× at 1,000
+([pta_weight_set_policies](pta_weight_set_policies.md)). Load traffic is gap 2's
+mechanism, and gap 2 caps the run at the 1.9% it holds, so the PTA can only
+compete with the DXA for operand delivery. It adds no multiply to the tensor
+datapath, and it changes no number measured here: there is no PTA RTL and no
+SimX model.

@@ -1,0 +1,17 @@
+# Device-memory model cases: run a stream workload on SimX with a named DRAM
+# part and report the rate from moved bytes and SimX cycles.
+# See docs/proposals/dram_path_b.md step B2.1.
+category: dram
+defaults:
+  xlen: [32]
+tests:
+- id: stream-lpddr5-x16
+  via: script
+  # One LPDDR5 x16 channel (Path B); the default TOML has two platform banks.
+  configs: -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
+  run: python3 ci/dram_stream_case.py
+  touches:
+  - sim/common/dram_sim.cpp
+  - sim/simx/mem
+  - tests/regression/copybuf
+  - ci/dram_stream_case.py

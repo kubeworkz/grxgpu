@@ -13,7 +13,12 @@
 
 #include "dram_sim.h"
 #include "util.h"
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
 
 DISABLE_WARNING_PUSH
 DISABLE_WARNING_UNUSED_PARAMETER
@@ -26,6 +31,56 @@ DISABLE_WARNING_MISSING_FIELD_INITIALIZERS
 DISABLE_WARNING_POP
 
 using namespace vortex;
+
+namespace {
+
+struct DramStandard {
+	const char* name;
+	const char* org_preset;
+	const char* timing_preset;
+	uint32_t channel_width; // bits per channel
+	uint32_t density;       // Mb
+	uint32_t prefetch;      // columns per transaction
+};
+
+const DramStandard kDramStandards[] = {
+	{"HBM2",   "HBM2_8Gb",        "HBM2_2Gbps",  64, 8192,  2},
+	{"HBM3",   "HBM3_8Gb",        "HBM3_2Gbps",  64, 8192,  2},
+	{"LPDDR5", "LPDDR5_16Gb_x16", "LPDDR5_6400", 16, 16384, 8},
+	{"DDR4",   "DDR4_8Gb_x16",    "DDR4_1600J",  16, 8192,  8},
+};
+
+const DramStandard* find_standard(const char* name) {
+	for (const auto& candidate : kDramStandards) {
+		if (std::strcmp(candidate.name, name) == 0)
+			return &candidate;
+	}
+	return nullptr;
+}
+
+const char* get_env(const char* name, const char* fallback = nullptr) {
+	const char* value = std::getenv(name);
+	return (value && value[0]) ? value : fallback;
+}
+
+[[noreturn]] void fail(const std::string& message) {
+	std::cerr << message << std::endl;
+	throw std::runtime_error(message);
+}
+
+uint32_t get_env_u32(const char* name, uint32_t fallback) {
+	const char* value = get_env(name);
+	if (!value)
+		return fallback;
+	char* end = nullptr;
+	unsigned long parsed = std::strtoul(value, &end, 0);
+	if (end == value || *end != '\0') {
+		fail(std::string("DramSim: invalid ") + name + "='" + value + "'");
+	}
+	return static_cast<uint32_t>(parsed);
+}
+
+} // namespace
 
 class DramSim::Impl {
 private:
@@ -82,15 +137,38 @@ private:
 
 public:
 	Impl(uint32_t num_channels, uint32_t channel_size, float clock_ratio) {
+		const char* std_name = get_env("VX_DRAM_STD", "HBM2");
+		const DramStandard* standard = find_standard(std_name);
+		if (!standard) {
+			fail(std::string("DramSim: unsupported VX_DRAM_STD='") + std_name
+				+ "' (supported: HBM2, HBM3, LPDDR5, DDR4)");
+		}
+		const char* org_preset = get_env("VX_DRAM_ORG", standard->org_preset);
+		const char* timing_preset = get_env("VX_DRAM_TIMING", standard->timing_preset);
+		const uint32_t channel_width = get_env_u32("VX_DRAM_CHANNEL_WIDTH", standard->channel_width);
+		const uint32_t density = get_env_u32("VX_DRAM_DENSITY", standard->density);
+
+		const uint32_t tx_bytes = standard->prefetch * channel_width / 8;
+		if (tx_bytes != dram_channel_size_) {
+			fail(std::string("DramSim: ") + std_name
+				+ " with channel_width=" + std::to_string(channel_width) + " gives a "
+				+ std::to_string(tx_bytes) + " B transaction; DramSim splits blocks at "
+				+ std::to_string(dram_channel_size_) + " B. Set VX_DRAM_CHANNEL_WIDTH to match.");
+		}
+		std::cout << "DRAM: std=" << std_name << " org=" << org_preset << " timing=" << timing_preset
+			<< " channel_width=" << channel_width << " density=" << density << "Mb tx=" << tx_bytes << "B"
+			<< " channels=" << num_channels << std::endl;
+
 		YAML::Node dram_config;
 		dram_config["Frontend"]["impl"] = "GEM5";
 		dram_config["MemorySystem"]["impl"] = "GenericDRAM";
 		dram_config["MemorySystem"]["clock_ratio"] = 1;
-		dram_config["MemorySystem"]["DRAM"]["impl"] = "HBM2";
-		dram_config["MemorySystem"]["DRAM"]["org"]["preset"] = "HBM2_8Gb";
-		dram_config["MemorySystem"]["DRAM"]["org"]["density"] = 8192;
+		dram_config["MemorySystem"]["DRAM"]["impl"] = std_name;
+		dram_config["MemorySystem"]["DRAM"]["org"]["preset"] = org_preset;
+		dram_config["MemorySystem"]["DRAM"]["org"]["density"] = density;
 		dram_config["MemorySystem"]["DRAM"]["org"]["channel"] = num_channels;
-		dram_config["MemorySystem"]["DRAM"]["timing"]["preset"] = "HBM2_2Gbps";
+		dram_config["MemorySystem"]["DRAM"]["org"]["channel_width"] = channel_width;
+		dram_config["MemorySystem"]["DRAM"]["timing"]["preset"] = timing_preset;
 		dram_config["MemorySystem"]["Controller"]["impl"] = "Generic";
 		dram_config["MemorySystem"]["Controller"]["Scheduler"]["impl"] = "FRFCFS";
 		dram_config["MemorySystem"]["Controller"]["RefreshManager"]["impl"] = "AllBank";

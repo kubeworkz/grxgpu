@@ -15,11 +15,22 @@
 #define OTYPE fp32
 #endif
 
+#ifdef WGMMA_PROFILE_WAIT
+typedef struct {
+  uint32_t dxa_wait_cycles;
+  uint32_t reuse_barrier_cycles;
+  uint32_t store_barrier_cycles;
+} phase_stats_t;
+#endif
+
 typedef struct {
   uint32_t M, N, K;
   uint64_t A_addr;
   uint64_t B_addr;
   uint64_t C_addr;
+#ifdef WGMMA_PROFILE_WAIT
+  uint64_t stats_addr;
+#endif
 } kernel_arg_t;
 
 // Double-buffered smem stage stride, in elements.

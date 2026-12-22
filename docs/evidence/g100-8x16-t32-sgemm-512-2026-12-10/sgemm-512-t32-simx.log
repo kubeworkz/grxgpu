@@ -1,0 +1,285 @@
+open device connection
+config: test=(8 clusters x 16 cores, DXA=2) device=(8 clusters x 128 cores), wait timeout=86400s
+input type: fp16, output type: fp32
+WGMMA tile: M=16, N=16, K=16
+CTA tile: M=64 (warps=4)
+grid: 32x8
+block: 128x1
+matrix A: 512x512
+matrix B: 512x512
+smem: 2560 bytes
+allocate device memory
+A_addr=0x10000
+B_addr=0x90000
+C_addr=0x110000
+upload source data
+load kernel module
+start device
+download result
+wait for completion (timeout 86400s)
+Elapsed time: 9.47232e+06 ms
+verify result
+PERF: core0: tcu: tbuf_stalls=4146, tbuf_cache_hits=0, lmem_reads=3890
+PERF: core0: tcu-gate: a_only=0 (0%), b_only=1291 (31%), both=2855 (69%), avg_pend_a=10.8, avg_pend_b=19.3, hold=4146 cycles (0.1% of cycles)
+PERF: core1: tcu: tbuf_stalls=4142, tbuf_cache_hits=0, lmem_reads=3886
+PERF: core1: tcu-gate: a_only=0 (0%), b_only=1285 (31%), both=2857 (69%), avg_pend_a=10.8, avg_pend_b=19.3, hold=4142 cycles (0.1% of cycles)
+PERF: core2: tcu: tbuf_stalls=4140, tbuf_cache_hits=0, lmem_reads=3884
+PERF: core2: tcu-gate: a_only=0 (0%), b_only=1282 (31%), both=2858 (69%), avg_pend_a=10.8, avg_pend_b=19.2, hold=4140 cycles (0.1% of cycles)
+PERF: core3: tcu: tbuf_stalls=4166, tbuf_cache_hits=0, lmem_reads=3910
+PERF: core3: tcu-gate: a_only=0 (0%), b_only=1321 (32%), both=2845 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4166 cycles (0.1% of cycles)
+PERF: core4: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core4: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core5: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core5: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core6: tcu: tbuf_stalls=4166, tbuf_cache_hits=0, lmem_reads=3910
+PERF: core6: tcu-gate: a_only=0 (0%), b_only=1321 (32%), both=2845 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4166 cycles (0.1% of cycles)
+PERF: core7: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core7: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core8: tcu: tbuf_stalls=4160, tbuf_cache_hits=0, lmem_reads=3904
+PERF: core8: tcu-gate: a_only=0 (0%), b_only=1312 (32%), both=2848 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4160 cycles (0.1% of cycles)
+PERF: core9: tcu: tbuf_stalls=4174, tbuf_cache_hits=0, lmem_reads=3918
+PERF: core9: tcu-gate: a_only=0 (0%), b_only=1333 (32%), both=2841 (68%), avg_pend_a=10.8, avg_pend_b=19.8, hold=4174 cycles (0.1% of cycles)
+PERF: core10: tcu: tbuf_stalls=4160, tbuf_cache_hits=0, lmem_reads=3904
+PERF: core10: tcu-gate: a_only=0 (0%), b_only=1312 (32%), both=2848 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4160 cycles (0.1% of cycles)
+PERF: core11: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core11: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core12: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core12: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core13: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core13: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core14: tcu: tbuf_stalls=4168, tbuf_cache_hits=0, lmem_reads=3912
+PERF: core14: tcu-gate: a_only=0 (0%), b_only=1324 (32%), both=2844 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4168 cycles (0.1% of cycles)
+PERF: core15: tcu: tbuf_stalls=4160, tbuf_cache_hits=0, lmem_reads=3904
+PERF: core15: tcu-gate: a_only=0 (0%), b_only=1312 (32%), both=2848 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4160 cycles (0.1% of cycles)
+PERF: core16: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core16: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core17: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core17: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core18: tcu: tbuf_stalls=4168, tbuf_cache_hits=0, lmem_reads=3912
+PERF: core18: tcu-gate: a_only=0 (0%), b_only=1324 (32%), both=2844 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4168 cycles (0.1% of cycles)
+PERF: core19: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core19: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core20: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core20: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core21: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core21: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core22: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core22: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core23: tcu: tbuf_stalls=4148, tbuf_cache_hits=0, lmem_reads=3892
+PERF: core23: tcu-gate: a_only=0 (0%), b_only=1294 (31%), both=2854 (69%), avg_pend_a=10.8, avg_pend_b=19.4, hold=4148 cycles (0.1% of cycles)
+PERF: core24: tcu: tbuf_stalls=4146, tbuf_cache_hits=0, lmem_reads=3890
+PERF: core24: tcu-gate: a_only=0 (0%), b_only=1291 (31%), both=2855 (69%), avg_pend_a=10.8, avg_pend_b=19.3, hold=4146 cycles (0.1% of cycles)
+PERF: core25: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core25: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core26: tcu: tbuf_stalls=4174, tbuf_cache_hits=0, lmem_reads=3918
+PERF: core26: tcu-gate: a_only=0 (0%), b_only=1333 (32%), both=2841 (68%), avg_pend_a=10.8, avg_pend_b=19.8, hold=4174 cycles (0.1% of cycles)
+PERF: core27: tcu: tbuf_stalls=4150, tbuf_cache_hits=0, lmem_reads=3894
+PERF: core27: tcu-gate: a_only=0 (0%), b_only=1297 (31%), both=2853 (69%), avg_pend_a=10.8, avg_pend_b=19.4, hold=4150 cycles (0.1% of cycles)
+PERF: core28: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core28: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core29: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core29: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core30: tcu: tbuf_stalls=4150, tbuf_cache_hits=0, lmem_reads=3894
+PERF: core30: tcu-gate: a_only=0 (0%), b_only=1297 (31%), both=2853 (69%), avg_pend_a=10.8, avg_pend_b=19.4, hold=4150 cycles (0.1% of cycles)
+PERF: core31: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core31: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core32: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core32: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core33: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core33: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core34: tcu: tbuf_stalls=4164, tbuf_cache_hits=0, lmem_reads=3908
+PERF: core34: tcu-gate: a_only=0 (0%), b_only=1318 (32%), both=2846 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4164 cycles (0.1% of cycles)
+PERF: core35: tcu: tbuf_stalls=4152, tbuf_cache_hits=0, lmem_reads=3896
+PERF: core35: tcu-gate: a_only=0 (0%), b_only=1300 (31%), both=2852 (69%), avg_pend_a=10.8, avg_pend_b=19.4, hold=4152 cycles (0.1% of cycles)
+PERF: core36: tcu: tbuf_stalls=4172, tbuf_cache_hits=0, lmem_reads=3916
+PERF: core36: tcu-gate: a_only=0 (0%), b_only=1330 (32%), both=2842 (68%), avg_pend_a=10.8, avg_pend_b=19.8, hold=4172 cycles (0.1% of cycles)
+PERF: core37: tcu: tbuf_stalls=4160, tbuf_cache_hits=0, lmem_reads=3904
+PERF: core37: tcu-gate: a_only=0 (0%), b_only=1312 (32%), both=2848 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4160 cycles (0.1% of cycles)
+PERF: core38: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core38: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core39: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core39: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core40: tcu: tbuf_stalls=4164, tbuf_cache_hits=0, lmem_reads=3908
+PERF: core40: tcu-gate: a_only=0 (0%), b_only=1318 (32%), both=2846 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4164 cycles (0.1% of cycles)
+PERF: core41: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core41: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core42: tcu: tbuf_stalls=4174, tbuf_cache_hits=0, lmem_reads=3918
+PERF: core42: tcu-gate: a_only=0 (0%), b_only=1333 (32%), both=2841 (68%), avg_pend_a=10.8, avg_pend_b=19.8, hold=4174 cycles (0.1% of cycles)
+PERF: core43: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core43: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core44: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core44: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core45: tcu: tbuf_stalls=4168, tbuf_cache_hits=0, lmem_reads=3912
+PERF: core45: tcu-gate: a_only=0 (0%), b_only=1324 (32%), both=2844 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4168 cycles (0.1% of cycles)
+PERF: core46: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core46: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core47: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core47: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core48: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core48: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core49: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core49: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core50: tcu: tbuf_stalls=4146, tbuf_cache_hits=0, lmem_reads=3890
+PERF: core50: tcu-gate: a_only=0 (0%), b_only=1291 (31%), both=2855 (69%), avg_pend_a=10.8, avg_pend_b=19.3, hold=4146 cycles (0.1% of cycles)
+PERF: core51: tcu: tbuf_stalls=4172, tbuf_cache_hits=0, lmem_reads=3916
+PERF: core51: tcu-gate: a_only=0 (0%), b_only=1330 (32%), both=2842 (68%), avg_pend_a=10.8, avg_pend_b=19.8, hold=4172 cycles (0.1% of cycles)
+PERF: core52: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core52: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core53: tcu: tbuf_stalls=4170, tbuf_cache_hits=0, lmem_reads=3914
+PERF: core53: tcu-gate: a_only=0 (0%), b_only=1327 (32%), both=2843 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4170 cycles (0.1% of cycles)
+PERF: core54: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core54: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core55: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core55: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core56: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core56: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core57: tcu: tbuf_stalls=4170, tbuf_cache_hits=0, lmem_reads=3914
+PERF: core57: tcu-gate: a_only=0 (0%), b_only=1327 (32%), both=2843 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4170 cycles (0.1% of cycles)
+PERF: core58: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core58: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core59: tcu: tbuf_stalls=4152, tbuf_cache_hits=0, lmem_reads=3896
+PERF: core59: tcu-gate: a_only=0 (0%), b_only=1300 (31%), both=2852 (69%), avg_pend_a=10.8, avg_pend_b=19.4, hold=4152 cycles (0.1% of cycles)
+PERF: core60: tcu: tbuf_stalls=4164, tbuf_cache_hits=0, lmem_reads=3908
+PERF: core60: tcu-gate: a_only=0 (0%), b_only=1318 (32%), both=2846 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4164 cycles (0.1% of cycles)
+PERF: core61: tcu: tbuf_stalls=4152, tbuf_cache_hits=0, lmem_reads=3896
+PERF: core61: tcu-gate: a_only=0 (0%), b_only=1300 (31%), both=2852 (69%), avg_pend_a=10.8, avg_pend_b=19.4, hold=4152 cycles (0.1% of cycles)
+PERF: core62: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core62: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core63: tcu: tbuf_stalls=4164, tbuf_cache_hits=0, lmem_reads=3908
+PERF: core63: tcu-gate: a_only=0 (0%), b_only=1318 (32%), both=2846 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4164 cycles (0.1% of cycles)
+PERF: core64: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core64: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core65: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core65: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core66: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core66: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core67: tcu: tbuf_stalls=4168, tbuf_cache_hits=0, lmem_reads=3912
+PERF: core67: tcu-gate: a_only=0 (0%), b_only=1324 (32%), both=2844 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4168 cycles (0.1% of cycles)
+PERF: core68: tcu: tbuf_stalls=4170, tbuf_cache_hits=0, lmem_reads=3914
+PERF: core68: tcu-gate: a_only=0 (0%), b_only=1327 (32%), both=2843 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4170 cycles (0.1% of cycles)
+PERF: core69: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core69: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core70: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core70: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core71: tcu: tbuf_stalls=4176, tbuf_cache_hits=0, lmem_reads=3920
+PERF: core71: tcu-gate: a_only=0 (0%), b_only=1336 (32%), both=2840 (68%), avg_pend_a=10.9, avg_pend_b=19.8, hold=4176 cycles (0.1% of cycles)
+PERF: core72: tcu: tbuf_stalls=4172, tbuf_cache_hits=0, lmem_reads=3916
+PERF: core72: tcu-gate: a_only=0 (0%), b_only=1330 (32%), both=2842 (68%), avg_pend_a=10.8, avg_pend_b=19.8, hold=4172 cycles (0.1% of cycles)
+PERF: core73: tcu: tbuf_stalls=4160, tbuf_cache_hits=0, lmem_reads=3904
+PERF: core73: tcu-gate: a_only=0 (0%), b_only=1312 (32%), both=2848 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4160 cycles (0.1% of cycles)
+PERF: core74: tcu: tbuf_stalls=4160, tbuf_cache_hits=0, lmem_reads=3904
+PERF: core74: tcu-gate: a_only=0 (0%), b_only=1312 (32%), both=2848 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4160 cycles (0.1% of cycles)
+PERF: core75: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core75: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core76: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core76: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core77: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core77: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core78: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core78: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core79: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core79: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core80: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core80: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core81: tcu: tbuf_stalls=4160, tbuf_cache_hits=0, lmem_reads=3904
+PERF: core81: tcu-gate: a_only=0 (0%), b_only=1312 (32%), both=2848 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4160 cycles (0.1% of cycles)
+PERF: core82: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core82: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core83: tcu: tbuf_stalls=4152, tbuf_cache_hits=0, lmem_reads=3896
+PERF: core83: tcu-gate: a_only=0 (0%), b_only=1300 (31%), both=2852 (69%), avg_pend_a=10.8, avg_pend_b=19.4, hold=4152 cycles (0.1% of cycles)
+PERF: core84: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core84: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core85: tcu: tbuf_stalls=4168, tbuf_cache_hits=0, lmem_reads=3912
+PERF: core85: tcu-gate: a_only=0 (0%), b_only=1324 (32%), both=2844 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4168 cycles (0.1% of cycles)
+PERF: core86: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core86: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core87: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core87: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core88: tcu: tbuf_stalls=4160, tbuf_cache_hits=0, lmem_reads=3904
+PERF: core88: tcu-gate: a_only=0 (0%), b_only=1312 (32%), both=2848 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4160 cycles (0.1% of cycles)
+PERF: core89: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core89: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core90: tcu: tbuf_stalls=4160, tbuf_cache_hits=0, lmem_reads=3904
+PERF: core90: tcu-gate: a_only=0 (0%), b_only=1312 (32%), both=2848 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4160 cycles (0.1% of cycles)
+PERF: core91: tcu: tbuf_stalls=4160, tbuf_cache_hits=0, lmem_reads=3904
+PERF: core91: tcu-gate: a_only=0 (0%), b_only=1312 (32%), both=2848 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4160 cycles (0.1% of cycles)
+PERF: core92: tcu: tbuf_stalls=4166, tbuf_cache_hits=0, lmem_reads=3910
+PERF: core92: tcu-gate: a_only=0 (0%), b_only=1321 (32%), both=2845 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4166 cycles (0.1% of cycles)
+PERF: core93: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core93: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core94: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core94: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core95: tcu: tbuf_stalls=4166, tbuf_cache_hits=0, lmem_reads=3910
+PERF: core95: tcu-gate: a_only=0 (0%), b_only=1321 (32%), both=2845 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4166 cycles (0.1% of cycles)
+PERF: core96: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core96: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core97: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core97: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core98: tcu: tbuf_stalls=4170, tbuf_cache_hits=0, lmem_reads=3914
+PERF: core98: tcu-gate: a_only=0 (0%), b_only=1327 (32%), both=2843 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4170 cycles (0.1% of cycles)
+PERF: core99: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core99: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core100: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core100: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core101: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core101: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core102: tcu: tbuf_stalls=4152, tbuf_cache_hits=0, lmem_reads=3896
+PERF: core102: tcu-gate: a_only=0 (0%), b_only=1300 (31%), both=2852 (69%), avg_pend_a=10.8, avg_pend_b=19.4, hold=4152 cycles (0.1% of cycles)
+PERF: core103: tcu: tbuf_stalls=4170, tbuf_cache_hits=0, lmem_reads=3914
+PERF: core103: tcu-gate: a_only=0 (0%), b_only=1327 (32%), both=2843 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4170 cycles (0.1% of cycles)
+PERF: core104: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core104: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core105: tcu: tbuf_stalls=4152, tbuf_cache_hits=0, lmem_reads=3896
+PERF: core105: tcu-gate: a_only=0 (0%), b_only=1300 (31%), both=2852 (69%), avg_pend_a=10.8, avg_pend_b=19.4, hold=4152 cycles (0.1% of cycles)
+PERF: core106: tcu: tbuf_stalls=4158, tbuf_cache_hits=0, lmem_reads=3902
+PERF: core106: tcu-gate: a_only=0 (0%), b_only=1309 (31%), both=2849 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4158 cycles (0.1% of cycles)
+PERF: core107: tcu: tbuf_stalls=4168, tbuf_cache_hits=0, lmem_reads=3912
+PERF: core107: tcu-gate: a_only=0 (0%), b_only=1324 (32%), both=2844 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4168 cycles (0.1% of cycles)
+PERF: core108: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core108: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core109: tcu: tbuf_stalls=4164, tbuf_cache_hits=0, lmem_reads=3908
+PERF: core109: tcu-gate: a_only=0 (0%), b_only=1318 (32%), both=2846 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4164 cycles (0.1% of cycles)
+PERF: core110: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core110: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core111: tcu: tbuf_stalls=4166, tbuf_cache_hits=0, lmem_reads=3910
+PERF: core111: tcu-gate: a_only=0 (0%), b_only=1321 (32%), both=2845 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4166 cycles (0.1% of cycles)
+PERF: core112: tcu: tbuf_stalls=4164, tbuf_cache_hits=0, lmem_reads=3908
+PERF: core112: tcu-gate: a_only=0 (0%), b_only=1318 (32%), both=2846 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4164 cycles (0.1% of cycles)
+PERF: core113: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core113: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core114: tcu: tbuf_stalls=4148, tbuf_cache_hits=0, lmem_reads=3892
+PERF: core114: tcu-gate: a_only=0 (0%), b_only=1294 (31%), both=2854 (69%), avg_pend_a=10.8, avg_pend_b=19.4, hold=4148 cycles (0.1% of cycles)
+PERF: core115: tcu: tbuf_stalls=4168, tbuf_cache_hits=0, lmem_reads=3912
+PERF: core115: tcu-gate: a_only=0 (0%), b_only=1324 (32%), both=2844 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4168 cycles (0.1% of cycles)
+PERF: core116: tcu: tbuf_stalls=4164, tbuf_cache_hits=0, lmem_reads=3908
+PERF: core116: tcu-gate: a_only=0 (0%), b_only=1318 (32%), both=2846 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4164 cycles (0.1% of cycles)
+PERF: core117: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core117: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core118: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core118: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core119: tcu: tbuf_stalls=4166, tbuf_cache_hits=0, lmem_reads=3910
+PERF: core119: tcu-gate: a_only=0 (0%), b_only=1321 (32%), both=2845 (68%), avg_pend_a=10.8, avg_pend_b=19.7, hold=4166 cycles (0.1% of cycles)
+PERF: core120: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core120: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: core121: tcu: tbuf_stalls=4160, tbuf_cache_hits=0, lmem_reads=3904
+PERF: core121: tcu-gate: a_only=0 (0%), b_only=1312 (32%), both=2848 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4160 cycles (0.1% of cycles)
+PERF: core122: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core122: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core123: tcu: tbuf_stalls=4152, tbuf_cache_hits=0, lmem_reads=3896
+PERF: core123: tcu-gate: a_only=0 (0%), b_only=1300 (31%), both=2852 (69%), avg_pend_a=10.8, avg_pend_b=19.4, hold=4152 cycles (0.1% of cycles)
+PERF: core124: tcu: tbuf_stalls=4178, tbuf_cache_hits=0, lmem_reads=3922
+PERF: core124: tcu-gate: a_only=0 (0%), b_only=1339 (32%), both=2839 (68%), avg_pend_a=10.9, avg_pend_b=19.9, hold=4178 cycles (0.1% of cycles)
+PERF: core125: tcu: tbuf_stalls=4156, tbuf_cache_hits=0, lmem_reads=3900
+PERF: core125: tcu-gate: a_only=0 (0%), b_only=1306 (31%), both=2850 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4156 cycles (0.1% of cycles)
+PERF: core126: tcu: tbuf_stalls=4154, tbuf_cache_hits=0, lmem_reads=3898
+PERF: core126: tcu-gate: a_only=0 (0%), b_only=1303 (31%), both=2851 (69%), avg_pend_a=10.8, avg_pend_b=19.5, hold=4154 cycles (0.1% of cycles)
+PERF: core127: tcu: tbuf_stalls=4162, tbuf_cache_hits=0, lmem_reads=3906
+PERF: core127: tcu-gate: a_only=0 (0%), b_only=1315 (32%), both=2847 (68%), avg_pend_a=10.8, avg_pend_b=19.6, hold=4162 cycles (0.1% of cycles)
+PERF: tcu: total_tbuf_stalls=532396, total_tbuf_cache_hits=0, total_lmem_reads=499628
+PERF: tcu-gate: total_a_only=0 (0%), total_b_only=167810 (32%), total_both=364586 (68%), avg_pend_a=10.8, avg_pend_b=19.6, total_hold=532396 cycles (0.1% of cycles)
+PERF: instrs=959488, cycles=3196416, IPC=0.300
+PASSED!
+
+real	157m53.534s
+user	297m28.203s
+sys	2m3.836s

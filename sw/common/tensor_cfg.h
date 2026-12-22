@@ -100,6 +100,29 @@ struct nvfp4 {
   static constexpr const char* name = "nvfp4";
 };
 
+// FP6 is stored one element per byte: six bits do not divide the 32-bit word
+// the TCU and the runtime's vector loads work in, so the element is padded
+// rather than packed. bits is the storage width, elem_bits the format width.
+struct mxfp6 {
+  using dtype = uint8_t;
+  static constexpr uint32_t id = 12;
+  static constexpr uint32_t bits = 8;
+  static constexpr uint32_t elem_bits = 6;
+  static constexpr uint32_t scale_bits = 8;
+  static constexpr uint32_t ele_block = 32;
+  static constexpr const char* name = "mxfp6";
+};
+
+struct nvfp6 {
+  using dtype = uint8_t;
+  static constexpr uint32_t id = 13;
+  static constexpr uint32_t bits = 8;
+  static constexpr uint32_t elem_bits = 6;
+  static constexpr uint32_t scale_bits = 8;
+  static constexpr uint32_t ele_block = 16;
+  static constexpr const char* name = "nvfp6";
+};
+
 struct int32 {
   using dtype = int32_t;
   static constexpr uint32_t id = 16;
@@ -147,6 +170,8 @@ inline const char* fmt_string(uint32_t fmt) {
   case mxbf8::id:  return mxbf8::name;
   case mxfp4::id:  return mxfp4::name;
   case nvfp4::id:  return nvfp4::name;
+  case mxfp6::id:  return mxfp6::name;
+  case nvfp6::id:  return nvfp6::name;
   case int32::id:  return int32::name;
   case int8::id:   return int8::name;
   case uint8::id:  return uint8::name;
@@ -162,6 +187,8 @@ inline constexpr bool mx_scale_format(uint32_t fmt) {
   case mxbf8::id:
   case mxfp4::id:
   case nvfp4::id:
+  case mxfp6::id:
+  case nvfp6::id:
     return true;
   default:
     return false;
@@ -173,8 +200,10 @@ inline constexpr uint32_t mx_scale_block_size(uint32_t fmt) {
   case mxfp8::id:
   case mxbf8::id:
   case mxfp4::id:
+  case mxfp6::id:
     return 32;
   case nvfp4::id:
+  case nvfp6::id:
     return 16;
   default:
     return 1;

@@ -144,6 +144,14 @@ private:
 	static constexpr uint32_t FWD_PACK_QUADS = VX_CFG_NUM_THREADS / VX_FRAG_QUAD_LANES;
 	std::array<RasterStamp, FWD_PACK_QUADS> fwd_pack_buf_{};
 	uint32_t fwd_pack_count_ = 0;
+	// The RTL packer holds VX_CFG_NUM_THREADS quads and pads a pack that flushes
+	// before it is full (frame drain, same-pixel collision) with mask=0 stamps;
+	// VX_raster_dispatch then launches one warp per packed quad slot, so those
+	// padded slots launch a zero-coverage warp too. One pack spans
+	// FWD_GROUP_WAVES waves of FWD_PACK_QUADS quads each, so a drain/collision
+	// flush has to launch the empty tail of the group.
+	static constexpr uint32_t FWD_GROUP_WAVES = VX_CFG_NUM_THREADS / FWD_PACK_QUADS;
+	uint32_t fwd_group_wave_ = 0;   // waves launched in the current pack group
 #endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
 	std::unique_ptr<DxaUnit>  dxa_unit_;

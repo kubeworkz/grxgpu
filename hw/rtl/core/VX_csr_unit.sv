@@ -13,7 +13,7 @@
 
 `include "VX_define.vh"
 
-module VX_csr_unit import VX_gpu_pkg::*; #(
+module VX_csr_unit import VX_gpu_pkg::*, VX_gfx_window_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
     parameter CORE_ID = 0,
     parameter NUM_LANES = 1
@@ -31,6 +31,11 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 `endif
 
     VX_sched_csr_if.slave       sched_csr_if,
+`ifdef EXT_GFX_ANY_ENABLE
+    // Fragment record (VX_gfx_window): FRAG_POS/FRAG_PID are read from the
+    // raster-seeded per-lane record, not from a plain CSR register.
+    VX_gfx_win_rd_if.master     frag_rd_if,
+`endif
     VX_dcr_csr_if.slave         dcr_csr_if,
     VX_execute_if.slave         execute_if,
     VX_result_if.master         result_if
@@ -53,6 +58,18 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 
     // Single-cycle CTA read: per-lane CTA thread coordinates are precomputed.
     localparam CTA_READ_LATENCY = 2'd1;
+
+    // The fragment-record CSRs read the graphics window, whose warp index is the
+    // CTA's block_idx. That field comes out of the CTA-context RAM one cycle
+    // after the op appears, so the window address is valid a cycle later than a
+    // plain CTA CSR's; the read therefore takes one extra wait cycle.
+`ifdef EXT_GFX_ANY_ENABLE
+    wire is_frag_csr = (csr_addr == `VX_CSR_FRAG_POS) || (csr_addr == `VX_CSR_FRAG_PID);
+    wire [1:0] read_latency = is_frag_csr ? 2'd2 : CTA_READ_LATENCY;
+`else
+    wire [1:0] read_latency = CTA_READ_LATENCY;
+`endif
+
     reg [1:0] cta_read_wait_r;
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -60,14 +77,14 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
         end else if (execute_if.valid && execute_if.ready) begin
             cta_read_wait_r <= 2'd0;        // fire: next request restarts the wait
         end else if (execute_if.valid) begin
-            if (cta_read_wait_r != CTA_READ_LATENCY)
+            if (cta_read_wait_r != read_latency)
                 cta_read_wait_r <= cta_read_wait_r + 2'd1;
         end else begin
             cta_read_wait_r <= 2'd0;
         end
     end
 
-    wire cta_read_done = (cta_read_wait_r == CTA_READ_LATENCY);
+    wire cta_read_done = (cta_read_wait_r == read_latency);
     wire csr_req_valid = execute_if.valid && cta_read_done;
     assign execute_if.ready = csr_req_ready && cta_read_done;
 
@@ -149,10 +166,30 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
         assign cta_tid_z[i] = `VX_CFG_XLEN'(sched_csr_if.cta_tid[lane_idx][2]);
     end
 
+`ifdef EXT_GFX_ANY_ENABLE
+    // Fragment record: the raster distributor staged {pos, pid} at
+    // {wid = block_idx, tbase = 0, slot = GFXW_FRAG_SLOT_BASE + word}, with one
+    // word per lane. Word 0 is pos (x|y<<16|covered<<31), word 1 is pid.
+    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] frag_rd_data;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_frag_rd_data
+        assign frag_rd_data[i] = `VX_CFG_XLEN'(frag_rd_if.data[0][i]);
+    end
+
+    wire frag_is_pid = (csr_addr == `VX_CSR_FRAG_PID);
+
+    assign frag_rd_if.req.wid     = NW_WIDTH'(sched_csr_if.cta_csrs.block_idx[0]);
+    assign frag_rd_if.req.tbase   = '0;
+    assign frag_rd_if.req.slot[0] = GFXW_SLOT_BITS'(GFXW_FRAG_SLOT_BASE + 32'(frag_is_pid));
+`endif
+
     always @(*) begin
         csr_rd_enable = 0;
         case (csr_addr)
         `VX_CSR_THREAD_ID       : csr_read_data = wtid;
+`ifdef EXT_GFX_ANY_ENABLE
+        `VX_CSR_FRAG_POS        : csr_read_data = frag_rd_data;
+        `VX_CSR_FRAG_PID        : csr_read_data = frag_rd_data;
+`endif
         `VX_CSR_MHARTID         : csr_read_data = gtid;
         `VX_CSR_CTA_THREAD_ID_X : csr_read_data = cta_tid_x;
         `VX_CSR_CTA_THREAD_ID_Y : csr_read_data = cta_tid_y;

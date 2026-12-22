@@ -12,6 +12,7 @@
 // limitations under the License.
 
 #include "cache.h"
+#include <deque>
 #include "mem_block_pool.h"
 #include "debug.h"
 #include "types.h"
@@ -24,6 +25,8 @@
 #include <unordered_map>
 #include <util.h>
 #include <vector>
+#include <iostream>
+#include <cstdlib>
 
 using namespace vortex;
 
@@ -494,6 +497,25 @@ public:
     return false;
   }
 
+  // True if any matching entry carries ordering weight for a later plain
+  // access: a write must merge before a younger same-line read responds, and
+  // an atomic needs its whole round-trip ordered. Pure-load chains carry no
+  // such constraint — a younger access may complete ahead of their drain.
+  bool has_ordered_reqs(uint32_t set_id, uint64_t addr_tag, uint32_t sector_id) const {
+    for (const auto &entry : entries_) {
+      if (entry.bank_req.type == bank_req_t::None) {
+        continue;
+      }
+      if (entry.set_id != set_id || entry.addr_tag != addr_tag || entry.sector_id != sector_id) {
+        continue;
+      }
+      if (entry.bank_req.write || memop_is_atomic(entry.bank_req.op)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // Enqueue a new core request and return the allocated entry id.
   int enqueue(const bank_req_t &bank_req, uint32_t set_id, uint64_t addr_tag, uint32_t sector_id) {
     assert(bank_req.type == bank_req_t::Core);
@@ -597,8 +619,26 @@ private:
   uint32_t size_;
 };
 
+static uint32_t mreq_queue_depth(const Cache::Config &config) {
+  // RTL VX_cache_bank: depth = pow2 ceil(max(2*LATENCY,
+  // WRITEBACK ? MSHR_SIZE : 0) + MREQ_SIZE), with MREQ_SIZE = 0 here.
+  uint32_t n = 2u * config.latency;
+  if (config.write_back)
+    n = std::max<uint32_t>(n, config.mshr_size);
+  if (n == 0)
+    n = 1;
+  uint32_t d = 1;
+  while (d < n) d <<= 1;
+  return d;
+}
+
 class CacheBank : public SimObject<CacheBank> {
 public:
+  // A memory-side request leaves the bank through a queue with a registered
+  // output stage, so it becomes visible downstream two cycles after the bank
+  // commits it, not one.
+  static constexpr uint32_t MEM_REQ_DELAY = 2;
+
   SimChannel<MemReq> core_req_in;
   SimChannel<MemRsp> core_rsp_out;
 
@@ -627,15 +667,15 @@ public:
   // a writeback request for every dirty line via mem_req_out (write-back only;
   // write-through caches have nothing to evict). flush_done() reports when the
   // walk finishes AND the cache is otherwise idle.
+  // Arm the walk. Mirrors VX_cache_flush: every bank walks its own slice of
+  // the array, one line per cycle (one way per cycle when write-back), and the
+  // fence retires only after the walk and a final drain.
   void flush_begin() {
-    if (!config_.write_back) {
-      flushing_ = false;
-      flush_set_idx_ = 0;
-      flush_way_idx_ = 0;
-      flush_sector_idx_ = 0;
+    if (flushing_)
       return;
-    }
     flushing_ = true;
+    bank_arm_cyc_ = bank_ticks_;
+    walk_started_ = false;
     flush_set_idx_ = 0;
     flush_way_idx_ = 0;
     flush_sector_idx_ = 0;
@@ -647,9 +687,13 @@ public:
 
 protected:
   void on_reset() {
-    perf_stats_ = Cache::PerfStats();
+    mreq_queue_.clear();
+    wb_pending_.clear();
+    // Perf counters are not cleared here: MPM reads are cumulative over
+    // the run, and Cache::Impl's fence counters already survive a relaunch.
     pending_mshr_size_ = 0;
     pending_amo_probes_ = 0;
+    pipe_fill_count_ = 0;
     pipe_core_lines_.clear();
     pending_read_reqs_ = 0;
     pending_write_reqs_ = 0;
@@ -678,9 +722,23 @@ protected:
   }
 
   void on_tick() {
+    ++bank_ticks_;
+    if (!mreq_queue_.empty() && !this->mem_req_out.full()) {
+      this->mem_req_out.send(mreq_queue_.front());
+      mreq_queue_.pop_front();
+    }
     // The core-response port takes one response per tick; the pipeline has
     // priority and the forward drain yields (crsp_sent_).
     crsp_sent_ = false;
+    // Multi-sector writeback sequencer: RTL holds the commit stage while
+    // remaining dirty sectors drain one mreq beat per cycle.
+    if (!wb_pending_.empty()) {
+      if (!mreqQueueAlmFull() && mreq_queue_.size() < mreq_queue_depth(config_)) {
+        mreq_queue_.push_back(wb_pending_.front());
+        wb_pending_.pop_front();
+      }
+      return;
+    }
 
     // Process next request at the head of the pipeline.
     if (!pipe_req_->empty()) {
@@ -736,7 +794,7 @@ private:
 
     // 2) fill only when no replay is pending and no forward drain is in
     // progress (a new fill would re-arm the window mid-chain)
-    if (!this->mem_rsp_in.empty() && !fwd_active_) {
+    if (!this->mem_rsp_in.empty() && !fwd_active_ && pipe_fill_count_ == 0) {
       auto &mem_rsp = this->mem_rsp_in.peek();
 #if VX_CFG_EXT_A_ENABLED
       // Non-LLC AMO passthrough response: forward straight to core
@@ -773,15 +831,23 @@ private:
       bank_req.mshr_id = mshr_id;
       bank_req.data    = mem_rsp.data;
       pipe_req_->push(bank_req);
+      ++pipe_fill_count_;
       DT(3, this->name() << " fill-rsp: " << mem_rsp);
       this->mem_rsp_in.pop();
       --pending_fill_reqs_;
       return;
     }
 
-    // 3) core request
-    if (!this->core_req_in.empty()) {
+    // 3) core request; a walk in progress owns the array
+    if (!flushing_ && !this->core_req_in.empty()) {
       auto &core_req = this->core_req_in.peek();
+
+      // RTL core_req_ready is gated by ~mreq_queue_alm_full for every core
+      // request, including hits that do not themselves emit a memory request.
+      if (mreqQueueAlmFull()) {
+        return;
+      }
+
       // Conservative MSHR occupancy check: any request that may miss must
       // reserve a slot. Counts both currently-allocated entries and
       // in-flight pipe requests that haven't reached MSHR allocation yet.
@@ -872,39 +938,44 @@ private:
         uint32_t adm_sector   = params_.addr_sector_id(core_req.addr);
         uint32_t chain_root = 0;
         if (mshr_.lookup(adm_set_id, adm_addr_tag, adm_sector, &chain_root)) {
-          bank_req_t coalesced;
-          coalesced.reset();
-          coalesced.adm_seq = adm_seq_ctr_++;
-          coalesced.type    = bank_req_t::Core;
-          coalesced.addr    = core_req.addr;
-          coalesced.hart_id = core_req.hart_id;
-          coalesced.uuid    = core_req.uuid;
-          coalesced.req_tag = core_req.tag;
-          coalesced.write   = (core_req.op == MemOp::ST);
-          coalesced.op      = core_req.op;
-          coalesced.data    = core_req.data;
-          coalesced.byteen  = core_req.byteen;
-          coalesced.flags   = core_req.flags;
-          assert(!mshr_.full());
-          int id = mshr_.enqueue(coalesced, adm_set_id, adm_addr_tag, adm_sector);
-          // Chain draining (no other entry awaiting the fill): nothing will
-          // mark our entry — make it replay-ready ourselves, seq-ordered
-          // behind the in-flight replays.
-          if (!mshr_.has_pending_fill(adm_set_id, adm_addr_tag, adm_sector, id)) {
-            mshr_.defer_to_replay(id);
+          bool fill_pending = mshr_.has_pending_fill(adm_set_id, adm_addr_tag, adm_sector, -1);
+          bool must_order   = !fill_pending
+                           && mshr_.has_ordered_reqs(adm_set_id, adm_addr_tag, adm_sector);
+          if (fill_pending || must_order) {
+            bank_req_t coalesced;
+            coalesced.reset();
+            coalesced.adm_seq = adm_seq_ctr_++;
+            coalesced.type    = bank_req_t::Core;
+            coalesced.addr    = core_req.addr;
+            coalesced.hart_id = core_req.hart_id;
+            coalesced.uuid    = core_req.uuid;
+            coalesced.req_tag = core_req.tag;
+            coalesced.write   = (core_req.op == MemOp::ST);
+            coalesced.op      = core_req.op;
+            coalesced.data    = core_req.data;
+            coalesced.byteen  = core_req.byteen;
+            coalesced.flags   = core_req.flags;
+            assert(!mshr_.full());
+            int id = mshr_.enqueue(coalesced, adm_set_id, adm_addr_tag, adm_sector);
+            // Drain-only join (ordering case): nothing will mark our entry —
+            // make it replay-ready ourselves, seq-ordered behind the
+            // in-flight replays.
+            if (!fill_pending) {
+              mshr_.defer_to_replay(id);
+            }
+            DT(3, this->name() << " mshr-coalesce@admission: " << coalesced);
+            // Chain joiners count as misses, matching the pipe-exit chaining
+            // they replace.
+            if (core_req.is_write()) {
+              ++perf_stats_.writes;
+              ++perf_stats_.write_misses;
+            } else {
+              ++perf_stats_.reads;
+              ++perf_stats_.read_misses;
+            }
+            this->core_req_in.pop();
+            return;
           }
-          DT(3, this->name() << " mshr-coalesce@admission: " << coalesced);
-          // Chain joiners count as misses, matching the pipe-exit chaining
-          // they replace.
-          if (core_req.is_write()) {
-            ++perf_stats_.writes;
-            ++perf_stats_.write_misses;
-          } else {
-            ++perf_stats_.reads;
-            ++perf_stats_.read_misses;
-          }
-          this->core_req_in.pop();
-          return;
         }
       }
 
@@ -1021,7 +1092,7 @@ private:
     // Stall checks (collect all before mutating).
     if (this->core_rsp_out.full())
       return false;
-    if (do_store && !config_.write_back && this->mem_req_out.full())
+    if (do_store && !config_.write_back && mreqQueueAlmFull())
       return false;
 
     // Pure compute: read old word, derive new and ret.
@@ -1068,7 +1139,7 @@ private:
         w.uuid   = bank_req.uuid;
         w.data   = store_block;
         w.byteen = byteen;
-        this->mem_req_out.send(w);
+        mreq_queue_.push_back(w);
         DT(3, this->name() << " amo-writethrough: " << w);
       }
       // Break other harts' reservations on this line.
@@ -1095,7 +1166,7 @@ private:
                         const std::shared_ptr<mem_block_t>& data, uint64_t byteen,
                         bool need_rsp, uint64_t rsp_tag) {
     __unused(full_addr);
-    if (this->mem_req_out.full()) {
+    if (mreqQueueAlmFull()) {
       return false;
     }
     if (need_rsp && this->core_rsp_out.full()) {
@@ -1108,7 +1179,7 @@ private:
     w.uuid    = uuid;
     w.data    = data;
     w.byteen  = byteen;
-    this->mem_req_out.send(w);
+    mreq_queue_.push_back(w);
     DT(3, this->name() << " writethrough: " << w);
 #if VX_CFG_EXT_A_ENABLED
     // Committed write: break other harts' reservations.
@@ -1165,7 +1236,7 @@ private:
       // Stall checks: writeback (if dirty) AND the AMO forward both
       // need a mem_req_out slot.
       const uint32_t out_slots_needed = (dirty ? 1u : 0u) + 1u;
-      if (this->mem_req_out.size() + out_slots_needed > this->mem_req_out.capacity()) {
+      if (mreq_queue_.size() + out_slots_needed > mreq_queue_depth(config_)) {
         return; // stall
       }
       // Pre-allocate a passthru-table slot before mutating state.
@@ -1188,7 +1259,7 @@ private:
         wb.uuid   = bank_req.uuid;
         wb.data   = sec.data;
         wb.byteen = sec.dirty_mask;
-        this->mem_req_out.send(wb);
+        mreq_queue_.push_back(wb);
         DT(3, this->name() << " amo-probe-wb: " << wb);
         ++perf_stats_.evictions;
       }
@@ -1213,7 +1284,10 @@ private:
       amo_fwd.byteen  = bank_req.byteen;  // carries width info (popcount-derived at LLC)
       amo_fwd.data    = bank_req.data;    // carries rhs (extracted at LLC)
       amo_fwd.flags   = bank_req.flags;   // carry amo_unsigned (signed vs unsigned MIN/MAX)
-      this->mem_req_out.send(amo_fwd);
+      // Queued, not sent: the admission check above reserves a queue slot for
+      // it, and it must follow the probe writeback so the AMO sees the evicted
+      // line already written back.
+      mreq_queue_.push_back(amo_fwd);
       DT(3, this->name() << " amo-probe-fwd: " << amo_fwd);
       ++pending_fill_reqs_; // counts as an outstanding mem-roundtrip for perf
       --pending_amo_probes_; // reservation transferred to the table entry
@@ -1251,7 +1325,7 @@ private:
           for (const auto &s : victim_line.sectors)
             if (s.valid && s.dirty) ++wb_count;
         }
-        if (wb_count > 0 && (this->mem_req_out.size() + wb_count) > this->mem_req_out.capacity())
+        if (wb_count > 0 && mreqQueueAlmFull())
           return; // stall
 
         if (config_.repl_policy == Cache::FIFO) {
@@ -1260,7 +1334,9 @@ private:
           ++rand_ctr_;
         }
 
-        // Emit one writeback per dirty sector.
+        // Emit one writeback per dirty sector; the commit advances on the
+        // first beat and remaining beats drain through wb_pending_.
+        bool first_wb = true;
         for (uint32_t s = 0; s < victim_line.sectors.size(); ++s) {
           auto &sec = victim_line.sectors.at(s);
           if (!(config_.write_back && sec.valid && sec.dirty))
@@ -1272,7 +1348,12 @@ private:
           wb.uuid   = bank_req.uuid;
           wb.data   = sec.data;
           wb.byteen = sec.dirty_mask;
-          this->mem_req_out.send(wb);
+          if (first_wb) {
+            mreq_queue_.push_back(wb);
+            first_wb = false;
+          } else {
+            wb_pending_.push_back(wb);
+          }
           DT(3, this->name() << " writeback: " << wb);
           ++perf_stats_.evictions;
         }
@@ -1296,6 +1377,8 @@ private:
       fwd_set_    = set_id;
       fwd_tag_    = addr_tag;
       fwd_sector_ = sector_id;
+      assert(pipe_fill_count_ != 0);
+      --pipe_fill_count_;
       pipe_req_->pop();
     } break;
 
@@ -1342,7 +1425,7 @@ private:
           fill.tag     = mshr_id;
           fill.hart_id = bank_req.hart_id;
           fill.uuid    = bank_req.uuid;
-          this->mem_req_out.send(fill);
+          this->mem_req_out.send(fill, MEM_REQ_DELAY);
           ++pending_fill_reqs_;
         }
         pipe_req_->pop();
@@ -1423,7 +1506,9 @@ private:
         // decide. Write-through stores keep their immediate memory write +
         // response and defer only the line merge.
         uint32_t chain_root = 0;
-        if (mshr_.lookup(set_id, addr_tag, sector_id, &chain_root)) {
+        if (mshr_.lookup(set_id, addr_tag, sector_id, &chain_root)
+         && (mshr_.has_ordered_reqs(set_id, addr_tag, sector_id)
+          || bank_req.write || memop_is_atomic(bank_req.op))) {
           if (bank_req.write && !config_.write_back) {
             if (!this->emitWritethrough(set_id, addr_tag, sector_id,
                                         bank_req.addr, bank_req.hart_id, bank_req.uuid,
@@ -1464,7 +1549,7 @@ private:
         // Cache hit.
         const bool need_rsp = need_core_rsp(bank_req);
         const bool need_mem = bank_req.write && !config_.write_back;
-        if (need_mem && this->mem_req_out.full())
+        if (need_mem && mreqQueueAlmFull())
           return;
         if (need_rsp && this->core_rsp_out.full())
           return;
@@ -1483,7 +1568,7 @@ private:
             w.uuid   = bank_req.uuid;
             w.data   = bank_req.data;
             w.byteen = bank_req.byteen;
-            this->mem_req_out.send(w);
+            mreq_queue_.push_back(w);
             DT(3, this->name() << " writethrough: " << w);
 #if VX_CFG_EXT_A_ENABLED
             // Writethrough commit: break other harts' reservations.
@@ -1556,7 +1641,7 @@ private:
             fill.tag   = mshr_id; // routes the fill response back here
             fill.hart_id   = bank_req.hart_id;
             fill.uuid  = bank_req.uuid;
-            this->mem_req_out.send(fill);
+            this->mem_req_out.send(fill, MEM_REQ_DELAY);
             DT(3, this->name() << " fill-req: " << fill);
             ++pending_fill_reqs_;
           }
@@ -1578,45 +1663,80 @@ private:
   }
 
   void processFlush() {
-    // Wait for in-flight requests to drain before walking lines, otherwise an
-    // outstanding fill could install a fresh line behind our scan and leave
-    // a dirty victim un-evicted.
+    // VX_cache_flush quiesces the bank, then walks one line per cycle (one way
+    // per cycle when write-back), evicting dirty sectors and invalidating the
+    // line. That walk is what a fence costs in hardware.
     if (pending_fill_reqs_ != 0
      || !pipe_req_->empty()
-     || !mshr_.empty()) {
+     || !mshr_.empty()
+     || !mreq_queue_.empty()) {
       return;
     }
-    while (flush_set_idx_ < params_.sets_per_bank) {
+    if (!walk_started_) {
+      walk_started_ = true;
+      walk_start_cyc_ = bank_ticks_;
+    }
+    const uint32_t ways_per_set = (uint32_t)params_.lines_per_set;
+    if (config_.write_back) {
+      if (flush_way_idx_ >= ways_per_set) {
+        // WAIT2: the flush request to lower caches leaves last, so flush_end
+        // must wait for the bank to be empty again.
+        if (!mreq_queue_.empty())
+          return;
+        perf_stats_.flush_walk_cycles += bank_ticks_ - walk_start_cyc_;
+        flushing_ = false;
+        DT(3, this->name() << " flush-done");
+        return;
+      }
+      // RTL VX_cache_flush counts line (set) in the low bits and way in the
+      // high bits: ways are the outer loop, sets are the inner loop.
       auto &set = sets_.at(flush_set_idx_);
-      while (flush_way_idx_ < set.lines.size()) {
-        auto &line = set.lines.at(flush_way_idx_);
-        // Emit one writeback per dirty sector (resumable across stalls).
-        while (flush_sector_idx_ < line.sectors.size()) {
-          auto &sec = line.sectors.at(flush_sector_idx_);
-          if (sec.valid && sec.dirty) {
-            if (this->mem_req_out.full())
-              return; // stall — resume at this sector next cycle
-            MemReq mem_req;
-            mem_req.addr = params_.mem_addr_sector(bank_id_, flush_set_idx_, line.tag, flush_sector_idx_);
-            mem_req.op   = MemOp::ST;
-            mem_req.data = sec.data;
-            mem_req.byteen = sec.dirty_mask;
-            this->mem_req_out.send(mem_req);
-            DT(3, this->name() << " flush-wb: " << mem_req);
-            ++perf_stats_.evictions;
-            sec.dirty = false;
-            sec.dirty_mask = 0;
-          }
-          ++flush_sector_idx_;
+      auto &line = set.lines.at(flush_way_idx_);
+      for (uint32_t i = 0; i < line.sectors.size(); ++i) {
+        auto &sec = line.sectors.at(i);
+        if (!sec.valid || !sec.dirty)
+          continue;
+        if (mreqQueueAlmFull())
+          return; // stall - resume at this line next cycle
+        MemReq mem_req;
+        mem_req.addr = params_.mem_addr_sector(bank_id_, flush_set_idx_, line.tag, i);
+        mem_req.op   = MemOp::ST;
+        mem_req.data = sec.data;
+        mem_req.byteen = sec.dirty_mask;
+        mreq_queue_.push_back(mem_req);
+        DT(3, this->name() << " flush-wb: " << mem_req);
+        ++perf_stats_.evictions;
+        sec.dirty = false;
+        sec.dirty_mask = 0;
+      }
+      for (auto &sec : line.sectors) {
+        sec.valid = false;
+        sec.dirty = false;
+        sec.dirty_mask = 0;
+      }
+      if (++flush_set_idx_ < params_.sets_per_bank)
+        return;
+      flush_set_idx_ = 0;
+      ++flush_way_idx_;
+    } else {
+      if (flush_set_idx_ >= params_.sets_per_bank) {
+        if (!mreq_queue_.empty())
+          return;
+        perf_stats_.flush_walk_cycles += bank_ticks_ - walk_start_cyc_;
+        flushing_ = false;
+        DT(3, this->name() << " flush-done");
+        return;
+      }
+      auto &set = sets_.at(flush_set_idx_);
+      for (auto &ln : set.lines) {
+        for (auto &sec : ln.sectors) {
+          sec.valid = false;
+          sec.dirty = false;
+          sec.dirty_mask = 0;
         }
-        flush_sector_idx_ = 0;
-        ++flush_way_idx_;
       }
       ++flush_set_idx_;
-      flush_way_idx_ = 0;
     }
-    flushing_ = false;
-    DT(3, this->name() << " flush-done");
   }
 
   Cache::Config config_;
@@ -1627,6 +1747,7 @@ private:
   MSHR mshr_;
   uint32_t pending_mshr_size_;
   uint32_t pending_amo_probes_; // AmoProbe requests in the pipe, each holding a table reservation
+  uint32_t pipe_fill_count_;    // fills riding the pipe; gates the next fill's admission
   // (set, tag) of Core requests inside the pipe: their MSHR entries exist
   // only from pipe exit, so ordering checks against in-flight lines (the
   // AMO admission defer) must consult this mirror as well.
@@ -1660,6 +1781,23 @@ private:
 
   // Flush walk state.
   bool     flushing_;
+  // Mirrors the VX_cache_bank memory-request queue. VX_cache_flush quiesces on
+  // ~pipe_inflight && mreq_queue_empty, so a fence waits for this queue to
+  // drain rather than for the MSHRs alone. alm_full reserves PIPELINE_STAGES
+  // slots so a burst of writebacks cannot starve the drain.
+  std::deque<MemReq> mreq_queue_;
+  std::deque<MemReq> wb_pending_;
+  bool mreqQueueAlmFull() const {
+    // RTL VX_fifo_queue ALM_FULL = DEPTH - PIPELINE_STAGES, and alm_full is
+    // sampled at size >= ALM_FULL (registered), stalling the next push.
+    const uint32_t depth = mreq_queue_depth(config_);
+    return mreq_queue_.size() >= (depth > config_.latency ? depth - config_.latency : 0u);
+  }
+
+  uint64_t bank_ticks_     = 0;
+  uint64_t bank_arm_cyc_   = 0;
+  uint64_t walk_start_cyc_ = 0;
+  bool     walk_started_   = false;
   uint32_t flush_set_idx_;
   uint32_t flush_way_idx_;
   uint32_t flush_sector_idx_;
@@ -1760,9 +1898,15 @@ public:
       return;
     // calculate cache initialization cycles
     init_cycles_ = params_.sets_per_bank;
+    flush_walk_active_ = false;
+    flush_locked_ = false;
+    flush_arm_delay_ = 0;
+    flush_lock_delay_ = 0;
+    flush_rsp_delay_ = 0;
   }
 
   void tick() {
+    ++flush_ticks_;
     if (config_.bypass)
       return;
 
@@ -1791,28 +1935,102 @@ public:
       if (bank_rsp.empty())
         continue;
       auto &core_rsp = bank_rsp.peek();
-      if (simobject_->core_rsp_out.at(req_id).try_send(core_rsp, 0)) {
+      // RTL cache responses cross the bank core-response queue (modeled by
+      // the bank send stage), then the cache core_rsp_xbar output buffer, and
+      // (for caches with the NC bypass path) the VX_cache_bypass response
+      // switch. L1 icache has no bypass switch (one extra stage after the
+      // bank); L1 dcache and L2 have the bypass switch (two extra stages).
+      // L2/L3 are sectored (line > sector) and cross the bypass switch and
+      // output buffer; L1 caches in the socket cluster do not add these stages.
+      const bool is_sectored = config_.L > config_.S;
+      uint32_t rsp_delay = is_sectored ? ((config_.num_inputs > 1) ? 2u : 1u) : 0u;
+      if (simobject_->core_rsp_out.at(req_id).try_send(core_rsp, rsp_delay)) {
         DT(3, simobject_->name() << " core-rsp: " << core_rsp);
         bank_rsp.pop();
       }
     }
 
+    // RTL fence handshake (see VX_cache_init/VX_cache_flush): register
+    // IDLE->STATE_FLUSH, then bank IDLE->STATE_WAIT1->STATE_FLUSH, then the
+    // first walk cycle. VX_cache_init's WAIT1 is skipped because
+    // BANK_SEL_LATENCY = TO_OUT_BUF_REG(REQ_XBAR_BUF) = 0 for 0 or 2.
+    if (flush_busy_ && flush_arm_delay_ != 0) {
+      --flush_arm_delay_;
+      if (flush_arm_delay_ == 0) {
+        this->flush_begin();
+        flush_lock_delay_ = config_.latency + kFenceLockOverhead;
+        flush_rsp_delay_ = 2 * config_.latency + kFenceRspOverhead;
+      }
+    }
+
     // schedule core requests
+    bool flush_pending = flush_locked_;
+    if (!flush_pending) {
+      for (uint32_t i = 0; i < config_.num_inputs; ++i) {
+        auto &core_req_in = simobject_->core_req_in.at(i);
+        if (!core_req_in.empty() && core_req_in.peek().op == MemOp::FLUSH) {
+          flush_pending = true;
+          break;
+        }
+      }
+    }
     for (uint32_t req_id = 0, n = config_.num_inputs; req_id < n; ++req_id) {
       auto &core_req_in = simobject_->core_req_in.at(req_id);
       if (core_req_in.empty())
         continue;
       auto &core_req = core_req_in.peek();
+      // VX_cache_init blocks every input while a fence request is pending.
+      if (flush_pending && core_req.op != MemOp::FLUSH)
+        continue;
       if (core_req.flags.io) {
         if (this->processBypassRequest(core_req, req_id)) {
           core_req_in.pop();
         }
+      } else if (core_req.op == MemOp::FLUSH) {
+        // A fence is a cache-wide walk in hardware (VX_cache_init broadcasts it
+        // to every bank), not a memory read: the core is acknowledged only
+        // after every bank has walked its slice.
+        if (flush_busy_)
+          continue; // one fence at a time; leave it queued
+        flush_busy_     = true;
+        flush_req_id_   = req_id;
+        flush_req_tag_  = core_req.tag;
+        flush_req_cid_  = core_req.hart_id;
+        flush_req_uuid_ = core_req.uuid;
+        flush_locked_ = true;
+        flush_arm_delay_ = kFenceArmCycles;
+        core_req_in.pop();
+        DT(3, simobject_->name() << " flush-begin");
       } else {
-        if (bank_core_xbar_->ReqIn.at(req_id).try_send(core_req, 0)) {
+        // Port 0 of the L1 caches passes through VX_dcr_flush, whose
+        // REQ_OUT_BUF (3) registers the request boundary; other ports bypass it.
+        uint32_t req_delay = ((config_.L > config_.S) && (config_.num_inputs == 2 || config_.num_inputs == 1) && req_id == 0) ? 1u : 0u;
+        if (bank_core_xbar_->ReqIn.at(req_id).try_send(core_req, req_delay)) {
           core_req_in.pop();
         }
       }
     }
+
+    // Post-walk delays (see kFenceLockOverhead/kFenceRspOverhead).
+    if (flush_busy_ && flush_arm_delay_ == 0 && this->flush_done()) {
+      if (flush_lock_delay_ != 0) {
+        --flush_lock_delay_;
+        if (flush_lock_delay_ == 0) {
+          flush_locked_ = false;
+        }
+      }
+      if (flush_rsp_delay_ != 0) {
+        --flush_rsp_delay_;
+      } else if (!simobject_->core_rsp_out.at(flush_req_id_).full()) {
+        MemRsp core_rsp{flush_req_tag_, flush_req_cid_, flush_req_uuid_};
+        if (simobject_->core_rsp_out.at(flush_req_id_).try_send(core_rsp, 0)) {
+          DT(3, simobject_->name() << " flush-rsp");
+          flush_busy_ = false;
+        }
+      }
+    }
+
+    this->accountWalk();
   }
 
   PerfStats perf_stats() const {
@@ -1822,14 +2040,32 @@ public:
         perf_stats += bank->perf_stats();
       }
       perf_stats.bank_stalls = bank_core_xbar_->collisions();
+    perf_stats.fences = flush_count_;
+    perf_stats.flush_cycles = flush_cycles_;
     }
     return perf_stats;
   }
 
   void flush_begin() {
     if (config_.bypass) return;
+    // A request that arrives mid-walk coalesces with the running one; the
+    // banks would ignore the arm anyway.
+    if (!this->flush_done()) return;
+    this->accountWalk();
+    ++flush_count_;
+    flush_arm_cyc_ = flush_ticks_;
+    flush_walk_active_ = true;
     for (auto &bank : banks_) {
       bank->flush_begin();
+    }
+  }
+
+  // Every walk is billed, not only core-requested fences: device-level
+  // flushes (ProcessorImpl::flush_caches) drive the same banks.
+  void accountWalk() {
+    if (flush_walk_active_ && this->flush_done()) {
+      flush_cycles_ += flush_ticks_ - flush_arm_cyc_;
+      flush_walk_active_ = false;
     }
   }
 
@@ -1875,6 +2111,37 @@ private:
   MemArbiter::Ptr bank_arb_;
   std::vector<MemArbiter::Ptr> nc_mem_arbs_;
   MemCrossBar::Ptr bank_core_xbar_;
+  // RTL-derived fence timing (cycles):
+  //  kFenceArmCycles = VX_cache_init IDLE->STATE_FLUSH (1)
+  //                  + VX_cache_flush IDLE->STATE_WAIT1 (1)
+  //                  + VX_cache_flush STATE_WAIT1->STATE_FLUSH (1).
+  //    VX_cache_init has no WAIT1 state because BANK_SEL_LATENCY is
+  //    TO_OUT_BUF_REG(REQ_XBAR_BUF), and REQ_XBAR_BUF is 0 or 2; both map to 0.
+  //  After SimX sees flush_done, the last walk request still takes
+  //  config_.latency to drain from the RTL bank pipeline. Then:
+  //   - input unlock: VX_cache_init STATE_DONE and IDLE (kFenceLockOverhead=2).
+  //   - response: VX_cache_init STATE_DONE (1) + fence request bank pipeline
+  //     (config_.latency) + bank core_rsp_queue and cache core_rsp_xbar
+  //     output registers (2) = config_.latency + kFenceRspOverhead.
+  //  The full response delay is config_.latency (drain) + config_.latency
+  //  (fence request) + kFenceRspOverhead.
+  static constexpr uint32_t kFenceArmCycles    = 3;
+  static constexpr uint32_t kFenceLockOverhead = 2;
+  static constexpr uint32_t kFenceRspOverhead  = 3;
+  bool     flush_busy_     = false;
+  bool     flush_locked_   = false;
+  bool     flush_walk_active_ = false;
+  uint32_t flush_arm_delay_ = 0;
+  uint32_t flush_lock_delay_ = 0;
+  uint32_t flush_rsp_delay_ = 0;
+  uint64_t flush_arm_cyc_  = 0;
+  uint64_t flush_count_ = 0;
+  uint64_t flush_cycles_ = 0;
+  uint64_t flush_ticks_    = 0;
+  uint32_t flush_req_id_   = 0;
+  uint64_t flush_req_tag_  = 0;
+  uint32_t flush_req_cid_  = 0;
+  uint64_t flush_req_uuid_ = 0;
   uint32_t init_cycles_;
 };
 

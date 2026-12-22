@@ -1,23 +1,23 @@
 {
   "tensor:perf_gate-fp16-mc:rtlsim": {
     "32": {
-      "cycles": 124579,
-      "instrs": 130624
+      "cycles": 90512,
+      "instrs": 130304
     },
     "app": "sgemm_tcu",
     "args": "-m 128 -n 128 -k 128",
-    "config_hash": "4bf23e6c207b8b4d",
-    "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32"
+    "config_hash": "2ed97c12b0a671d5",
+    "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DVX_CFG_ISSUE_WIDTH=4"
   },
   "tensor:perf_gate-fp16:rtlsim": {
     "32": {
-      "cycles": 270857,
-      "instrs": 130576
+      "cycles": 107909,
+      "instrs": 129856
     },
     "app": "sgemm_tcu",
     "args": "-m 128 -n 128 -k 128",
-    "config_hash": "49026bd95d5a1817",
-    "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32"
+    "config_hash": "fcaa35700f062247",
+    "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DVX_CFG_ISSUE_WIDTH=4"
   },
   "tensor:perf_gate-sgemm2-fp16:rtlsim": {
     "32": {

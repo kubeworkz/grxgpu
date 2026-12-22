@@ -23,6 +23,7 @@
 #   [OUT_DIR=out]
 #   [RPT_DIR=reports]
 #   [RUN_SYNTH=1]
+#   [RUN_PROC=0]      # convert processes only (front-end run, RUN_SYNTH=0)
 #   [RUN_MAP=1]
 #   [RUN_STA=0]
 #   [CLOCK_FREQ=800]
@@ -66,6 +67,7 @@ SDC_FILE="${SDC_FILE:-}"
 OUT_DIR="${OUT_DIR:-out}"
 RPT_DIR="${RPT_DIR:-reports}"
 RUN_SYNTH="${RUN_SYNTH:-1}"
+RUN_PROC="${RUN_PROC:-0}"
 RUN_MAP="${RUN_MAP:-1}"
 RUN_STA="${RUN_STA:-0}"
 CLOCK_FREQ="${CLOCK_FREQ:-800}"
@@ -179,6 +181,13 @@ log "Writing $YS"
   fi
 
   printf "hierarchy -check -top %q\n" "$TOP"
+  # A front-end run still writes the JSON netlist, and that backend rejects
+  # processes, so convert them when the caller asks for the front end alone
+  # (RUN_SYNTH=0). It stops before opt: the hll/passes after proc are where a
+  # large design spends its hour.
+  if [[ "$RUN_PROC" == "1" ]]; then
+    echo "proc"
+  fi
   if [[ "$RUN_SYNTH" == "1" ]]; then
     echo "proc; opt"
     echo "fsm; opt"

@@ -101,7 +101,8 @@ module VX_cluster import VX_gpu_pkg::*;
     VX_kmu_arb #(
         .NUM_INPUTS (1),
         .NUM_OUTPUTS (NUM_SOCKETS),
-        .OUT_BUF    ((NUM_SOCKETS > 1) ? 3 : 0)
+        .OUT_BUF    ((NUM_SOCKETS > 1) ? 3 : 0),
+        .GROUPED    (1)
     ) kmu_arb (
         .clk        (clk),
         .reset      (reset),
@@ -521,10 +522,15 @@ module VX_cluster import VX_gpu_pkg::*;
 
     wire busy_r;
 `ifdef EXT_GFX_ANY_ENABLE
-    `BUFFER_EX(busy_r, dcr_bus_if.req_valid | (|per_socket_busy) | gfx_busy, 1'b1, 1, (NUM_SOCKETS > 1));
+    wire busy_now = dcr_bus_if.req_valid | (|per_socket_busy) | gfx_busy;
 `else
-    `BUFFER_EX(busy_r, dcr_bus_if.req_valid | (|per_socket_busy), 1'b1, 1, (NUM_SOCKETS > 1));
+    wire busy_now = dcr_bus_if.req_valid | (|per_socket_busy);
 `endif
-    assign busy = busy_r | dcr_bus_if.req_valid;
+    `BUFFER_EX(busy_r, busy_now, 1'b1, 1, (NUM_SOCKETS > 1));
+    // The register only widens the pulse for edge-sensitive hosts; OR-ing the
+    // live level back in keeps the rise combinational. Delaying the rise
+    // glitches busy low for a cycle while a CTA is already in flight, which a
+    // level-sensitive idle wait reads as premature completion.
+    assign busy = busy_r | busy_now;
 
 endmodule

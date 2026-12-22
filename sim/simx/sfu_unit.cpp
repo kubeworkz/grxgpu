@@ -33,7 +33,7 @@
 using namespace vortex;
 
 SfuUnit::SfuUnit(const SimContext& ctx, const char* name, Core* core)
-	: FuncUnit<VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core)
+	: FuncUnit<VX_CFG_NUM_SFU_BLOCKS>(ctx, name, core, 6)
 #ifdef VX_CFG_EXT_DXA_ENABLE
 	, dxa_req_out(this)
 #endif
@@ -276,6 +276,32 @@ void SfuUnit::on_tick() {
 		// 2) Drain responses, compacting covered quads across responses into full
 		//    NUM_THREADS warps (mirror of VX_raster_packer): launch one warp per
 		//    full/flushed pack, not one per sparse response. Image-neutral.
+		// Push one wave and advance the pack-group position.
+		auto fwd_push = [&](const Scheduler::FwdWave& w) {
+			sched.fwd_push_wave(w);
+			if (++fwd_group_wave_ == FWD_GROUP_WAVES) fwd_group_wave_ = 0;
+		};
+		// A padded pack slot (mask=0, mirror of the packer's pad stamp): every lane
+		// runs the fragment shader with covered=0, so the wave launches and retires
+		// but exports nothing.
+		auto fwd_push_empty = [&]() {
+			Scheduler::FwdWave wave;
+			for (uint32_t l = 0; l < VX_CFG_NUM_THREADS; ++l) {
+				wave.tmask.set(l);
+				const uint32_t x = l & (VX_FRAG_QUAD_LANES - 1);
+				const uint32_t y = l / VX_FRAG_QUAD_LANES;
+				wave.payload[l].pos = x | (y << 16);   // covered = 0
+				wave.payload[l].pid = 0;
+			}
+			fwd_push(wave);
+		};
+		// VX_raster_packer pads a pack that flushes before it is full (frame drain or
+		// same-pixel collision) and VX_raster_dispatch launches the padded slots too,
+		// so finish the group with zero-coverage waves instead of dropping them.
+		auto fwd_pad_group = [&]() {
+			while (fwd_group_wave_ != 0)
+				fwd_push_empty();
+		};
 		auto fwd_flush_pack = [&]() {
 			if (fwd_pack_count_ == 0) return;
 			Scheduler::FwdWave wave;
@@ -300,7 +326,7 @@ void SfuUnit::on_tick() {
 					wave.payload[l].pid = s.pid;
 				}
 			}
-			sched.fwd_push_wave(wave);
+			fwd_push(wave);
 			fwd_pack_count_ = 0;
 		};
 		while (!raster_rsp_in.empty()) {
@@ -310,6 +336,7 @@ void SfuUnit::on_tick() {
 				if (rsp.stamps[t].pos_mask != 0) drained = false;
 			if (drained) {
 				fwd_flush_pack();               // flush the tail partial warp
+				fwd_pad_group();                // launch the pack's padded slots
 				sched.fwd_mark_drained();
 			} else {
 				for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
@@ -323,8 +350,10 @@ void SfuUnit::on_tick() {
 					bool collide = false;
 					for (uint32_t j = 0; j < fwd_pack_count_; ++j)
 						if ((fwd_pack_buf_[j].pos_mask >> 4) == (s.pos_mask >> 4)) collide = true;
-					if (collide || fwd_pack_count_ == FWD_PACK_QUADS)
+					if (collide || fwd_pack_count_ == FWD_PACK_QUADS) {
 						fwd_flush_pack();
+						if (collide) fwd_pad_group();   // RTL pads a collision-flushed pack
+					}
 					fwd_pack_buf_[fwd_pack_count_].pos_mask = s.pos_mask;
 					fwd_pack_buf_[fwd_pack_count_].pid      = s.pid;
 					if (++fwd_pack_count_ == FWD_PACK_QUADS)
@@ -460,8 +489,8 @@ void SfuUnit::on_tick() {
 			if (output.full())
 				continue;
 			auto omArgs = std::get<IntrOmArgs>(trace->instr_ptr->get_args());
-			// A multi-beat record retires one uop per beat but completes once: the
-			// staging beat carries no mask and only occupies the issue slot.
+			// One trace, one retire: SimX submits the whole colour+depth record as a
+			// single fragment, so the RTL's per-beat store uops are not modelled.
 			if (omArgs.export_mask != 0) {
 				if (!om_unit_->process_export(trace, omArgs.export_mask)) {
 					continue;   // OM back-pressure — nothing was sent; retry
@@ -649,6 +678,15 @@ void SfuUnit::on_tick() {
 		bool release_warp = trace->fetch_stall;
 		if (std::get_if<WctlType>(&trace->op_type)) {
 			release_warp = wctl_unit_->process(trace);
+			// RTL wakes a warp from warp-control at warp_ctl_if (registered after
+			// execute), independently of the SFU result writeback latency. Release
+			// here as soon as the warp-control state is resolved instead of waiting
+			// for the trace to drain through the SFU result pipeline.
+			auto wctl_type = std::get<WctlType>(trace->op_type);
+			if (trace->fetch_stall && trace->eop && release_warp && wctl_type != WctlType::BAR) {
+				core_->resume(trace->wid);
+				release_warp = false;
+			}
 		} else if (std::get_if<CsrType>(&trace->op_type)) {
 			csr_unit_->process(trace);
 #ifdef VX_CFG_EXT_DXA_ENABLE

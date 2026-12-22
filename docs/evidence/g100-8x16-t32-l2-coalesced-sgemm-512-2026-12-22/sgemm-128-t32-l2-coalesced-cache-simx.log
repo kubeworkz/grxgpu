@@ -1,0 +1,32 @@
+open device connection
+DRAM: std=HBM2 org=HBM2_8Gb timing=HBM2_2000Mbps channel_width=128 density=8192Mb tx=32B channels=2
+config: test=(8 clusters x 16 cores, DXA=2) device=(8 clusters x 128 cores), wait timeout=300s
+input type: fp16, output type: fp32
+WGMMA tile: M=16, N=16, K=16
+CTA tile: M=64 (warps=4)
+grid: 8x2
+block: 128x1
+matrix A: 128x128
+matrix B: 128x128
+smem: 2560 bytes
+allocate device memory
+A_addr=0x10000
+B_addr=0x18000
+C_addr=0x20000
+upload source data
+load kernel module
+start device
+download result
+wait for completion (timeout 300s)
+Elapsed time: 73362 ms
+verify result
+PERF: core0: l2cache: reqs=13575, miss_r=1579 (hit=84%), miss_w=3840 (hit=0%), evicts=0
+PERF: core16: l2cache: reqs=905, miss_r=393 (hit=39%), miss_w=256 (hit=0%), evicts=0
+PERF: core32: l2cache: reqs=0, miss_r=0 (hit=0%), miss_w=0 (hit=0%), evicts=0
+PERF: core48: l2cache: reqs=0, miss_r=0 (hit=0%), miss_w=0 (hit=0%), evicts=0
+PERF: core64: l2cache: reqs=0, miss_r=0 (hit=0%), miss_w=0 (hit=0%), evicts=0
+PERF: core80: l2cache: reqs=0, miss_r=0 (hit=0%), miss_w=0 (hit=0%), evicts=0
+PERF: core96: l2cache: reqs=0, miss_r=0 (hit=0%), miss_w=0 (hit=0%), evicts=0
+PERF: core112: l2cache: reqs=0, miss_r=0 (hit=0%), miss_w=0 (hit=0%), evicts=0
+PERF: instrs=26624, cycles=28993, IPC=0.918
+PASSED!

@@ -1,0 +1,29 @@
+# Resolved configuration - G100 8x16, SimX, 128-cubed GEMM (2026-12-11, aarch64)
+# Source: /home/ubuntu/grxgpu-t4/build32/sw/VX_config.h
+#   sha256 333086dc99131f3f3a8199f95e4aa897d85e0d0c11cc36c41650a85389c8d63f
+# That hash is the same file the x86_64 records filed
+# (g100-8x16-sgemm-512-2026-12-10 and g100-8x16-t32-sgemm-512-2026-12-10) used,
+# so the full define set in that directory's resolved-config.txt applies here.
+# Only the key values are repeated below; no value was edited by hand.
+
+VX_CFG_NUM_CLUSTERS=8
+VX_CFG_NUM_CORES=16
+VX_CFG_NUM_WARPS=4
+VX_CFG_NUM_THREADS=4
+VX_CFG_ISSUE_WIDTH=4
+VX_CFG_SIMD_WIDTH=4
+VX_CFG_XLEN=32
+VX_CFG_TCU_TYPE=TFR
+VX_CFG_TCU_WGMMA_ENABLED=1
+VX_CFG_TCU_FP16_ENABLED=1
+VX_CFG_EXT_TCU_ENABLED=1
+VX_CFG_EXT_DXA_ENABLED=1
+VX_CFG_NUM_DXA_CORES=2
+VX_CFG_DXA_QUEUE_SIZE=16
+VX_CFG_DXA_MAX_INFLIGHT=8
+VX_CFG_L2_ENABLED=0
+VX_CFG_L3_ENABLED=0
+VX_CFG_LMEM_LOG_SIZE=14
+VX_CFG_LMEM_NUM_BANKS=4
+VX_CFG_MEM_BLOCK_SIZE=64
+VX_CFG_PLATFORM_CLOCK_RATE=400

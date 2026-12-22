@@ -19,6 +19,8 @@
 #include "processor_impl.h"
 #include <VX_config.h>
 #include <cassert>
+#include <cstdio>
+#include <cstdlib>
 
 using namespace vortex;
 
@@ -42,11 +44,18 @@ CtaDispatcher::CtaDispatcher(const SimContext& ctx, const char* name, Core* core
   , has_pending_(false)
   , cur_kernel_pc_(0)
   , warp_init_mask_(num_warps_, false)
+  , launch_valid_(false)
+  , launch_wid_(0)
+  , dispatched_warps_()
 {
   thread_idx_[0] = thread_idx_[1] = thread_idx_[2] = 0;
 }
 
 CtaDispatcher::~CtaDispatcher() {}
+
+bool CtaDispatcher::running() const {
+  return has_cta_ || has_pending_ || kmu_->has_cta(core_->id());
+}
 
 void CtaDispatcher::on_reset() {
   has_cta_    = false;
@@ -58,6 +67,9 @@ void CtaDispatcher::on_reset() {
     warp_init_mask_[i] = false;
   }
   cur_kernel_pc_ = 0;
+  launch_valid_ = false;
+  launch_wid_ = 0;
+  dispatched_warps_.reset();
 }
 
 uint32_t CtaDispatcher::usable_slots(uint32_t stride) const {
@@ -70,98 +82,121 @@ uint32_t CtaDispatcher::usable_slots(uint32_t stride) const {
 }
 
 bool CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wid_out, cta_warp_record_t* rec_out) {
-  if (!has_cta_) {
-    // Load next CTA: use stashed pending CTA if available, else request from KMU.
-    if (!has_pending_) {
-      if (!kmu_->step(&pending_cta_)) return false;
-      has_pending_ = true;
-    }
+  // A warp selected on the previous cycle launches now (RTL warp_fire_r).
+  if (has_cta_ && launch_valid_) {
+    uint32_t wid = launch_wid_;
+    launch_valid_ = false;
+    bool do_init = !warp_init_mask_[wid];
+    if (!next_warp(do_init, rec_out)) return false;
+    warp_init_mask_[wid] = true;
+    wid_to_slot_[wid] = cur_slot_;
+    *wid_out = wid;
 
-    // Fixed-stride admission. Round the per-CTA LMEM size up to a
-    // MEM_BLOCK_SIZE multiple — this uniform stride is the slot pitch.
-    // Multicast resolves receiver destinations as `issuer_base + r * stride`
-    // and the LMEM model is block-addressed (byteen-masked), so a non-aligned
-    // stride would truncate the destination; the descriptor handler rounds
-    // its stride the same way to stay consistent.
-    uint32_t stride = (pending_cta_.lmem_size + VX_CFG_MEM_BLOCK_SIZE - 1u)
-                      & ~uint32_t(VX_CFG_MEM_BLOCK_SIZE - 1u);
-    uint32_t max_slots = usable_slots(stride);
-
-    // Round-robin slot allocation over the usable range. Normalize the tail in
-    // case a kernel transition shrank the usable count.
-    if (tail_slot_ >= max_slots)
-      tail_slot_ = 0;
-    uint32_t base = tail_slot_;
-
-    // Cluster start: reserve K consecutive usable slots. Pre-wrap to 0 if the
-    // window would overrun the usable range so the cluster stays contiguous
-    // (members must occupy consecutive slots for multicast). All K must be free
-    // up front so the following members never stall mid-cluster.
-    uint32_t k = 1;
-    if (pending_cta_.is_first_of_cluster) {
-      k = pending_cta_.cluster_dim[0]
-        * pending_cta_.cluster_dim[1]
-        * pending_cta_.cluster_dim[2];
-      if (k == 0) k = 1;
-      if (base + k > max_slots)
-        base = 0;
-      if (k > max_slots)
-        k = max_slots;  // cluster larger than co-residency: clamp (degenerate)
-      for (uint32_t i = 0; i < k; ++i) {
-        if (slot_rem_warps_[base + i] != 0)
-          return false;  // window not free yet — wait
-      }
-    } else {
-      // Standalone CTA, or a following cluster member (its slot was reserved by
-      // the first-of-cluster window above and is guaranteed free).
-      if (slot_rem_warps_[base] != 0)
-        return false;
-    }
-
-    // Reset Warp initialization states on kernel transitions
-    if (pending_cta_.PC != cur_kernel_pc_) {
-      cur_kernel_pc_ = pending_cta_.PC;
-      for (uint32_t i = 0; i < num_warps_; ++i) {
-        warp_init_mask_[i] = false;
+    // RTL selects the next CTA warp while warp_fire_r drains, using
+    // active_warps plus the dispatch mask that already holds this warp.
+    if (has_cta_) {
+      WarpMask used = active_warps | dispatched_warps_;
+      for (uint32_t w = 0; w < num_warps_; ++w) {
+        if (!used.test(w)) {
+          launch_valid_ = true;
+          launch_wid_ = w;
+          dispatched_warps_.set(w);
+          break;
+        }
       }
     }
-
-    // Accept the pending CTA into its slot.
-    cta_ = pending_cta_;
-    has_pending_ = false;
-
-    cta_size_       = (cta_.block_size + num_threads_ - 1) / num_threads_;
-    rank_           = 0;
-    block_size_rem_ = cta_.block_size;
-    thread_idx_[0] = thread_idx_[1] = thread_idx_[2] = 0;
-
-    cur_slot_  = base;
-    lmem_addr_ = lmem_base_ + uint64_t(base) * stride;
-    slot_rem_warps_[base] = cta_size_;
-    tail_slot_ = (base + 1) % max_slots;
-
-    has_cta_ = true;
+    return true;
   }
 
-  // Find lowest-index free warp slot.
-  int free_wid = -1;
-  for (int wid = 0; wid < (int)num_warps_; ++wid) {
-    if (!active_warps.test(wid)) {
-      free_wid = wid;
-      break;
+  if (has_cta_) {
+    // DISPATCH with no launch this cycle: wait for a free warp slot.
+    WarpMask used = active_warps | dispatched_warps_;
+    for (uint32_t w = 0; w < num_warps_; ++w) {
+      if (!used.test(w)) {
+        launch_valid_ = true;
+        launch_wid_ = w;
+        dispatched_warps_.set(w);
+        break;
+      }
     }
-  }
-  if (free_wid < 0) return false;
-
-  if (!next_warp(!warp_init_mask_[free_wid], rec_out))
     return false;
+  }
 
-  // Mark warp as initialized
-  warp_init_mask_[free_wid] = true;
+  // IDLE: load and admit the next CTA. The accept cycle does not launch a
+  // warp; the RTL FSM enters DISPATCH on the following cycle.
+  if (!has_pending_) {
+    if (!kmu_->peek_cta(core_->id(), &pending_cta_)) return false;
+    has_pending_ = true;
+  }
 
-  wid_to_slot_[free_wid] = cur_slot_;
-  *wid_out = uint32_t(free_wid);
-  return true;
+  // Fixed-stride admission. Round the per-CTA LMEM size up to a
+  // MEM_BLOCK_SIZE multiple — this uniform stride is the slot pitch.
+  // Multicast resolves receiver destinations as `issuer_base + r * stride`
+  // and the LMEM model is block-addressed (byteen-masked), so a non-aligned
+  // stride would truncate the destination; the descriptor handler rounds
+  // its stride the same way to stay consistent.
+  uint32_t stride = (pending_cta_.lmem_size + VX_CFG_MEM_BLOCK_SIZE - 1u)
+                    & ~uint32_t(VX_CFG_MEM_BLOCK_SIZE - 1u);
+  uint32_t max_slots = usable_slots(stride);
+
+  // Round-robin slot allocation over the usable range. Normalize the tail in
+  // case a kernel transition shrank the usable count.
+  if (tail_slot_ >= max_slots)
+    tail_slot_ = 0;
+  uint32_t base = tail_slot_;
+
+  // Cluster start: reserve K consecutive usable slots. Pre-wrap to 0 if the
+  // window would overrun the usable range so the cluster stays contiguous
+  // (members must occupy consecutive slots for multicast). All K must be free
+  // up front so the following members never stall mid-cluster.
+  uint32_t k = 1;
+  if (pending_cta_.is_first_of_cluster) {
+    k = pending_cta_.cluster_dim[0]
+      * pending_cta_.cluster_dim[1]
+      * pending_cta_.cluster_dim[2];
+    if (k == 0) k = 1;
+    if (base + k > max_slots)
+      base = 0;
+    if (k > max_slots)
+      k = max_slots;  // cluster larger than co-residency: clamp (degenerate)
+    for (uint32_t i = 0; i < k; ++i) {
+      if (slot_rem_warps_[base + i] != 0)
+        return false;  // window not free yet — wait
+    }
+  } else {
+    // Standalone CTA, or a following cluster member (its slot was reserved by
+    // the first-of-cluster window above and is guaranteed free).
+    if (slot_rem_warps_[base] != 0)
+      return false;
+  }
+
+  // Reset Warp initialization states on kernel transitions
+  if (pending_cta_.PC != cur_kernel_pc_) {
+    cur_kernel_pc_ = pending_cta_.PC;
+    for (uint32_t i = 0; i < num_warps_; ++i) {
+      warp_init_mask_[i] = false;
+    }
+  }
+
+  // Accept the pending CTA into its slot.
+  kmu_->pop_cta(core_->id());
+  cta_ = pending_cta_;
+  has_pending_ = false;
+
+  cta_size_       = (cta_.block_size + num_threads_ - 1) / num_threads_;
+  rank_           = 0;
+  block_size_rem_ = cta_.block_size;
+  thread_idx_[0] = thread_idx_[1] = thread_idx_[2] = 0;
+
+  cur_slot_  = base;
+  lmem_addr_ = lmem_base_ + uint64_t(base) * stride;
+  slot_rem_warps_[base] = cta_size_;
+  tail_slot_ = (base + 1) % max_slots;
+
+  has_cta_ = true;
+  launch_valid_ = false;
+  dispatched_warps_.reset();
+  return false;
 }
 
 void CtaDispatcher::warp_done(uint32_t wid) {

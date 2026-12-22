@@ -1,0 +1,27 @@
+# Repository revision for the 2026-12-10 8x16 32-thread SimX 512-cubed CORE profile
+
+- Repository: https://github.com/kubeworkz/grxgpu
+- Branch: dxa-credit-fix
+- Code under test: e4c2fc8c702285718358a1a7db9a031a76a662e2
+- HEAD at filing: 322d2ee2da8a8841cc57b72e6fc1817651d24c12
+  (docs(install_vortex): point the aarch64 toolchain step at the build record)
+- Every commit between e4c2fc8c and HEAD is a docs change, so the built code
+  is e4c2fc8c.
+- Worktree: C:\Users\kubew\.freebuff\worktrees\47822b9e\grxgpu
+  (built through WSL at /mnt/c/Users/kubew/.freebuff/worktrees/47822b9e/grxgpu)
+- Build tree: build32_t32 inside that worktree, configure --xlen=32 with
+  CONFIGS="-DVX_CFG_NUM_THREADS=32"
+
+## Submodules (git submodule status)
+
+ e5a599b8c002ec9d792bbb691ac8563bb3fa7372 third_party/cocogfx
+ 355c388ed0899643d41194aed22d3bd2c09e84b3 third_party/cvfpu
+ aaf5736dffa521603b681fd5853760c671446c85 third_party/hardfloat
+ e62c84a6f0e06566ba6e182d308434b4532068a5 third_party/ramulator
+ b51ef8f3201669b2288104c28546fc72532a1ea4 third_party/softfloat
+
+## Worktree state at filing
+
+- Tracked changes: third_party/cocogfx shows a modified-worktree flag. The run
+  does not build or read cocogfx.
+- Untracked: scratchpad/ (not part of the build).

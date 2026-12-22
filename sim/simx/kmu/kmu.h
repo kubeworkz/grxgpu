@@ -14,7 +14,9 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <simobject.h>
+#include <vector>
 #include "VX_types.h"
 
 namespace vortex {
@@ -59,13 +61,22 @@ public:
   // Distributor reuses it as the launch PC for injected fragment warps.
   uint64_t startup_pc() const { return PC_; }
 
-  // fill *req with next CTA; returns false when grid is exhausted
-  bool step(kmu_req_t* req);
+  // Per-core CTA queues model the RTL round-robin KMU arbiter and its
+  // two-entry elastic output buffers.
+  bool peek_cta(uint32_t core_id, kmu_req_t* req) const;
+  void pop_cta(uint32_t core_id);
+  bool has_cta(uint32_t core_id) const;
+
+  // Called once per cycle by KmuRouter after the cores tick.
+  void route_ctas();
 
 protected:
   void on_reset();
 
 private:
+  bool peek_req(kmu_req_t* req) const;
+  void advance_req();
+
   uint64_t PC_;
   uint64_t entry_;
   uint64_t param_;
@@ -82,7 +93,26 @@ private:
   uint32_t group_origin_[3];
   uint32_t intra_offset_[3];
 
+  std::vector<std::deque<kmu_req_t>> queues_;
+  std::vector<bool> pop_pending_;
+  uint32_t rr_ = 0;
+  uint32_t last_target_ = 0;
+
   friend class SimObject<Kmu>;
+};
+
+// Ticks after the cores so a CTA pushed into a core queue in one cycle is
+// visible to that core in the next cycle, matching the RTL elastic buffer.
+class KmuRouter : public SimObject<KmuRouter> {
+public:
+  KmuRouter(const SimContext& ctx, const char* name, Kmu* kmu);
+
+protected:
+  void on_tick();
+
+private:
+  Kmu* kmu_;
+  friend class SimObject<KmuRouter>;
 };
 
 } // namespace vortex

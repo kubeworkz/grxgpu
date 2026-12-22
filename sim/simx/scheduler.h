@@ -102,6 +102,11 @@ struct warp_t {
 
   // CTA CSR values set at dispatch time
   cta_csrs_t                        cta_csrs;
+  uint64_t                          dbg_instrs = 0;
+  uint64_t                          dbg_br = 0;
+  uint64_t                          dbg_fp = 0;
+  uint64_t                          dbg_ld = 0;
+  uint64_t                          dbg_sf = 0;
 
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   // Per-lane fragment stamp, delivered WITH the launch (the raster engine
@@ -127,6 +132,8 @@ public:
   instr_trace_t* schedule(const WarpMask& warp_mask);
   void suspend(uint32_t wid);
   void resume(uint32_t wid);
+  void defer_resume(uint32_t wid);
+  void advance_cta();
   // Advance the warp's PC by `inc` bytes (called at decode with 2 or 4
   // depending on is_rvc; mirrors RTL warp_pcs update on decode_sched_if).
   // Pass the trace whose decode is firing so a stale post-trap fetch
@@ -243,6 +250,10 @@ private:
   WarpMask active_warps_;
   WarpMask stalled_warps_;       // registered (current) state read by schedule()
   WarpMask stalled_warps_next_;  // next-state written by suspend()/resume()
+  WarpMask deferred_resume_pending_;
+  WarpMask deferred_resume_apply_;
+  WarpMask deferred_resume_apply2_;
+  WarpMask deferred_resume_apply3_;
   // Per-warp gate set on async-trap entry, cleared on mret. Lets the
   // RTU callback drain decide when it is safe to fire a follow-on
   // CB_YIELD on the same warp.
@@ -270,6 +281,23 @@ private:
   uint32_t            fwd_reqs_outstanding_ = 0;
   std::queue<FwdWave> fwd_waves_;
   std::vector<bool>   fwd_is_fragment_;     // per-wid: this warp is an injected fragment wave
+  // Per-wid "CTA prologue already run" state, mirror of the RTL's shared
+  // warp_init_mask_r. A warp slot that already ran __vx_cta_entry for this
+  // program image re-enters at the per-CTA dispatch window (PC-20) instead of
+  // re-running the prologue. Cleared when the launch PC (the image base)
+  // changes, the SimX analogue of the RTL ctx_id change. The RTL clears the
+  // mask only on a ctx_id change, and a raster launch always carries ctx_id 0,
+  // so the mask survives a kernel launch here too.
+  std::vector<bool>   fwd_init_mask_;
+  // Per-wid re-entry PC (the dispatch window), the SimX analogue of the RTL's
+  // warp_pcs[wid] - 20. It has to outlive the launch reset that clears the
+  // warp PCs, so it is carried separately.
+  std::vector<Word>   fwd_reentry_pc_;
+  // Per-wid: the slot has already carried a wave in THIS launch, so its own
+  // warp PC is live (a reused slot within a draw) rather than reset-cleared.
+  std::vector<bool>   fwd_slot_used_;
+  Word                fwd_init_pc_          = 0;
+  bool                fwd_init_pc_valid_    = false;
 #endif
 
   friend class SimObject<Scheduler>;

@@ -1,0 +1,29 @@
+# Host used for the 2026-12-11 aarch64 SimX 128-cubed run
+
+Linux ubuntu-32gb-fsn1-1 7.0.0-43-generic #43-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:33:03 UTC 2026 aarch64 GNU/Linux
+
+Architecture: aarch64
+CPU(s): 16
+Vendor ID: ARM
+Model name: Neoverse-N1
+               total        used        free      shared  buff/cache   available
+Mem:              30           1          17           0          12          28
+
+gcc (Ubuntu 15.2.0-16ubuntu1) 15.2.0
+cmake version 4.2.3
+python3 3.13 (system)
+make (GNU Make, Unix Makefiles generator; ninja not installed)
+
+PRETTY_NAME="Ubuntu 26.04.1 LTS"
+NAME="Ubuntu"
+VERSION_ID="26.04"
+
+Device compiler: /home/ubuntu/tools-4c836512/llvm-vortex/bin/clang
+  clang version 20.1.8 (https://github.com/vortexgpgpu/llvm.git 4c836512a60c0b965bb298104e084cd0f07ca962)
+  built on this host from that revision (static libraries), installed under
+  /home/ubuntu/tools-4c836512/llvm-vortex
+Tool dir: /home/ubuntu/tools-4c836512, with gnu, riscv32-gnu-toolchain, libc32
+  and libcrt32 as symlinks to /home/ubuntu/tools/*
+
+SimX build: /home/ubuntu/grxgpu-t4/build32, configure --xlen=32
+  --tooldir=/home/ubuntu/tools-4c836512 --osversion=ubuntu/focal, built 2026-12-11 00:44 UTC
