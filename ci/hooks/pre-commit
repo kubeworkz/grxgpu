@@ -64,6 +64,15 @@ if [ -n "$docs" ]; then
       "$python" ci/check_docs.py "$file" || status=1
     done
     IFS=$old_ifs
+
+    # The IO decision register has its own status and evidence gate.
+    if [ "$full" -eq 1 ]; then
+      if [ -f docs/proposals/g100_io_decision_register.md ]; then
+        "$python" ci/check_io_decision_register.py || status=1
+      fi
+    elif printf '%s\n' "$docs" | grep -qx 'docs/proposals/g100_io_decision_register.md'; then
+      "$python" ci/check_io_decision_register.py || status=1
+    fi
   fi
 fi
 

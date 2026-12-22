@@ -282,6 +282,8 @@ jobs:
         run: python3 ci/check_overlay_facades.py
       - name: Check cited docs path:line ranges
         run: python3 ci/check_docs.py docs
+      - name: Check IO decision register status table
+        run: python3 ci/check_io_decision_register.py
       # The runner's Python is externally managed (PEP 668) and has no
       # ensurepip, so both a system install and `python3 -m venv` fail. A
       # throwaway --target directory needs neither root nor a venv.

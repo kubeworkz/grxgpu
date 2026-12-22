@@ -12,6 +12,7 @@ covers the toolchain-free `checks` job in
 | `check_tracked_artifacts.sh` | build output and machine binaries in the index | `./ci/check_tracked_artifacts.sh` |
 | `check_lf_endings.sh` | CRLF in scripts and LF-pinned files | `./ci/check_lf_endings.sh` |
 | `check_docs.py` | cited `path:line` ranges that are missing, past the end of the file, or do not contain the text the document names | `python3 ci/check_docs.py docs` |
+| `check_io_decision_register.py` | IO decision rows with unknown status, closed rows without evidence, duplicate IDs or summary counts that do not match the rows | `python3 ci/check_io_decision_register.py` |
 
 The same job then runs `test_repo_gates.py` (the hygiene gates, exercised in
 throwaway repositories) and `test_check_docs.py` (the citation gate) with
@@ -20,7 +21,8 @@ docs-only changes.
 
 `hooks/pre-commit`, enabled by `install_hooks.sh`, runs both hygiene gates on
 the staged paths and the citation gate on staged Markdown; staging
-`.gitignore` or `.gitattributes` switches it to the full tree. The hygiene
+`.gitignore` or `.gitattributes` switches it to the full tree. It also runs
+the IO decision register gate when that file is staged or during a full scan. The hygiene
 gates read the index, while the citation gate reads the checkout copy of each
 staged file, so a partially staged doc is checked as it currently reads. It
 skips the citation gate with a warning when no working `python3`/`python` is on
