@@ -34,6 +34,17 @@ GRXGPU extends Vortex's RISC-V ISA with GPU-native instructions: WGMMA for dense
 | SGEMM K=512 (64×64) | bf16 → fp32 | IPC 1.752, 275K cycles |
 | TGM FSM K=512 | 67× instruction reduction vs SW K-loop | 7K vs 483K instrs |
 | SGEMM 1024³ | G100 config | PASSED, 111M cycles |
+| SGEMM 512³ | 8×16 cores, 32 threads, L2, coalesced C stores, fp16 → fp32 | PASSED, 417,852 cycles, 642.42 FLOP/cycle (1,285 GFLOPS at 2 GHz) — [run record](docs/evidence/g100-8x16-t32-l2-coalesced-sgemm-512-2026-12-22/run-record.md) |
+
+Note: the 512³ L2 result has an 84.58% full-chip read hit rate. Coalesced C stores cut full-chip write misses by 33.3%, from 98,304 to 65,536.
+
+| GPU | Dense FP16 Tensor Core | What the number measures |
+|-----|-----------------------:|--------------------------|
+| G100 (SimX, 512³ GEMM) | 1,285 GFLOPS | Derived from 417,852 SimX cycles at the 2 GHz design clock; not measured on silicon |
+| [H100 SXM](https://www.nvidia.com/en-us/data-center/h100/) | 989 TFLOPS | NVIDIA published peak dense FP16 (1,979 TFLOPS with sparsity) |
+| [H200 SXM](https://www.nvidia.com/en-us/data-center/h200/) | 989 TFLOPS | NVIDIA published peak dense FP16 (1,979 TFLOPS with sparsity) |
+
+Note: the G100 result is about 770× below the H100 / H200 dense peak. The G100 figure is one 512³ GEMM simulation result; the NVIDIA figures are peak hardware specifications.
 
 ## Directory Structure
 
