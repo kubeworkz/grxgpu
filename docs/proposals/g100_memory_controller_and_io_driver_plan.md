@@ -147,6 +147,9 @@ Required evidence for this plan:
    simulation, prototype or measured silicon. A stream rate is a result only
    when measured on the stated system.
 
+All TBDs and open items from IO-1 through IO-7 are collected in the
+[IO decision register](g100_io_decision_register.md).
+
 Controller bench, model parity and controller verification evidence stay in
 [Path B](dram_path_b.md) §6 and are not repeated here.
 
