@@ -22,8 +22,10 @@
 | Below H100/H200 dense FP16 (989 TFLOPS) | about 890× |
 | Cycle reduction vs L2-off 3,196,416 | **6.612×** |
 | FLOP/cycle gain vs L2-off 83.98 | **6.61×** |
+| Full-chip L2 read hit rate | **84.46%** (656,256 read requests, 101,991 read misses across 8 clusters) |
 | Elapsed time | 797,756 ms |
 | Log | [sgemm-512-t32-l2-simx.log](sgemm-512-t32-l2-simx.log), SHA-256 `08942e4cfadb1b02eb15cc69b34bb203c7248ed98376066be2eae7d7eec6b9cd` |
+| Cache log | [sgemm-512-t32-l2-cache-simx.log](sgemm-512-t32-l2-cache-simx.log), SHA-256 `0d41f9f3dcb323a8449981172e8b777d04d82f7ede40033db71841f2d52cd938` |
 
 The 2 GHz clock is the G100 design-target clock, not the SimX platform clock (400 MHz). The cycles are the measurement; GFLOPS is derived from cycles.
 
@@ -32,9 +34,16 @@ The 2 GHz clock is the G100 design-target clock, not the SimX platform clock (40
 - `tcu: total_tbuf_stalls=540672, total_tbuf_cache_hits=0, total_lmem_reads=507904`
 - `tcu-gate: total_a_only=0 (0%), total_b_only=180224 (33%), total_both=360448 (67%), avg_pend_a=10.9, avg_pend_b=20.6, total_hold=540672 cycles (1.0% of cycles)`
 
-## L2 hit rate from the 128³ check
+## Full-chip L2 hit rate
 
-The 512³ run was profiled with `VORTEX_PROFILING=11`, so it does not carry L2 hit counters. The preceding 128³ check with `VORTEX_PROFILING=5` passed with no hang and showed 80% L2 read hit rate on the busy cluster (1,962 read misses out of 15,465 requests; writes all missed: 5,760). See [the 128³ record](../g100-8x16-t32-l2-sgemm-128-2026-12-22/run-record.md).
+A second 512³ run with `VORTEX_PROFILING=5` passed and matched the cycles: 483,416 cycles, 959,488 instructions, IPC 1.985, elapsed 833,588 ms. It prints one L2 line per cluster, 8 clusters in total:
+
+- Each cluster: `reqs=94320, miss_w=12288 (hit=0%), evicts=0`, with read misses 11,594–13,674.
+- Read requests per cluster = 94,320 − 12,288 writes = 82,032.
+- Full-chip reads = 8 × 82,032 = 656,256; full-chip read misses = 101,991.
+- **Full-chip L2 read hit rate = 84.46%**.
+
+The earlier 128³ check with `VORTEX_PROFILING=5` passed with no hang and showed 80% read hit rate on the busy cluster. See [the 128³ record](../g100-8x16-t32-l2-sgemm-128-2026-12-22/run-record.md).
 
 ## Source and configuration
 
