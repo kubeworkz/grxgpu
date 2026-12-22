@@ -12,8 +12,17 @@ using ctx = vt::wgmma_context<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, false, W
 [[maybe_unused]] constexpr uint32_t kDescA = 0;
 [[maybe_unused]] constexpr uint32_t kDescB = 1;
 
+// In the profiled double-buffer build, reload epilogue-only values after
+// the main loop so they stay out of the loop's live register set.
+// This avoids stack spills (the kernel stack is in global memory).
+#if defined(WGMMA_DXA_DOUBLE_BUFFER) && defined(WGMMA_PROFILE_WAIT)
+#define WGMMA_RELOAD_EPILOGUE
+#endif
+
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
+#ifndef WGMMA_RELOAD_EPILOGUE
   auto pC = reinterpret_cast<ctx::output_t *>(arg->C_addr);
+#endif
 #ifdef SW_LOAD_B
   auto pB = reinterpret_cast<const ctx::input_t *>(arg->B_addr);
 #endif
@@ -21,7 +30,9 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto pA = reinterpret_cast<const ctx::input_t *>(arg->A_addr);
 #endif
 
+#ifndef WGMMA_RELOAD_EPILOGUE
   uint32_t N = arg->N;
+#endif
   uint32_t K = arg->K;
 
   uint32_t tid = threadIdx.x;
@@ -40,6 +51,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
   // Only the first warp in the CTA issues DXA commands.
   const bool is_dxa_warp = (get_sub_group_id() == 0);
+
+#ifdef WGMMA_PROFILE_WAIT
+  uint32_t profile_dxa_wait = 0;
+  uint32_t profile_reuse_barrier = 0;
+#endif
 
   // A is fetched row-major (ldm = tileK); B is fetched block-major (bbuf-native).
 
@@ -97,7 +113,13 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
     // Wait for the current stage's DXA (all warps participate).
     vortex::barrier& bar_cur = (cur == 0) ? bar0 : bar1;
+#ifdef WGMMA_PROFILE_WAIT
+    uint32_t t1 = static_cast<uint32_t>(csr_read(VX_CSR_MCYCLE));
+#endif
     bar_cur.arrive_and_wait();
+#ifdef WGMMA_PROFILE_WAIT
+    uint32_t t2 = static_cast<uint32_t>(csr_read(VX_CSR_MCYCLE));
+#endif
 
     // Compute on the current stage — uses precomputed base pointers.
     auto A_warp = cur_a + a_warp_off;
@@ -113,7 +135,15 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 #endif
 
     // Sync after WGMMA before this stage is reused by a later prefetch.
+#ifdef WGMMA_PROFILE_WAIT
+    uint32_t t3 = static_cast<uint32_t>(csr_read(VX_CSR_MCYCLE));
+#endif
     bar_cur.arrive_and_wait();
+#ifdef WGMMA_PROFILE_WAIT
+    uint32_t t4 = static_cast<uint32_t>(csr_read(VX_CSR_MCYCLE));
+    profile_dxa_wait += t2 - t1;
+    profile_reuse_barrier += t4 - t3;
+#endif
 
     cur = nxt;
     // Swap stage pointers: the just-consumed stage becomes the next prefetch target.
@@ -165,7 +195,13 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     #endif
     }
 
+#ifdef WGMMA_PROFILE_WAIT
+    uint32_t t1 = static_cast<uint32_t>(csr_read(VX_CSR_MCYCLE));
+#endif
     bar.arrive_and_wait();
+#ifdef WGMMA_PROFILE_WAIT
+    uint32_t t2 = static_cast<uint32_t>(csr_read(VX_CSR_MCYCLE));
+#endif
 
     auto A_warp = A_smem + warp_rank * ctx::xtileM * ctx::tileK;
     auto desc_b = vt::vx_make_smem_desc(B_smem, 0);
@@ -179,29 +215,73 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     ctx::wgmma_sync(fragC, desc_a, desc_b, fragC);
   #endif
 
+#ifdef WGMMA_PROFILE_WAIT
+    uint32_t t3 = static_cast<uint32_t>(csr_read(VX_CSR_MCYCLE));
+#endif
     bar.arrive_and_wait();
+#ifdef WGMMA_PROFILE_WAIT
+    uint32_t t4 = static_cast<uint32_t>(csr_read(VX_CSR_MCYCLE));
+    profile_dxa_wait += t2 - t1;
+    profile_reuse_barrier += t4 - t3;
+#endif
   }
 #endif
 
   // Store the computed C tile to global memory.
+#ifdef WGMMA_PROFILE_WAIT
+  uint32_t profile_store_barrier = 0;
+#endif
+#ifdef WGMMA_RELOAD_EPILOGUE
+  // Reload values after the loop (volatile reads cannot be hoisted).
+  auto pC = reinterpret_cast<ctx::output_t *>(arg->C_addr);
+  uint32_t store_tid = (uint32_t)csr_read(VX_CSR_CTA_THREAD_ID_X);
+  uint32_t store_warp_rank = store_tid / VX_CFG_NUM_THREADS;
+  uint32_t store_num_threads = (uint32_t)csr_read(VX_CSR_CTA_BLOCK_DIM_X);
+  uint32_t store_N = arg->N;
+#else
+  uint32_t store_tid = tid;
+  uint32_t store_warp_rank = warp_rank;
+  uint32_t store_num_threads = num_threads;
+  uint32_t store_N = N;
+#endif
 #ifdef WGMMA_COALESCE_C
   {
     auto smem_c = reinterpret_cast<ctx::output_t *>(__local_mem());
-    auto warp_tile = smem_c + warp_rank * ctx::xtileM * ctx::xtileN;
+    auto warp_tile = smem_c + store_warp_rank * ctx::xtileM * ctx::xtileN;
     ctx::store_matrix_sync(warp_tile, fragC, ctx::xtileN);
 
     vortex::barrier bar_c(2);
+#ifdef WGMMA_PROFILE_WAIT
+    uint32_t tc0 = static_cast<uint32_t>(csr_read(VX_CSR_MCYCLE));
+#endif
     bar_c.arrive_and_wait();
+#ifdef WGMMA_PROFILE_WAIT
+    uint32_t tc1 = static_cast<uint32_t>(csr_read(VX_CSR_MCYCLE));
+    profile_store_barrier = tc1 - tc0;
+#endif
 
     const uint32_t tile_elems = cta_M * ctx::xtileN;
-    for (uint32_t i = tid; i < tile_elems; i += num_threads) {
+    for (uint32_t i = store_tid; i < tile_elems; i += store_num_threads) {
       uint32_t r = i / ctx::xtileN;
       uint32_t c = i % ctx::xtileN;
-      pC[(tile_row + r) * N + tile_col + c] = smem_c[i];
+      pC[(tile_row + r) * store_N + tile_col + c] = smem_c[i];
     }
   }
 #else
-  auto pTileC = pC + (tile_row + warp_rank * ctx::xtileM) * N + tile_col;
-  ctx::store_matrix_sync(pTileC, fragC, N);
+  auto pTileC = pC + (tile_row + store_warp_rank * ctx::xtileM) * store_N + tile_col;
+  ctx::store_matrix_sync(pTileC, fragC, store_N);
+#endif
+
+#ifdef WGMMA_PROFILE_WAIT
+  if (store_tid == 0) {
+    uint32_t block_id = csr_read(VX_CSR_CTA_BLOCK_ID_Y) * csr_read(VX_CSR_CTA_GRID_DIM_X)
+                      + csr_read(VX_CSR_CTA_BLOCK_ID_X);
+    auto pStats = reinterpret_cast<phase_stats_t*>(arg->stats_addr);
+    phase_stats_t s;
+    s.dxa_wait_cycles = profile_dxa_wait;
+    s.reuse_barrier_cycles = profile_reuse_barrier;
+    s.store_barrier_cycles = profile_store_barrier;
+    pStats[block_id] = s;
+  }
 #endif
 }
