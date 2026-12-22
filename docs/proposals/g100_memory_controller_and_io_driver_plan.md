@@ -97,7 +97,7 @@ electrical driver cell, PHY or ESD structure.
 
 ---
 
-## 5. Track B - electrical I/O and board driver path
+## 5. Electrical I/O and board driver path
 
 This track defines the die boundary and board interface. It cannot start its
 hard-IP and layout steps until the process and package are approved.
@@ -114,7 +114,7 @@ hard-IP and layout steps until the process and package are approved.
 
 ---
 
-## 6. Track C - integration and bring-up
+## 6. Integration and bring-up
 
 | Step | Work | Output | Exit gate |
 |---|---|---|---|
