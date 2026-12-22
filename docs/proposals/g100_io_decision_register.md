@@ -59,12 +59,12 @@ The source column keeps the trace to the draft open item or body TBD.
 |---|---|---|---|---|
 | D-01 | Select the process node and PDK revision | IO-1.1, IO-2.1, IO-3.1, IO-4.1 | Foundry + SoC | P1 exit, before IO-2 |
 | D-02 | Fix the core rail voltage and tolerance, and confirm it by STA | IO-1.3, IO-2.1, IO-3.1, IO-5.3, IO-6.2, IO-7 TBD (rail measurement) | Foundry + SoC | P1 exit, before IO-2 |
-| D-03 | Confirm a native 3.3 V I/O library; if absent, choose the lower die I/O voltage and board level-shifter fallback | IO-1.1, IO-2.2, IO-3.2, IO-6.6 | I/O + BRD | IO-2 and IO-3 |
+| D-03 | Confirm a native 3.3 V I/O library and fix level-shifter placement for every mixed-voltage path; if absent, choose the lower die I/O voltage and board level-shifter fallback | IO-1.1, IO-1.3, IO-2.2, IO-3.2, IO-6.6 | I/O + BRD | IO-2 and IO-3 |
 | D-04 | Fix the I/O limits: output drive strength, slew and input thresholds | IO-1.1, IO-1 TBD (output drive, input thresholds), IO-2.1 | I/O + SI/PI | IO-2 |
 | D-05 | Confirm the 400 MHz clock input cell limits: slew, jitter and receiver threshold | IO-2.7, IO-1 TBD (clock input) | I/O + SI/PI | IO-2 and IO-3 |
 | D-06 | Confirm ESD and latch-up targets for the slow I/O and PHY pads (HBM 2 kV, CDM 500 V, ±100 mA, or approved class) | IO-1.6, IO-2.3, IO-2.6, IO-4.5, IO-5.7 | Foundry + PHY + Vendor | IO-2 and IO-5 |
 | D-07 | Confirm the I/O and ESD library license scope for prototype, product and volume use | IO-2.8 | COM + Foundry | IO-2 and P3 |
-| D-08 | Confirm the PHY control rail, DFI voltage and LPDDR5 rail tolerances | IO-1.2, IO-2.3, IO-3.3, IO-4.5, IO-5.3, IO-6.2, IO-7 TBD (rail) | PHY + Vendor + DRAM | IO-4 and IO-3 update |
+| D-08 | Confirm the PHY control rail, whether it shares the core rail or is separate, the DFI voltage and the LPDDR5 rail tolerances | IO-1.2, IO-2.3, IO-3.3, IO-3 TBD (PS-3 rail), IO-4.5, IO-5.3, IO-6.2, IO-7 TBD (rail) | PHY + Vendor + DRAM | IO-4 and IO-3 update |
 | D-09 | Fix the ZQ calibration resistor value and tolerance | IO-3.3, IO-4.6 | PHY + DRAM | IO-4 and IO-6 |
 | D-10 | Confirm the level-shifter location and count between core and PHY control or DFI (in PHY wrapper or PHY macro) | IO-3.3, IO-3 TBD (LS-8) | PHY + Vendor + SoC | IO-4 and IO-3 update |
 
@@ -81,7 +81,7 @@ The source column keeps the trace to the draft open item or body TBD.
 | D-15 | Fix the JTAG, boot and test pull-up/pull-down values and the boot strap default | IO-3.6, IO-7 TBD (strap and test-mode default) | SoC + BRD | IO-1 update and IO-6 |
 | D-16 | Select the reset supervisor part, reset polarity and manual reset option | IO-6.5 | BRD | IO-6 |
 | D-17 | Confirm the JTAG header voltage, TCK rate and probe compatibility | IO-7 TBD (TCK rate and header voltage) | BRD + DFT | IO-6 and IO-7 |
-| D-18 | Define the boundary-scan chain and BSDL, and confirm whether PHY pins use PHY test/training modes instead of boundary scan | IO-1 TBD (boundary scan), IO-7.2 | DFT + PHY + Vendor | IO-2 and IO-7 |
+| D-18 | Define the boundary-scan chain and BSDL, including whether TAP pins are excluded, and confirm whether PHY pins use PHY test/training modes instead of boundary scan | IO-1 TBD (boundary scan), IO-7.2 | DFT + PHY + Vendor | IO-2 and IO-7 |
 | D-19 | Decide whether any extra scan or MBIST test port is needed; if yes, update IO-1, IO-5 and the ball map | IO-7.3 | DFT + SoC | IO-7; before IO-5 freeze |
 | D-20 | Define `test_mode` behavior, default level and allowed board control | IO-7.4, IO-7 TBD (test-mode default) | DFT + BRD | IO-1 update, IO-6 and IO-7 |
 | D-21 | Decide which ESD, clock and analog test pads are needed for characterization | IO-7.10 | DFT + BRD | IO-5 and IO-7 |
@@ -98,10 +98,10 @@ The source column keeps the trace to the draft open item or body TBD.
 | D-25 | Define the exact DFI-style protocol or vendor mapping, signal widths, clock ratio and timing parameters | IO-4.3 | PHY + Vendor + CTRL | IO-4; before Path B B2.2 and IC-1 |
 | D-26 | Define training modes, handshake timing, timeout and retry policy | IO-4.4 | PHY + Vendor + CTRL | IO-4 and IC-1 |
 | D-27 | Define PHY test, training, calibration, BIST and fail-code access through the PHY boundary and JTAG readout, including PHY test modes | IO-7.1, IO-7 TBD (PHY test modes), IO-4.4 | PHY + Vendor + DFT | IO-4 and IO-7 |
-| D-28 | Select the DRAM part family, density, organization, speed grade, temperature range and second source | IO-1.2, IO-4.6, IO-6.7 | DRAM + SoC | IO-4 and IO-6 |
+| D-28 | Select the DRAM part family, density, organization, speed grade, temperature range and second source, and confirm its pin list | IO-1.2, IO-4.6, IO-6.7 | DRAM + SoC | IO-4 and IO-6 |
 | D-29 | Confirm vendor PHY and DRAM model availability and quality for IC-1 and training tests | IO-4.7 | PHY + Vendor + VER | IO-4 and IC-1 |
 | D-30 | Confirm the PHY IP license scope and commercial approval | IO-4.8 | COM + PHY | IO-4 and G4 commercial review |
-| D-31 | Confirm the PHY power estimate and PHY pad footprint compatibility with the package | IO-4.5, IO-5.8 | PHY + Vendor + PKG | IO-4 and IO-5 |
+| D-31 | Confirm the PHY power estimate, PHY pin list and pad cells, and pad footprint compatibility with the package | IO-1.2, IO-2.3, IO-4.5, IO-5.8 | PHY + Vendor + PKG | IO-4 and IO-5 |
 
 ---
 
@@ -111,12 +111,12 @@ The source column keeps the trace to the draft open item or body TBD.
 |---|---|---|---|---|
 | D-32 | Choose the BGA package option: ball count, body size, pitch, availability at the node, lead time, tooling and cost | IO-1.4, IO-5.4, IO-5.9 | PKG + COM | IO-5 and commercial review |
 | D-33 | Choose die attach: wire-bond BGA or flip-chip BGA, and the pad pitch | IO-5.1, IO-2.4 | PKG + Foundry | IO-5 |
-| D-34 | Freeze the final signal count, ball map, power/ground ball and pad count, and pad-ring area | IO-1.4, IO-2.4, IO-5.3, IO-5.4, IO-5 TBD (ball map) | PKG | IO-5 |
+| D-34 | Freeze the final signal count, ball map, power/ground ball and pad count, and pad-ring area | IO-1.4, IO-2.4, IO-3 TBD (PS-7 pin count), IO-5.3, IO-5.4, IO-5 TBD (ball map), IO-7 TBD (power/ground access count) | PKG | IO-5 |
 | D-35 | Choose the thermal path: exposed thermal pad, thermal balls or both, plus thermal resistance and placement | IO-5.5 | SI/PI + PKG | IO-5 and IO-6 |
 | D-36 | Define the board stackup, layer count, impedance targets and escape routing feasibility | IO-5.6, IO-6.10 | SI/PI + BRD + PKG | IO-5 and IO-6 |
 | D-37 | Complete board signal-integrity and power-integrity results for the 400 MHz clock and LPDDR5-6400 interface, including IR drop and crosstalk | IO-1.7, IO-5.6, IO-6.10, IO-7.9 | SI/PI | IO-5 and IO-6 |
-| D-38 | Confirm rail current estimates for core, PHY and LPDDR5, and that total die power fits the 10 W envelope | IO-4.5, IO-5.3, IO-6.2 | SoC + SI/PI + BRD | IO-4, IO-5 and IO-6 |
-| D-39 | Define power-up and power-down sequencing between core, 3.3 V, PHY and LPDDR5 rails | IO-3.7, IO-5.3, IO-6.2 | BRD + PHY + Vendor | IO-3 update and IO-6 |
+| D-38 | Confirm rail current estimates for core, PHY and LPDDR5, and that total die power fits the 10 W envelope | IO-3 TBD (PS-1 current), IO-4.5, IO-5.3, IO-6.2 | SoC + SI/PI + BRD | IO-4, IO-5 and IO-6 |
+| D-39 | Define power-up and power-down sequencing between core, 3.3 V, PHY and LPDDR5 rails | IO-3.7, IO-3 TBD (PS-1 sequencing), IO-5.3, IO-6.2 | BRD + PHY + Vendor | IO-3 update and IO-6 |
 | D-40 | Confirm that T0-A keeps the QFN-128 package and the unbonded memory boundary | IO-5.10 | SoC + PKG | P1 exit and IO-5 |
 
 ---
