@@ -184,6 +184,24 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 #endif
 
   // Store the computed C tile to global memory.
+#ifdef WGMMA_COALESCE_C
+  {
+    auto smem_c = reinterpret_cast<ctx::output_t *>(__local_mem());
+    auto warp_tile = smem_c + warp_rank * ctx::xtileM * ctx::xtileN;
+    ctx::store_matrix_sync(warp_tile, fragC, ctx::xtileN);
+
+    vortex::barrier bar_c(2);
+    bar_c.arrive_and_wait();
+
+    const uint32_t tile_elems = cta_M * ctx::xtileN;
+    for (uint32_t i = tid; i < tile_elems; i += num_threads) {
+      uint32_t r = i / ctx::xtileN;
+      uint32_t c = i % ctx::xtileN;
+      pC[(tile_row + r) * N + tile_col + c] = smem_c[i];
+    }
+  }
+#else
   auto pTileC = pC + (tile_row + warp_rank * ctx::xtileM) * N + tile_col;
   ctx::store_matrix_sync(pTileC, fragC, N);
+#endif
 }
