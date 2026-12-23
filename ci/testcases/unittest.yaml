@@ -67,6 +67,11 @@ tests:
     via: script
     run: "make -C hw/unittest run-dram-attach"
     touches: [VX_config.toml, hw/rtl/VX_gpu_pkg.sv, hw/rtl/mem/VX_dram_attach.sv, hw/rtl/mem/VX_dram_ctrl.sv, hw/rtl/mem/VX_dram_phy_wrapper.sv, hw/rtl/libs/VX_ecc_secded.sv, hw/rtl/libs, hw/unittest/Makefile, hw/unittest/common.mk, hw/unittest/dram_attach]
+  - id: hw-dram-top
+    via: script
+    run: "make -C hw/unittest run-dram-top"
+    xlen: [32]
+    touches: [VX_config.toml, VX_types.toml, hw/rtl, hw/unittest/Makefile, hw/unittest/dram_top]
   # T0 JTAG debug path: executes the test-SRAM walking and restart/recovery
   # bench. RV32-only — the boot image and the SRAM/result map assume 32-bit
   # addressing — so this lane is pinned to xlen 32; the 64-bit cell's generic

@@ -77,6 +77,10 @@ run-dram:
 run-dram-attach:
 	$(MAKE) -C dram_attach run
 
+# Elaborate Vortex with the DRAM attachment enabled to check top-level wiring.
+run-dram-top:
+	$(MAKE) -C dram_top run
+
 # One 16-core cluster behind the SBA. RV32-only for the same reason as run-t0,
 # and it asserts the 16-core shape, so the catalog lane pins both.
 run-t0-cluster:
@@ -149,6 +153,7 @@ clean:
 	$(MAKE) -C mem_scheduler clean
 	$(MAKE) -C dram_ctrl clean
 	$(MAKE) -C dram_attach clean
+	$(MAKE) -C dram_top clean
 	$(MAKE) -C cache clean
 	$(MAKE) -C core clean
 	$(MAKE) -C issue clean
