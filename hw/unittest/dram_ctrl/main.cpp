@@ -98,6 +98,10 @@ void u64_to_port(Port& port, uint64_t value) {
   }
 }
 
+inline bool fault_same_group(int a, int b) {
+  return (a >> BANKS_PER_GROUP_BITS) == (b >> BANKS_PER_GROUP_BITS);
+}
+
 enum class Fault {
   NONE,
   DROP_INIT_REF,
@@ -116,6 +120,17 @@ enum class Fault {
   BAD_PARTIAL_BE,
   BAD_CHECK_COL,
   BAD_CHECK_LANE,
+  SHORT_TRC,
+  SHORT_TFAW,
+  SHORT_TCCD_S,
+  SHORT_TCCD_L,
+  SHORT_TRRD_S,
+  SHORT_TRRD_L,
+  SHORT_TRTP,
+  SHORT_REFI,
+  ECC_FLAG_MISSING,
+  ECC_COUNTER_MISSING,
+  RMW_ABORT_WRITE,
 };
 
 struct BenchConfig {
@@ -150,8 +165,19 @@ public:
 
   const ProtocolChecker& checker() const { return checker_; }
   DramModel& model() { return model_; }
-  uint32_t sim_ecc_corrected_count() { return sim_->ecc_corrected_count; }
-  uint32_t sim_ecc_uncorrected_count() { return sim_->ecc_uncorrected_count; }
+  uint32_t sim_ecc_corrected_count() {
+    return (fault_ == Fault::ECC_COUNTER_MISSING) ? 0 : sim_->ecc_corrected_count;
+  }
+  uint32_t sim_ecc_uncorrected_count() {
+    return (fault_ == Fault::ECC_COUNTER_MISSING) ? 0 : sim_->ecc_uncorrected_count;
+  }
+  bool sim_ecc_fault_sticky() { return sim_->ecc_fault_sticky != 0; }
+  bool sim_ecc_fault_uncorrected() { return sim_->ecc_fault_uncorrected != 0; }
+  uint8_t sim_ecc_last_syndrome() { return sim_->ecc_last_syndrome; }
+  bool sim_refresh_pending() { return sim_->refresh_pending != 0; }
+  bool sim_refresh_active() { return sim_->refresh_active != 0; }
+  bool saw_refresh_pending() const { return saw_refresh_pending_; }
+  bool saw_refresh_active() const { return saw_refresh_active_; }
 
   Sample tick() {
     apply_model_inputs();
@@ -185,6 +211,17 @@ public:
     s.rsp_tag = sim_->rsp_tag;
     s.rsp_ecc_corrected = (sim_->rsp_ecc_corrected != 0);
     s.rsp_ecc_uncorrected = (sim_->rsp_ecc_uncorrected != 0);
+    s.refresh_pending = (sim_->refresh_pending != 0);
+    s.refresh_active = (sim_->refresh_active != 0);
+    saw_refresh_pending_ |= s.refresh_pending;
+    saw_refresh_active_ |= s.refresh_active;
+    s.ecc_fault_sticky = (sim_->ecc_fault_sticky != 0);
+    s.ecc_fault_uncorrected = (sim_->ecc_fault_uncorrected != 0);
+    s.ecc_last_syndrome = sim_->ecc_last_syndrome;
+    if (fault_ == Fault::ECC_FLAG_MISSING) {
+      s.rsp_ecc_corrected = false;
+      s.rsp_ecc_uncorrected = false;
+    }
 
     if (s.cmd_valid && s.cmd_ready) {
       if (fault_ == Fault::DROP_INIT_REF && s.cmd_type == CMD_REF) {
@@ -257,14 +294,14 @@ public:
       case Fault::EARLY_RD_AFTER_WR:
         if (s.cmd_type == CMD_RD
             && fault_prev_valid_ && fault_prev_type_ == CMD_WR) {
-          s.cycle = fault_last_wr_cycle_ + (T_WTR - 1);
+          s.cycle = fault_last_wr_cycle_ + (T_WTR_S - 1);
           fault_done_ = true;
         }
         break;
       case Fault::EARLY_WR_AFTER_RD:
         if (s.cmd_type == CMD_WR
             && fault_prev_valid_ && fault_prev_type_ == CMD_RD) {
-          s.cycle = fault_last_rd_cycle_ + (T_RTW - 1);
+          s.cycle = fault_last_rd_cycle_ + (T_RTW_S - 1);
           fault_done_ = true;
         }
         break;
@@ -272,6 +309,65 @@ public:
         if (s.cmd_type == CMD_REF
             && fault_prev_valid_ && fault_prev_type_ == CMD_PRE) {
           s.cycle = fault_last_pre_cycle_ + (T_RP - 1);
+          fault_done_ = true;
+        }
+        break;
+      case Fault::SHORT_TRC:
+        if (s.cmd_type == CMD_ACT
+            && fault_bank_act_valid_[s.cmd_bank]) {
+          s.cycle = fault_bank_act_cycle_[s.cmd_bank] + (T_RC - 1);
+          fault_done_ = true;
+        }
+        break;
+      case Fault::SHORT_TFAW:
+        if (s.cmd_type == CMD_ACT && fault_act_count_ >= 4) {
+          s.cycle = fault_act_hist_[3] + (T_FAW - 1);
+          fault_done_ = true;
+        }
+        break;
+      case Fault::SHORT_TCCD_L:
+      case Fault::SHORT_TCCD_S:
+        if ((s.cmd_type == CMD_RD || s.cmd_type == CMD_WR)
+            && !fault_done_) {
+          const bool is_rd = (s.cmd_type == CMD_RD);
+          const bool have_prev = is_rd ? fault_rd_seen_ : fault_wr_seen_;
+          const int prev_bank = is_rd ? fault_last_rd_bank_ : fault_last_wr_bank_;
+          const uint64_t prev_cycle = is_rd ? fault_last_rd_cycle_
+                                            : fault_last_wr_cycle_;
+          const bool same = fault_same_group(s.cmd_bank, prev_bank);
+          const bool want_same = (fault_ == Fault::SHORT_TCCD_L);
+          if (have_prev && same == want_same) {
+            const int limit = want_same ? T_CCD_L : T_CCD_S;
+            s.cycle = prev_cycle + (limit > 0 ? limit - 1 : 0);
+            fault_done_ = true;
+          }
+        }
+        break;
+      case Fault::SHORT_TRRD_L:
+      case Fault::SHORT_TRRD_S:
+        if (s.cmd_type == CMD_ACT && fault_act_seen_ && !fault_done_) {
+          const bool same = fault_same_group(s.cmd_bank, fault_last_act_bank_);
+          const bool want_same = (fault_ == Fault::SHORT_TRRD_L);
+          if (same == want_same) {
+            const int limit = want_same ? T_RRD_L : T_RRD_S;
+            s.cycle = fault_last_act_cycle_ + (limit > 0 ? limit - 1 : 0);
+            fault_done_ = true;
+          }
+        }
+        break;
+      case Fault::SHORT_TRTP:
+        if (s.cmd_type == CMD_PRE
+            && fault_bank_rd_valid_[s.cmd_bank] && !fault_done_) {
+          s.cycle = fault_bank_rd_cycle_[s.cmd_bank]
+                    + (T_RTP > 0 ? T_RTP - 1 : 0);
+          fault_done_ = true;
+        }
+        break;
+      case Fault::SHORT_REFI:
+        if (s.cmd_type == CMD_REF && fault_seen_ref_ && !fault_done_) {
+          const uint64_t shorten = (T_REFI > 16) ? 8 : 1;
+          s.cycle = fault_last_ref_cycle_
+                    + (static_cast<uint64_t>(T_REFI) - shorten);
           fault_done_ = true;
         }
         break;
@@ -284,17 +380,52 @@ public:
       fault_prev_valid_ = true;
       if (s.cmd_type == CMD_ACT) {
         fault_last_act_cycle_ = real_cycle;
+        fault_last_act_bank_ = s.cmd_bank;
         fault_act_seen_ = true;
+        fault_bank_act_valid_[s.cmd_bank] = true;
+        fault_bank_act_cycle_[s.cmd_bank] = real_cycle;
+        fault_act_hist_[3] = fault_act_hist_[2];
+        fault_act_hist_[2] = fault_act_hist_[1];
+        fault_act_hist_[1] = fault_act_hist_[0];
+        fault_act_hist_[0] = real_cycle;
+        ++fault_act_count_;
       } else if (s.cmd_type == CMD_PRE) {
         fault_last_pre_cycle_ = real_cycle;
       } else if (s.cmd_type == CMD_REF) {
         fault_last_ref_cycle_ = real_cycle;
+        fault_seen_ref_ = true;
       } else if (s.cmd_type == CMD_WR) {
         fault_last_wr_cycle_ = real_cycle;
+        fault_last_wr_bank_ = s.cmd_bank;
+        fault_wr_seen_ = true;
       } else if (s.cmd_type == CMD_RD) {
         fault_last_rd_cycle_ = real_cycle;
+        fault_last_rd_bank_ = s.cmd_bank;
+        fault_rd_seen_ = true;
+        fault_bank_rd_valid_[s.cmd_bank] = true;
+        fault_bank_rd_cycle_[s.cmd_bank] = real_cycle;
+        last_rd_cmd_bank_ = s.cmd_bank;
+        last_rd_cmd_row_ = s.cmd_row;
+        last_rd_cmd_col_ = s.cmd_col;
       }
     }
+
+    const uint32_t uncorr_now = sim_->ecc_uncorrected_count;
+    if (fault_ == Fault::RMW_ABORT_WRITE && !fault_done_
+        && uncorr_now != fault_last_uncorr_) {
+      s.cmd_valid = true;
+      s.cmd_ready = true;
+      s.cmd_type = CMD_WR;
+      s.cmd_bank = static_cast<uint8_t>(last_rd_cmd_bank_);
+      s.cmd_row = static_cast<uint16_t>(last_rd_cmd_row_);
+      s.cmd_col = static_cast<uint8_t>(last_rd_cmd_col_);
+      s.wr_valid = true;
+      s.wr_ready = true;
+      s.wr_be = ~uint64_t(0);
+      s.wr_data = s.rsp_rdata;
+      fault_done_ = true;
+    }
+    fault_last_uncorr_ = uncorr_now;
 
     checker_.check_cycle(s);
 
@@ -373,6 +504,19 @@ public:
     sim_->refresh_req = 0;
   }
 
+  void set_ecc_inject(bool valid, int word, int lane, bool is_double) {
+    sim_->ecc_inject_valid = valid ? 1 : 0;
+    sim_->ecc_inject_word = static_cast<uint8_t>(word & 7);
+    sim_->ecc_inject_lane = static_cast<uint8_t>(lane & 0x7f);
+    sim_->ecc_inject_double = is_double ? 1 : 0;
+  }
+
+  void pulse_ecc_clear() {
+    sim_->ecc_fault_clear = 1;
+    tick();
+    sim_->ecc_fault_clear = 0;
+  }
+
   size_t response_count() const { return responses_.size(); }
 
   Rsp read_sync(uint32_t addr, uint8_t tag) {
@@ -418,6 +562,11 @@ private:
     sim_->req_tag = 0;
     sim_->rsp_ready = 1;
     sim_->refresh_req = 0;
+    sim_->ecc_inject_valid = 0;
+    sim_->ecc_inject_word = 0;
+    sim_->ecc_inject_lane = 0;
+    sim_->ecc_inject_double = 0;
+    sim_->ecc_fault_clear = 0;
   }
 
   void apply_model_inputs() {
@@ -443,6 +592,24 @@ private:
   uint64_t fault_last_ref_cycle_ = 0;
   uint64_t fault_last_wr_cycle_ = 0;
   uint64_t fault_last_rd_cycle_ = 0;
+  bool fault_rd_seen_ = false;
+  bool fault_wr_seen_ = false;
+  bool fault_seen_ref_ = false;
+  int fault_last_rd_bank_ = 0;
+  int fault_last_wr_bank_ = 0;
+  int fault_last_act_bank_ = 0;
+  bool fault_bank_act_valid_[NUM_BANKS] = {};
+  uint64_t fault_bank_act_cycle_[NUM_BANKS] = {};
+  bool fault_bank_rd_valid_[NUM_BANKS] = {};
+  uint64_t fault_bank_rd_cycle_[NUM_BANKS] = {};
+  uint64_t fault_act_hist_[4] = {};
+  int fault_act_count_ = 0;
+  int last_rd_cmd_bank_ = 0;
+  int last_rd_cmd_row_ = 0;
+  int last_rd_cmd_col_ = 0;
+  uint32_t fault_last_uncorr_ = 0;
+  bool saw_refresh_pending_ = false;
+  bool saw_refresh_active_ = false;
   std::vector<Rsp> responses_;
 };
 
@@ -453,6 +620,16 @@ const Harness::Rsp* find_tag(const std::vector<Harness::Rsp>& rsps, uint8_t tag)
     }
   }
   return nullptr;
+}
+
+uint64_t last_ref_cycle(const Harness& h) {
+  const auto& cmds = h.checker().commands();
+  for (auto it = cmds.rbegin(); it != cmds.rend(); ++it) {
+    if (it->type == CMD_REF) {
+      return it->cycle;
+    }
+  }
+  return 0;
 }
 
 struct CmdSpan {
@@ -481,12 +658,25 @@ void check_timing_rules(const Harness& h) {
   uint64_t pre_time[NUM_BANKS] = {};
   bool wr_valid[NUM_BANKS] = {};
   uint64_t wr_time[NUM_BANKS] = {};
+  bool rd_valid[NUM_BANKS] = {};
+  uint64_t rd_time[NUM_BANKS] = {};
   bool last_rd_valid = false;
   bool last_wr_valid = false;
+  bool last_act_valid = false;
   bool last_ref_valid = false;
+  int last_rd_bank = 0;
+  int last_wr_bank = 0;
+  int last_act_bank = 0;
   uint64_t last_rd_time = 0;
   uint64_t last_wr_time = 0;
+  uint64_t last_act_time = 0;
   uint64_t last_ref_time = 0;
+  bool hist_valid[4] = {};
+  uint64_t hist_time[4] = {};
+
+  auto same_group = [](int a, int b) {
+    return (a >> BANKS_PER_GROUP_BITS) == (b >> BANKS_PER_GROUP_BITS);
+  };
 
   for (const auto& c : h.checker().commands()) {
     const uint64_t now = c.cycle;
@@ -499,8 +689,29 @@ void check_timing_rules(const Harness& h) {
       if (pre_valid[b] && now - pre_time[b] < T_RP) {
         fail("tRP timing violated");
       }
+      if (act_valid[b] && now - act_time[b] < T_RC) {
+        fail("tRC timing violated");
+      }
+      if (last_act_valid
+          && now - last_act_time < (same_group(b, last_act_bank) ? T_RRD_L : T_RRD_S)) {
+        fail("tRRD timing violated");
+      }
+      if (hist_valid[3] && now - hist_time[3] < T_FAW) {
+        fail("tFAW timing violated");
+      }
       act_valid[b] = true;
       act_time[b] = now;
+      last_act_valid = true;
+      last_act_time = now;
+      last_act_bank = b;
+      hist_time[3] = hist_time[2];
+      hist_time[2] = hist_time[1];
+      hist_time[1] = hist_time[0];
+      hist_time[0] = now;
+      hist_valid[3] = hist_valid[2];
+      hist_valid[2] = hist_valid[1];
+      hist_valid[1] = hist_valid[0];
+      hist_valid[0] = true;
       break;
     case CMD_PRE:
       if (!act_valid[b] || now - act_time[b] < T_RAS) {
@@ -509,6 +720,9 @@ void check_timing_rules(const Harness& h) {
       if (wr_valid[b] && now - wr_time[b] < T_WR) {
         fail("tWR timing violated");
       }
+      if (rd_valid[b] && now - rd_time[b] < T_RTP) {
+        fail("tRTP timing violated");
+      }
       pre_valid[b] = true;
       pre_time[b] = now;
       break;
@@ -516,33 +730,213 @@ void check_timing_rules(const Harness& h) {
       if (!act_valid[b] || now - act_time[b] < T_RCD) {
         fail("tRCD timing violated");
       }
-      if (last_wr_valid && now - last_wr_time < T_WTR) {
+      if (last_wr_valid
+          && now - last_wr_time < (same_group(b, last_wr_bank) ? T_WTR_L : T_WTR_S)) {
         fail("tWTR timing violated");
+      }
+      if (last_rd_valid
+          && now - last_rd_time < (same_group(b, last_rd_bank) ? T_CCD_L : T_CCD_S)) {
+        fail("tCCD timing violated");
       }
       last_rd_valid = true;
       last_rd_time = now;
+      last_rd_bank = b;
+      rd_valid[b] = true;
+      rd_time[b] = now;
       break;
     case CMD_WR:
       if (!act_valid[b] || now - act_time[b] < T_RCD) {
         fail("tRCD timing violated");
       }
-      if (last_rd_valid && now - last_rd_time < T_RTW) {
+      if (last_rd_valid
+          && now - last_rd_time < (same_group(b, last_rd_bank) ? T_RTW_L : T_RTW_S)) {
         fail("tRTW timing violated");
+      }
+      if (last_wr_valid
+          && now - last_wr_time < (same_group(b, last_wr_bank) ? T_CCD_L : T_CCD_S)) {
+        fail("tCCD timing violated");
       }
       last_wr_valid = true;
       last_wr_time = now;
+      last_wr_bank = b;
       wr_valid[b] = true;
       wr_time[b] = now;
       break;
     case CMD_REF:
       for (int i = 0; i < NUM_BANKS; ++i) {
-        if (pre_valid[i] && now - pre_time[i] < T_RP) {
+        if (pre_valid[i] && now - pre_time[i] < T_RPAB) {
           fail("precharge before REF timing violated");
         }
       }
       last_ref_valid = true;
       last_ref_time = now;
       break;
+    default:
+      break;
+    }
+  }
+}
+
+struct GroupTimingEvents {
+  bool same_rd = false;
+  bool diff_rd = false;
+  bool same_wr = false;
+  bool diff_wr = false;
+  bool wtr_s = false;
+  bool wtr_l = false;
+  bool rtw_s = false;
+  bool rtw_l = false;
+  bool faw5 = false;
+  bool rc_reopen = false;
+  bool rpab_ref = false;
+};
+
+bool same_group_banks(int a, int b) {
+  return (a >> BANKS_PER_GROUP_BITS) == (b >> BANKS_PER_GROUP_BITS);
+}
+
+void scan_group_timing_events(const Harness& h, GroupTimingEvents& ev) {
+  bool act_valid[NUM_BANKS] = {};
+  uint64_t act_time[NUM_BANKS] = {};
+  bool pre_valid[NUM_BANKS] = {};
+  uint64_t pre_time[NUM_BANKS] = {};
+  bool wr_valid[NUM_BANKS] = {};
+  uint64_t wr_time[NUM_BANKS] = {};
+  bool rd_valid[NUM_BANKS] = {};
+  uint64_t rd_time[NUM_BANKS] = {};
+  bool hist_valid[4] = {};
+  uint64_t hist_time[4] = {};
+  bool last_rd_valid = false;
+  bool last_wr_valid = false;
+  bool last_act_valid = false;
+  uint64_t last_rd_time = 0;
+  uint64_t last_wr_time = 0;
+  uint64_t last_act_time = 0;
+  int last_rd_bank = 0;
+  int last_wr_bank = 0;
+  int last_act_bank = 0;
+
+  for (const auto& c : h.checker().commands()) {
+    const uint64_t now = c.cycle;
+    const int b = c.bank;
+    switch (c.type) {
+    case CMD_ACT: {
+      if (pre_valid[b]) {
+        check(now - pre_time[b] >= static_cast<uint64_t>(T_RP), "tRP gap");
+      }
+      if (act_valid[b]) {
+        check(now - act_time[b] >= static_cast<uint64_t>(T_RC), "tRC gap");
+        if (last_act_valid && b == last_act_bank) {
+          ev.rc_reopen = true;
+        }
+      }
+      if (last_act_valid) {
+        const uint64_t limit = static_cast<uint64_t>(
+            same_group_banks(b, last_act_bank) ? T_RRD_L : T_RRD_S);
+        check(now - last_act_time >= limit, "tRRD gap");
+      }
+      if (hist_valid[3]) {
+        check(now - hist_time[3] >= static_cast<uint64_t>(T_FAW), "tFAW gap");
+        ev.faw5 = true;
+      }
+      act_valid[b] = true;
+      act_time[b] = now;
+      last_act_valid = true;
+      last_act_time = now;
+      last_act_bank = b;
+      hist_time[3] = hist_time[2];
+      hist_time[2] = hist_time[1];
+      hist_time[1] = hist_time[0];
+      hist_time[0] = now;
+      hist_valid[3] = hist_valid[2];
+      hist_valid[2] = hist_valid[1];
+      hist_valid[1] = hist_valid[0];
+      hist_valid[0] = true;
+      break;
+    }
+    case CMD_PRE: {
+      check(act_valid[b] && now - act_time[b] >= static_cast<uint64_t>(T_RAS),
+            "tRAS gap");
+      if (wr_valid[b]) {
+        check(now - wr_time[b] >= static_cast<uint64_t>(T_WR), "tWR gap");
+      }
+      if (rd_valid[b]) {
+        check(now - rd_time[b] >= static_cast<uint64_t>(T_RTP), "tRTP gap");
+      }
+      pre_valid[b] = true;
+      pre_time[b] = now;
+      break;
+    }
+    case CMD_RD: {
+      check(act_valid[b] && now - act_time[b] >= static_cast<uint64_t>(T_RCD),
+            "tRCD gap");
+      if (last_wr_valid) {
+        const bool same = same_group_banks(b, last_wr_bank);
+        const uint64_t limit = static_cast<uint64_t>(same ? T_WTR_L : T_WTR_S);
+        check(now - last_wr_time >= limit, "tWTR gap");
+        if (same) {
+          ev.wtr_l = true;
+        } else {
+          ev.wtr_s = true;
+        }
+      }
+      if (last_rd_valid) {
+        const bool same = same_group_banks(b, last_rd_bank);
+        const uint64_t limit = static_cast<uint64_t>(same ? T_CCD_L : T_CCD_S);
+        check(now - last_rd_time >= limit, "tCCD RD gap");
+        if (same) {
+          ev.same_rd = true;
+        } else {
+          ev.diff_rd = true;
+        }
+      }
+      last_rd_valid = true;
+      last_rd_time = now;
+      last_rd_bank = b;
+      rd_valid[b] = true;
+      rd_time[b] = now;
+      break;
+    }
+    case CMD_WR: {
+      check(act_valid[b] && now - act_time[b] >= static_cast<uint64_t>(T_RCD),
+            "tRCD WR gap");
+      if (last_rd_valid) {
+        const bool same = same_group_banks(b, last_rd_bank);
+        const uint64_t limit = static_cast<uint64_t>(same ? T_RTW_L : T_RTW_S);
+        check(now - last_rd_time >= limit, "tRTW gap");
+        if (same) {
+          ev.rtw_l = true;
+        } else {
+          ev.rtw_s = true;
+        }
+      }
+      if (last_wr_valid) {
+        const bool same = same_group_banks(b, last_wr_bank);
+        const uint64_t limit = static_cast<uint64_t>(same ? T_CCD_L : T_CCD_S);
+        check(now - last_wr_time >= limit, "tCCD WR gap");
+        if (same) {
+          ev.same_wr = true;
+        } else {
+          ev.diff_wr = true;
+        }
+      }
+      last_wr_valid = true;
+      last_wr_time = now;
+      last_wr_bank = b;
+      wr_valid[b] = true;
+      wr_time[b] = now;
+      break;
+    }
+    case CMD_REF: {
+      for (int i = 0; i < NUM_BANKS; ++i) {
+        if (pre_valid[i]) {
+          check(now - pre_time[i] >= static_cast<uint64_t>(T_RPAB),
+                "tRPAB gap");
+          ev.rpab_ref = true;
+        }
+      }
+      break;
+    }
     default:
       break;
     }
@@ -568,7 +962,8 @@ void case_timing_rules() {
   // A write after the row-1 read covers RD->WR and data/check writes.
   uint64_t wr_base = h.checker().wr_count();
   h.submit_write(r1c0, va, all_bytes_mask(), 3);
-  h.wait_for_wr_count(wr_base + 2, "timing write did not issue data/check WR");
+  h.wait_for_wr_count(wr_base + WRITES_PER_BLOCK,
+                      "timing write did not issue data/check WR");
 
   // Switching rows after the write covers WR->PRE.
   r = h.read_sync(r0c0, 4);
@@ -577,7 +972,8 @@ void case_timing_rules() {
   // A write then a same-row read covers WR->RD.
   wr_base = h.checker().wr_count();
   h.submit_write(r0c0, vb, all_bytes_mask(), 5);
-  h.wait_for_wr_count(wr_base + 2, "timing second write did not issue");
+  h.wait_for_wr_count(wr_base + WRITES_PER_BLOCK,
+                      "timing second write did not issue");
   r = h.read_sync(make_addr(0, 0, 1), 6);
   check(block_eq(r.data, zero), "timing row-hit read was not zero");
 
@@ -588,7 +984,7 @@ void case_timing_rules() {
   for (int i = 0; i < 300 && h.checker().ref_count() == ref_base; ++i) {
     h.tick();
   }
-  check(h.checker().ref_count() == ref_base + 1,
+  check(h.checker().ref_count() >= ref_base + 1,
         "timing refresh did not issue REF");
   check(h.checker().pre_count() > pre_base,
         "timing refresh did not precharge the open bank");
@@ -787,7 +1183,8 @@ void case_write_buffer_drain() {
     h.submit_read(make_addr(0, 0, 7), 9);
 
     h.collect(rsp_base, 5);
-    h.wait_for_wr_count(wr_base + 6, "buffered writes did not drain");
+    h.wait_for_wr_count(wr_base + 3 * WRITES_PER_BLOCK,
+                        "buffered writes did not drain");
 
     const CmdSpan span = scan_cmd_span(h, cmd_base);
     check(span.first_wr >= 0 && span.last_rd >= 0
@@ -822,7 +1219,7 @@ void case_write_buffer_drain() {
     }
 
     h.collect(rsp_base, 4);
-    h.wait_for_wr_count(wr_base + 2 * WRITE_DRAIN_THRESHOLD,
+    h.wait_for_wr_count(wr_base + WRITE_DRAIN_THRESHOLD * WRITES_PER_BLOCK,
                         "threshold writes did not drain");
 
     const CmdSpan span = scan_cmd_span(h, cmd_base);
@@ -859,10 +1256,16 @@ void case_refresh_collision() {
   const uint64_t pre_base = h.checker().pre_count();
   const uint64_t act_base = h.checker().act_count();
   const size_t rsp_base = h.response_count();
+  const Block va_mid = pattern_block(0x84);
 
+  // Queue a read, a write to the same block, and a second read before the
+  // refresh pulse. The pending write must survive the refresh and the later
+  // read must observe it. A new request during refresh is backpressured by
+  // req_ready until pending clears.
   h.submit_read(a0, 5);
-  h.pulse_refresh();
+  h.submit_write(a0, va_mid, all_bytes_mask(), 0);
   h.submit_read(a1, 6);
+  h.pulse_refresh();
   const auto rsps = h.collect(rsp_base, 2);
 
   const auto* r5 = find_tag(rsps, 5);
@@ -871,20 +1274,70 @@ void case_refresh_collision() {
         "refresh collision lost bank 0 data");
   check(r6 != nullptr && block_eq(r6->data, vb),
         "refresh collision lost bank 1 data");
-  check(h.checker().ref_count() == ref_base + 1,
+  check(h.checker().ref_count() >= ref_base + 1,
         "refresh collision did not issue one REF");
   check(h.checker().pre_count() >= pre_base + 2,
         "refresh did not precharge both open banks");
   check(h.checker().act_count() >= act_base + 1,
         "pending access did not reopen its bank after refresh");
+  check(h.saw_refresh_pending() && h.saw_refresh_active(),
+        "refresh status outputs did not report pending and active");
 
+  r = h.read_sync(a0, 7);
+  check(block_eq(r.data, va_mid),
+        "queued write after refresh was lost or reordered");
   const Block va2 = pattern_block(0x83);
-  h.submit_write(a0, va2, all_bytes_mask(), 7);
-  r = h.read_sync(a0, 8);
+  h.submit_write(a0, va2, all_bytes_mask(), 8);
+  r = h.read_sync(a0, 9);
   check(block_eq(r.data, va2), "access after refresh failed");
   check(h.model().wr_stall_cycles() > 0,
         "refresh collision did not see write backpressure");
   std::printf("refresh collision: ok (cycle %llu)\n",
+              static_cast<unsigned long long>(r.cycle));
+}
+
+void case_refresh_timer() {
+  if (!REFRESH_ENABLE) {
+    std::printf("refresh timer: skipped (disabled)\n");
+    return;
+  }
+
+  Harness h;
+  h.startup();
+  const uint64_t ref_base = h.checker().ref_count();
+  const uint64_t init_ref = last_ref_cycle(h);
+  check(init_ref > 0, "init refresh missing before timer test");
+
+  const uint64_t first_limit = T_REFI + 2000;
+  for (uint64_t i = 0; i < first_limit && h.checker().ref_count() == ref_base; ++i) {
+    h.tick();
+  }
+  check(h.checker().ref_count() == ref_base + 1,
+        "refresh timer did not issue the first timed REF");
+  const uint64_t first_ref = last_ref_cycle(h);
+  const uint64_t first_delta = first_ref - init_ref;
+  check(first_delta + 4 >= static_cast<uint64_t>(T_REFI)
+        && first_delta <= static_cast<uint64_t>(T_REFI) + 4,
+        "refresh timer first interval is not T_REFI");
+
+  for (uint64_t i = 0; i < first_limit && h.checker().ref_count() == ref_base + 1; ++i) {
+    h.tick();
+  }
+  check(h.checker().ref_count() == ref_base + 2,
+        "refresh timer did not issue the second timed REF");
+  const uint64_t second_ref = last_ref_cycle(h);
+  const uint64_t second_delta = second_ref - first_ref;
+  check(second_delta + 4 >= static_cast<uint64_t>(T_REFI)
+        && second_delta <= static_cast<uint64_t>(T_REFI) + 4,
+        "refresh timer second interval is not T_REFI");
+
+  const uint32_t a = make_addr(1, 2, 0);
+  const Block v = pattern_block(0x8a);
+  h.submit_write(a, v, all_bytes_mask(), 1);
+  const auto r = h.read_sync(a, 2);
+  check(block_eq(r.data, v), "access after timed refresh failed");
+  std::printf("refresh timer: ok (interval %llu cycles, cycle %llu)\n",
+              static_cast<unsigned long long>(second_delta),
               static_cast<unsigned long long>(r.cycle));
 }
 
@@ -916,12 +1369,14 @@ void case_write_backpressure() {
         "checker saw a write while wr_ready was low");
 
   h.model().set_wr_backpressure(false);
-  for (int i = 0; i < 400 && h.model().wr_accept_count() < wr_before + 2; ++i) {
+  for (int i = 0; i < 400
+                  && h.model().wr_accept_count() < wr_before + WRITES_PER_BLOCK;
+       ++i) {
     h.tick();
   }
-  check(h.model().wr_accept_count() == wr_before + 2,
+  check(h.model().wr_accept_count() == wr_before + WRITES_PER_BLOCK,
         "stalled write data/check commands did not complete after wr_ready");
-  check(h.checker().wr_count() == chk_wr_before + 2,
+  check(h.checker().wr_count() == chk_wr_before + WRITES_PER_BLOCK,
         "stalled write was accepted more than once");
 
   auto r = h.read_sync(a0, 2);
@@ -933,6 +1388,10 @@ void case_write_backpressure() {
 }
 
 void case_ecc_single_bit_correct() {
+  if (!ECC_ENABLE) {
+    std::printf("ECC single-bit correct: skipped (ECC off)\n");
+    return;
+  }
   Harness h;
   h.startup();
 
@@ -971,6 +1430,10 @@ void case_ecc_single_bit_correct() {
 }
 
 void case_ecc_double_bit_detect() {
+  if (!ECC_ENABLE) {
+    std::printf("ECC double-bit detect: skipped (ECC off)\n");
+    return;
+  }
   Harness h;
   h.startup();
 
@@ -1027,17 +1490,23 @@ void case_partial_write_rmw() {
   const Block check_before = h.model().check_block(1, 4);
 
   h.submit_write(a, v1, be, 3);
-  h.wait_for_wr_count(wr_before + 2, "partial write did not issue data/check WR");
-  check(h.checker().rd_count() == rd_before + 2,
+  h.wait_for_wr_count(wr_before + WRITES_PER_BLOCK,
+                      "partial write did not issue data/check WR");
+  check(h.checker().rd_count() == rd_before + READS_PER_BLOCK,
         "partial write did not read data and check blocks");
-  check(h.checker().wr_count() == wr_before + 2,
+  check(h.checker().wr_count() == wr_before + WRITES_PER_BLOCK,
         "partial write did not write data and check blocks");
-  check(h.model().wr_accept_count() == accept_before + 2,
+  check(h.model().wr_accept_count() == accept_before + WRITES_PER_BLOCK,
         "partial write did not write both data and check blocks");
 
   const Block check_after = h.model().check_block(1, 4);
-  check(!block_eq(check_before, check_after),
-        "partial write did not update the inline check bytes");
+  if (ECC_ENABLE) {
+    check(!block_eq(check_before, check_after),
+          "partial write did not update the inline check bytes");
+  } else {
+    check(block_eq(check_before, check_after),
+          "ECC off partial write changed check bytes");
+  }
   r = h.read_sync(a, 4);
   check(block_eq(r.data, expected) && !r.corrected && !r.uncorrected,
         "partial write read-modify-write result mismatch");
@@ -1046,6 +1515,10 @@ void case_partial_write_rmw() {
 }
 
 void case_partial_write_rmw_ecc() {
+  if (!ECC_ENABLE) {
+    std::printf("partial write RMW with ECC correction: skipped (ECC off)\n");
+    return;
+  }
   Harness h;
   h.startup();
 
@@ -1098,6 +1571,387 @@ void case_partial_write_rmw_ecc() {
               static_cast<unsigned long long>(r.cycle));
 }
 
+Block flip_block_bits(Block b, int word, int lane) {
+  if (lane >= 0 && lane < 64) {
+    const int bit = word * 64 + lane;
+    b[bit / 8] ^= static_cast<uint8_t>(1u << (bit % 8));
+  }
+  return b;
+}
+
+void case_bank_group_timing() {
+  Harness h;
+  h.startup();
+
+  const int diff_bank = (BANK_GROUPS > 1) ? (1 << BANKS_PER_GROUP_BITS) : 0;
+  const int bank_list[5] = {0, 1, 2, 3, diff_bank};
+  bool used[NUM_BANKS] = {};
+  for (int i = 0; i < 5; ++i) {
+    const int b = bank_list[i];
+    if (b < 0 || b >= NUM_BANKS || used[b]) {
+      continue;
+    }
+    used[b] = true;
+    const uint32_t a = make_addr(b, 0, 0);
+    const Block v = pattern_block(static_cast<uint8_t>(0x90 + b));
+    h.submit_write(a, v, all_bytes_mask(), 1);
+    const auto r = h.read_sync(a, 2);
+    check(block_eq(r.data, v), "bank-group warm access failed");
+  }
+
+  // Reopen the same bank on a different row: ACT -> PRE -> ACT checks tRAS,
+  // tRP, tRC and tWR/tRTP together.
+  const uint32_t b0r1 = make_addr(0, 1, 0);
+  const Block row1 = pattern_block(0x9a);
+  h.submit_write(b0r1, row1, all_bytes_mask(), 3);
+  auto r = h.read_sync(b0r1, 4);
+  check(block_eq(r.data, row1), "bank-group row conflict write failed");
+  r = h.read_sync(make_addr(0, 0, 0), 5);
+  check(block_eq(r.data, pattern_block(0x90)),
+        "bank-group reopen read failed");
+
+  // Explicit WR -> RD turnaround to different and same bank groups.
+  const int other = (diff_bank != 0) ? diff_bank : 1;
+  uint64_t wr_base = h.checker().wr_count();
+  h.submit_write(make_addr(0, 0, 2), pattern_block(0x9b),
+                 all_bytes_mask(), 0);
+  h.wait_for_wr_count(wr_base + WRITES_PER_BLOCK,
+                      "bank-group WTR diff write did not issue");
+  r = h.read_sync(make_addr(other, 0, 0), 6);
+  check(block_eq(r.data, pattern_block(static_cast<uint8_t>(0x90 + other))),
+        "bank-group WTR diff read failed");
+
+  wr_base = h.checker().wr_count();
+  h.submit_write(make_addr(0, 0, 3), pattern_block(0x9c),
+                 all_bytes_mask(), 0);
+  h.wait_for_wr_count(wr_base + WRITES_PER_BLOCK,
+                      "bank-group WTR same write did not issue");
+  r = h.read_sync(make_addr(1, 0, 0), 7);
+  check(block_eq(r.data, pattern_block(0x91)),
+        "bank-group WTR same read failed");
+
+  // Explicit RD -> WR turnaround to different and same bank groups.
+  r = h.read_sync(make_addr(0, 0, 0), 8);
+  check(block_eq(r.data, pattern_block(0x90)), "bank-group RTW setup read failed");
+  wr_base = h.checker().wr_count();
+  h.submit_write(make_addr(other, 0, 2), pattern_block(0x9d),
+                 all_bytes_mask(), 0);
+  h.wait_for_wr_count(wr_base + WRITES_PER_BLOCK,
+                      "bank-group RTW diff write did not issue");
+
+  r = h.read_sync(make_addr(0, 0, 0), 9);
+  check(block_eq(r.data, pattern_block(0x90)), "bank-group RTW setup read 2 failed");
+  wr_base = h.checker().wr_count();
+  h.submit_write(make_addr(1, 0, 2), pattern_block(0x9e),
+                 all_bytes_mask(), 0);
+  h.wait_for_wr_count(wr_base + WRITES_PER_BLOCK,
+                      "bank-group RTW same write did not issue");
+
+  // Refresh with open rows checks all-bank precharge T_RPAB before REF.
+  const uint64_t ref_base = h.checker().ref_count();
+  h.pulse_refresh();
+  for (int i = 0; i < 1500 && h.checker().ref_count() == ref_base; ++i) {
+    h.tick();
+  }
+  check(h.checker().ref_count() > ref_base,
+        "bank-group refresh did not issue REF");
+
+  GroupTimingEvents ev;
+  scan_group_timing_events(h, ev);
+  check(ev.same_rd && ev.same_wr,
+        "bank-group timing did not exercise same-group column timing");
+  if (BANK_GROUPS > 1) {
+    check(ev.diff_rd && ev.diff_wr,
+          "bank-group timing did not exercise different-group column timing");
+    check(ev.wtr_s && ev.rtw_s,
+          "bank-group timing did not exercise short turnaround");
+  }
+  check(ev.wtr_l && ev.rtw_l,
+        "bank-group timing did not exercise long turnaround");
+  check(ev.faw5, "bank-group timing did not exercise four-activation window");
+  check(ev.rc_reopen, "bank-group timing did not exercise tRC reopen");
+  check(ev.rpab_ref, "bank-group timing did not exercise T_RPAB refresh");
+  check_timing_rules(h);
+  std::printf("bank-group timing: ok (cycle %llu)\n",
+              static_cast<unsigned long long>(h.checker().commands().back().cycle));
+}
+
+void case_ecc_injection_reporting() {
+  if (!ECC_ENABLE) {
+    std::printf("ECC injection/reporting: skipped (ECC off)\n");
+    return;
+  }
+  Harness h;
+  h.startup();
+
+  const uint32_t a = make_addr(0, 0, 0);
+  const Block v = pattern_block(0xd1);
+  h.submit_write(a, v, all_bytes_mask(), 1);
+  auto r = h.read_sync(a, 2);
+  check(block_eq(r.data, v) && !r.corrected && !r.uncorrected,
+        "ECC injection clean read failed");
+  check(h.sim_ecc_corrected_count() == 0
+        && h.sim_ecc_uncorrected_count() == 0,
+        "clean read incremented ECC counters");
+  check(!h.sim_ecc_fault_sticky() && !h.sim_ecc_fault_uncorrected()
+        && h.sim_ecc_last_syndrome() == 0,
+        "clean read set ECC fault status");
+
+  // Single-bit data injection on word 3, lane 17.
+  h.set_ecc_inject(true, 3, 17, false);
+  r = h.read_sync(a, 3);
+  h.set_ecc_inject(false, 0, 0, false);
+  check(block_eq(r.data, v) && r.corrected && !r.uncorrected,
+        "injected single data error was not corrected");
+  check(h.sim_ecc_corrected_count() == 1
+        && h.sim_ecc_uncorrected_count() == 0,
+        "single data error counter wrong");
+  check(h.sim_ecc_fault_sticky() && !h.sim_ecc_fault_uncorrected()
+        && h.sim_ecc_last_syndrome() != 0,
+        "single data error sticky status wrong");
+
+  // A clean response must not increment counters.
+  r = h.read_sync(a, 4);
+  check(block_eq(r.data, v) && !r.corrected && !r.uncorrected,
+        "clean read after correction failed");
+  check(h.sim_ecc_corrected_count() == 1
+        && h.sim_ecc_uncorrected_count() == 0,
+        "clean read incremented ECC counter");
+
+  h.pulse_ecc_clear();
+  check(!h.sim_ecc_fault_sticky() && !h.sim_ecc_fault_uncorrected()
+        && h.sim_ecc_last_syndrome() == 0,
+        "ECC fault clear did not clear sticky status");
+  check(h.sim_ecc_corrected_count() == 1
+        && h.sim_ecc_uncorrected_count() == 0,
+        "ECC fault clear changed counters");
+
+  // Single-bit check-bit injection on word 2, check lane 5 (lane 69).
+  h.set_ecc_inject(true, 2, 64 + 5, false);
+  r = h.read_sync(a, 5);
+  h.set_ecc_inject(false, 0, 0, false);
+  check(block_eq(r.data, v) && r.corrected && !r.uncorrected,
+        "injected single check error was not corrected");
+  check(h.sim_ecc_corrected_count() == 2
+        && h.sim_ecc_uncorrected_count() == 0,
+        "single check error counter wrong");
+
+  // Double-bit data injection on word 5, lanes 10 and 11.
+  h.pulse_ecc_clear();
+  h.set_ecc_inject(true, 5, 10, true);
+  r = h.read_sync(a, 6);
+  h.set_ecc_inject(false, 0, 0, false);
+  Block raw = flip_block_bits(v, 5, 10);
+  raw = flip_block_bits(raw, 5, 11);
+  check(!r.corrected && r.uncorrected,
+        "injected double data error was not reported uncorrected");
+  check(block_eq(r.data, raw),
+        "injected double data error silently changed data");
+  check(h.sim_ecc_corrected_count() == 2
+        && h.sim_ecc_uncorrected_count() == 1,
+        "double data error counter wrong");
+  check(h.sim_ecc_fault_sticky() && h.sim_ecc_fault_uncorrected()
+        && h.sim_ecc_last_syndrome() != 0,
+        "double data error sticky status wrong");
+
+  // Double-bit check injection on word 4, check lanes 6 and 7 (70 and 71).
+  h.set_ecc_inject(true, 4, 64 + 6, true);
+  r = h.read_sync(a, 7);
+  h.set_ecc_inject(false, 0, 0, false);
+  check(!r.corrected && r.uncorrected,
+        "injected double check error was not reported uncorrected");
+  check(h.sim_ecc_uncorrected_count() == 2,
+        "double check error counter wrong");
+  check(block_eq(r.data, v), "double check error corrupted returned data");
+  h.pulse_ecc_clear();
+  check(!h.sim_ecc_fault_sticky() && !h.sim_ecc_fault_uncorrected()
+        && h.sim_ecc_last_syndrome() == 0,
+        "second ECC fault clear failed");
+  std::printf("ECC injection/reporting: ok (cycle %llu)\n",
+              static_cast<unsigned long long>(r.cycle));
+}
+
+void case_rmw_abort_uncorrectable() {
+  if (!ECC_ENABLE) {
+    std::printf("RMW abort on uncorrectable: skipped (ECC off)\n");
+    return;
+  }
+  Harness h;
+  h.startup();
+
+  const uint32_t a = make_addr(1, 4, 2);
+  const Block v0 = pattern_block(0xe1);
+  h.submit_write(a, v0, all_bytes_mask(), 1);
+  auto r = h.read_sync(a, 2);
+  check(block_eq(r.data, v0), "RMW abort setup failed");
+
+  h.model().corrupt(1, 4, 2, 3, 6);
+  h.model().corrupt(1, 4, 2, 3, 15);
+  const Block raw = h.model().data_block(1, 4, 2);
+  check(!block_eq(raw, v0), "RMW abort corruption did not change data");
+
+  const uint64_t rd_base = h.checker().rd_count();
+  const uint64_t wr_base = h.checker().wr_count();
+  const uint64_t uncorr_base = h.sim_ecc_uncorrected_count();
+  const Block v1 = pattern_block(0xe2);
+  h.submit_write(a, v1, uint64_t(1) << 10, 3);
+  for (int i = 0; i < 2000 && h.checker().rd_count() < rd_base + 2; ++i) {
+    h.tick();
+  }
+  for (int i = 0; i < 20; ++i) {
+    h.tick();
+  }
+  check(h.checker().rd_count() == rd_base + 2,
+        "uncorrectable RMW did not read data and check blocks");
+  check(h.checker().wr_count() == wr_base,
+        "uncorrectable RMW wrote data back");
+  check(block_eq(h.model().data_block(1, 4, 2), raw),
+        "uncorrectable RMW changed the stored block");
+  check(h.sim_ecc_uncorrected_count() == uncorr_base + 1,
+        "uncorrectable RMW counter wrong");
+  check(h.sim_ecc_fault_sticky() && h.sim_ecc_fault_uncorrected()
+        && h.sim_ecc_last_syndrome() != 0,
+        "uncorrectable RMW sticky status wrong");
+
+  h.pulse_ecc_clear();
+  const uint64_t wr_fix = h.checker().wr_count();
+  h.submit_write(a, v0, all_bytes_mask(), 4);
+  h.wait_for_wr_count(wr_fix + WRITES_PER_BLOCK,
+                      "RMW abort recovery full write failed");
+  r = h.read_sync(a, 5);
+  check(block_eq(r.data, v0) && !r.corrected && !r.uncorrected,
+        "RMW abort recovery read failed");
+  check(h.sim_ecc_uncorrected_count() == uncorr_base + 1,
+        "RMW abort recovery changed the uncorrected counter");
+  check(!h.sim_ecc_fault_sticky(),
+        "RMW abort recovery clean read set sticky status");
+  std::printf("RMW abort on uncorrectable: ok (cycle %llu)\n",
+              static_cast<unsigned long long>(r.cycle));
+}
+
+void case_ecc_under_traffic() {
+  if (!ECC_ENABLE) {
+    std::printf("ECC under traffic: skipped (ECC off)\n");
+    return;
+  }
+  Harness h;
+  h.startup();
+
+  const uint32_t a0 = make_addr(0, 0, 0);
+  const uint32_t a1 = make_addr((BANK_GROUPS > 1) ? 4 : 1, 0, 0);
+  const Block v0 = pattern_block(0xf1);
+  const Block v1 = pattern_block(0xf2);
+  h.submit_write(a0, v0, all_bytes_mask(), 1);
+  h.submit_write(a1, v1, all_bytes_mask(), 2);
+  auto r = h.read_sync(a0, 3);
+  check(block_eq(r.data, v0), "ECC traffic setup read 0 failed");
+  r = h.read_sync(a1, 4);
+  check(block_eq(r.data, v1), "ECC traffic setup read 1 failed");
+
+  const uint64_t corr_base = h.sim_ecc_corrected_count();
+  const uint64_t uncorr_base = h.sim_ecc_uncorrected_count();
+  const uint64_t ref_base = h.checker().ref_count();
+  const size_t rsp_base = h.response_count();
+  h.set_ecc_inject(true, 2, 9, false);
+  h.submit_read(a0, 5);
+  h.pulse_refresh();
+  const auto rsps = h.collect(rsp_base, 1);
+  h.set_ecc_inject(false, 0, 0, false);
+  for (int i = 0; i < 1500 && h.checker().ref_count() == ref_base; ++i) {
+    h.tick();
+  }
+  check(rsps[0].tag == 5 && block_eq(rsps[0].data, v0)
+        && rsps[0].corrected && !rsps[0].uncorrected,
+        "ECC read during refresh was not corrected");
+  check(h.checker().ref_count() >= ref_base + 1,
+        "ECC under traffic did not issue refresh");
+  check(h.sim_ecc_corrected_count() == corr_base + 1
+        && h.sim_ecc_uncorrected_count() == uncorr_base,
+        "ECC under traffic counter wrong");
+  check(h.sim_ecc_fault_sticky(), "ECC under traffic sticky status unset");
+
+  const Block v1b = pattern_block(0xf3);
+  const uint64_t wr_base = h.checker().wr_count();
+  h.submit_write(a1, v1b, all_bytes_mask(), 6);
+  h.wait_for_wr_count(wr_base + WRITES_PER_BLOCK,
+                      "ECC traffic write did not issue");
+  r = h.read_sync(a1, 7);
+  check(block_eq(r.data, v1b) && !r.corrected && !r.uncorrected,
+        "ECC traffic clean read after write failed");
+  check(h.sim_ecc_corrected_count() == corr_base + 1
+        && h.sim_ecc_uncorrected_count() == uncorr_base,
+        "ECC traffic clean read incremented counter");
+  std::printf("ECC under traffic: ok (cycle %llu)\n",
+              static_cast<unsigned long long>(r.cycle));
+}
+
+void case_ecc_mode_off() {
+  if (ECC_ENABLE) {
+    std::printf("ECC mode off: skipped (ECC enabled)\n");
+    return;
+  }
+  Harness h;
+  h.startup();
+
+  const uint32_t a = make_addr(0, 0, 0);
+  const Block v0 = pattern_block(0xa1);
+  uint64_t wr_base = h.checker().wr_count();
+  uint64_t rd_base = h.checker().rd_count();
+  h.submit_write(a, v0, all_bytes_mask(), 1);
+  h.wait_for_wr_count(wr_base + 1, "ECC off write did not issue");
+  check(h.checker().wr_count() == wr_base + 1,
+        "ECC off wrote check bytes");
+  check(block_eq(h.model().check_block(0, 0), Block{}),
+        "ECC off generated check bytes");
+  auto r = h.read_sync(a, 2);
+  check(block_eq(r.data, v0) && !r.corrected && !r.uncorrected,
+        "ECC off clean read failed");
+  check(h.checker().rd_count() == rd_base + 1,
+        "ECC off read issued a check-column read");
+  check(h.sim_ecc_corrected_count() == 0
+        && h.sim_ecc_uncorrected_count() == 0
+        && !h.sim_ecc_fault_sticky(),
+        "ECC off clean read reported ECC status");
+
+  h.set_ecc_inject(true, 3, 17, false);
+  r = h.read_sync(a, 3);
+  h.set_ecc_inject(false, 0, 0, false);
+  check(!r.corrected && !r.uncorrected,
+        "ECC off reported a correction flag");
+  check(block_eq(r.data, flip_block_bits(v0, 3, 17)),
+        "ECC off did not return raw injected data");
+  check(h.sim_ecc_corrected_count() == 0
+        && h.sim_ecc_uncorrected_count() == 0
+        && !h.sim_ecc_fault_sticky(),
+        "ECC off reported ECC status for injected error");
+  check(block_eq(h.model().check_block(0, 0), Block{}),
+        "ECC off read changed check bytes");
+
+  const Block v1 = pattern_block(0xa2);
+  const uint64_t be = (uint64_t(1) << 0) | (uint64_t(1) << 10);
+  Block expected = v0;
+  for (int i = 0; i < BLOCK_BYTES; ++i) {
+    if ((be >> i) & 1ULL) {
+      expected[i] = v1[i];
+    }
+  }
+  wr_base = h.checker().wr_count();
+  rd_base = h.checker().rd_count();
+  h.submit_write(a, v1, be, 4);
+  h.wait_for_wr_count(wr_base + 1, "ECC off RMW write did not issue");
+  check(h.checker().rd_count() == rd_base + 1,
+        "ECC off RMW did not issue exactly one read");
+  check(h.checker().wr_count() == wr_base + 1,
+        "ECC off RMW did not issue exactly one write");
+  check(block_eq(h.model().check_block(0, 0), Block{}),
+        "ECC off RMW changed check bytes");
+  r = h.read_sync(a, 5);
+  check(block_eq(r.data, expected) && !r.corrected && !r.uncorrected,
+        "ECC off partial write result mismatch");
+  std::printf("ECC mode off: ok (cycle %llu)\n",
+              static_cast<unsigned long long>(r.cycle));
+}
+
 void case_invalid_column_reject() {
   Harness h;
   h.startup();
@@ -1138,11 +1992,17 @@ const CaseEntry kCases[] = {
     {"bank_conflict", case_bank_conflict},
     {"write_after_read_same_row", case_write_after_read_same_row},
     {"timing_rules", case_timing_rules},
+    {"bank_group_timing", case_bank_group_timing},
     {"write_buffer_drain", case_write_buffer_drain},
     {"write_backpressure", case_write_backpressure},
     {"refresh_collision", case_refresh_collision},
+    {"refresh_timer", case_refresh_timer},
     {"ecc_single_bit_correct", case_ecc_single_bit_correct},
     {"ecc_double_bit_detect", case_ecc_double_bit_detect},
+    {"ecc_injection_reporting", case_ecc_injection_reporting},
+    {"rmw_abort_uncorrectable", case_rmw_abort_uncorrectable},
+    {"ecc_under_traffic", case_ecc_under_traffic},
+    {"ecc_mode_off", case_ecc_mode_off},
     {"partial_write_rmw", case_partial_write_rmw},
     {"partial_write_rmw_ecc", case_partial_write_rmw_ecc},
     {"invalid_column_reject", case_invalid_column_reject},
@@ -1211,6 +2071,39 @@ Fault parse_fault(const std::string& name) {
   if (name == "bad_check_lane") {
     return Fault::BAD_CHECK_LANE;
   }
+  if (name == "short_trc") {
+    return Fault::SHORT_TRC;
+  }
+  if (name == "short_tfaw") {
+    return Fault::SHORT_TFAW;
+  }
+  if (name == "short_tccd_s") {
+    return Fault::SHORT_TCCD_S;
+  }
+  if (name == "short_tccd_l") {
+    return Fault::SHORT_TCCD_L;
+  }
+  if (name == "short_trrd_s") {
+    return Fault::SHORT_TRRD_S;
+  }
+  if (name == "short_trrd_l") {
+    return Fault::SHORT_TRRD_L;
+  }
+  if (name == "short_trtp") {
+    return Fault::SHORT_TRTP;
+  }
+  if (name == "short_refi") {
+    return Fault::SHORT_REFI;
+  }
+  if (name == "ecc_flag_missing") {
+    return Fault::ECC_FLAG_MISSING;
+  }
+  if (name == "ecc_counter_missing") {
+    return Fault::ECC_COUNTER_MISSING;
+  }
+  if (name == "rmw_abort_write") {
+    return Fault::RMW_ABORT_WRITE;
+  }
   std::fprintf(stderr, "FAILED: unknown fault '%s'\n", name.c_str());
   std::abort();
 }
@@ -1250,6 +2143,16 @@ void add_rule(uint32_t& mask, const std::string& name) {
     mask |= RULE_CHECK_COL;
   } else if (name == "check_lane") {
     mask |= RULE_CHECK_LANE;
+  } else if (name == "trc") {
+    mask |= RULE_TRC;
+  } else if (name == "tfaw") {
+    mask |= RULE_FAW;
+  } else if (name == "tccd") {
+    mask |= RULE_TCCD;
+  } else if (name == "trrd") {
+    mask |= RULE_TRRD;
+  } else if (name == "trtp") {
+    mask |= RULE_TRTP;
   } else {
     std::fprintf(stderr, "FAILED: unknown checker rule '%s'\n", name.c_str());
     std::abort();
@@ -1312,7 +2215,7 @@ struct Mutation {
 // fault is run again with that rule weakened. The affected case must fail in
 // every run.
 void run_mutation_tests(const std::string& exe) {
-  const std::vector<Mutation> mutations = {
+  std::vector<Mutation> mutations = {
       {"drop-init-ref", "drop_init_ref", "init_ref",
        {"init_training"}},
       {"hide-pre", "hide_pre", "row_state,ref_closed",
@@ -1347,7 +2250,36 @@ void run_mutation_tests(const std::string& exe) {
        {"partial_write_rmw"}},
       {"bad-check-lane", "bad_check_lane", "check_lane",
        {"partial_write_rmw"}},
+      {"short-trc", "short_trc", "trc",
+       {"bank_group_timing"}},
+      {"short-tfaw", "short_tfaw", "tfaw",
+       {"bank_group_timing"}},
+      {"short-tccd-l", "short_tccd_l", "tccd",
+       {"bank_group_timing"}},
+      {"short-trrd-l", "short_trrd_l", "trrd",
+       {"bank_group_timing"}},
+      {"short-trtp", "short_trtp", "trtp",
+       {"bank_group_timing"}},
   };
+  if (BANK_GROUPS > 1) {
+    mutations.push_back({"short-tccd-s", "short_tccd_s", "tccd",
+                         {"bank_group_timing"}});
+    mutations.push_back({"short-trrd-s", "short_trrd_s", "trrd",
+                         {"bank_group_timing"}});
+  }
+  if (REFRESH_ENABLE) {
+    mutations.push_back({"short-refi", "short_refi", "",
+                         {"refresh_timer"}});
+  }
+  if (ECC_ENABLE) {
+    mutations.push_back({"ecc-flag-missing", "ecc_flag_missing", "",
+                         {"ecc_injection_reporting", "ecc_under_traffic"}});
+    mutations.push_back({"ecc-counter-missing", "ecc_counter_missing", "",
+                         {"ecc_injection_reporting", "rmw_abort_uncorrectable",
+                          "ecc_under_traffic"}});
+    mutations.push_back({"rmw-abort-write", "rmw_abort_write", "",
+                         {"rmw_abort_uncorrectable"}});
+  }
 
   for (const auto& m : mutations) {
     for (const char* c : m.cases) {

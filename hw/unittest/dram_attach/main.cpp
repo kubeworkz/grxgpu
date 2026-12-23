@@ -287,6 +287,11 @@ struct TickResult {
   bool enabled = false;
   bool req_ready[2] = {};
   bool rsp_valid[2] = {};
+  bool refresh_pending = false;
+  bool refresh_active = false;
+  bool ecc_fault_sticky = false;
+  bool ecc_fault_uncorrected = false;
+  uint8_t ecc_last_syndrome = 0;
 };
 
 struct ExtReq {
@@ -333,6 +338,14 @@ public:
   uint32_t geom_addr_width() { return sim_->geom_addr_width; }
   uint32_t geom_window_base() { return sim_->geom_window_base; }
   uint32_t geom_window_size() { return sim_->geom_window_size; }
+  uint32_t ecc_corrected_count() { return sim_->ecc_corrected_count; }
+  uint32_t ecc_uncorrected_count() { return sim_->ecc_uncorrected_count; }
+  bool ecc_fault_sticky() { return sim_->ecc_fault_sticky != 0; }
+  bool ecc_fault_uncorrected() { return sim_->ecc_fault_uncorrected != 0; }
+  uint8_t ecc_last_syndrome() { return sim_->ecc_last_syndrome; }
+  bool saw_refresh_pending() const { return saw_refresh_pending_; }
+  bool saw_refresh_active() const { return saw_refresh_active_; }
+  bool sim_refresh_pending() { return sim_->refresh_pending != 0; }
 
   TickResult tick() {
     apply_model_inputs();
@@ -345,6 +358,13 @@ public:
     r.req_ready[1] = (sim_->p1_req_ready != 0);
     r.rsp_valid[0] = (sim_->p0_rsp_valid != 0);
     r.rsp_valid[1] = (sim_->p1_rsp_valid != 0);
+    r.refresh_pending = (sim_->refresh_pending != 0);
+    r.refresh_active = (sim_->refresh_active != 0);
+    r.ecc_fault_sticky = (sim_->ecc_fault_sticky != 0);
+    r.ecc_fault_uncorrected = (sim_->ecc_fault_uncorrected != 0);
+    r.ecc_last_syndrome = sim_->ecc_last_syndrome;
+    saw_refresh_pending_ |= r.refresh_pending;
+    saw_refresh_active_ |= r.refresh_active;
 
     PhySample phy;
     phy.train_req = (sim_->phy_train_req != 0);
@@ -491,6 +511,25 @@ public:
 
   bool ext_rsp_pending(int port) const { return drive_ext_rsp_valid_[port]; }
 
+  void pulse_refresh() {
+    sim_->refresh_req = 1;
+    tick();
+    sim_->refresh_req = 0;
+  }
+
+  void set_ecc_inject(bool valid, int word, int lane, bool is_double) {
+    sim_->ecc_inject_valid = valid ? 1 : 0;
+    sim_->ecc_inject_word = static_cast<uint8_t>(word & 7);
+    sim_->ecc_inject_lane = static_cast<uint8_t>(lane & 0x7f);
+    sim_->ecc_inject_double = is_double ? 1 : 0;
+  }
+
+  void pulse_ecc_clear() {
+    sim_->ecc_fault_clear = 1;
+    tick();
+    sim_->ecc_fault_clear = 0;
+  }
+
 private:
   void drive_defaults() {
     for (int p = 0; p < 2; ++p) {
@@ -508,6 +547,11 @@ private:
       drive_ext_rsp_tag_[p] = 0;
     }
     sim_->refresh_req = 0;
+    sim_->ecc_inject_valid = 0;
+    sim_->ecc_inject_word = 0;
+    sim_->ecc_inject_lane = 0;
+    sim_->ecc_inject_double = 0;
+    sim_->ecc_fault_clear = 0;
   }
 
   void apply_model_inputs() {
@@ -569,6 +613,8 @@ private:
   bool drive_ext_rsp_valid_[2] = {};
   Block drive_ext_rsp_data_[2] = {};
   uint8_t drive_ext_rsp_tag_[2] = {};
+  bool saw_refresh_pending_ = false;
+  bool saw_refresh_active_ = false;
 };
 
 uint32_t bank_addr(uint32_t bank, uint32_t row, uint32_t col) {
@@ -961,6 +1007,82 @@ void case_address_boundaries() {
   std::printf("address boundaries: ok\n");
 }
 
+void case_refresh_and_ecc_wiring() {
+  Harness h;
+  h.startup();
+
+  const uint32_t a = bank_addr(0, 0, 0);
+  const Block v0 = pattern_block(0x57);
+  h.submit_write(0, a, v0, ALL_BE, 0);
+  MemRsp r = h.read_sync(0, a, 0x57, "attach ECC setup read failed");
+  check(block_eq(r.data, v0), "attach ECC setup data mismatch");
+  check(h.ecc_corrected_count() == 0 && h.ecc_uncorrected_count() == 0,
+        "attach clean read reported ECC errors");
+
+  // Pulse refresh through the attach port and check pending/active status and
+  // request backpressure while the controller services it.
+  const size_t cmd_base = h.model().commands().size();
+  h.pulse_refresh();
+  check(h.sim_refresh_pending() || h.saw_refresh_pending(),
+        "attach refresh_req did not reach the controller");
+  bool backpressured = false;
+  const Block v1 = pattern_block(0x58);
+  const uint32_t a1 = bank_addr(1, 0, 0);
+  h.present_request(0, true, a1, v1, ALL_BE, 0);
+  for (int i = 0; i < 1500; ++i) {
+    const TickResult tr = h.tick();
+    if (!tr.req_ready[0]) {
+      backpressured = true;
+    }
+    if (tr.req_ready[0]) {
+      break;
+    }
+  }
+  h.clear_request(0);
+  check(backpressured, "request during refresh was not backpressured");
+  bool saw_ref = false;
+  for (int i = 0; i < 1500; ++i) {
+    for (size_t j = cmd_base; j < h.model().commands().size(); ++j) {
+      if (h.model().commands()[j].type == CMD_REF) {
+        saw_ref = true;
+      }
+    }
+    if (saw_ref) {
+      break;
+    }
+    h.tick();
+  }
+  check(saw_ref, "attach refresh_req did not issue REF");
+  check(h.saw_refresh_pending() && h.saw_refresh_active(),
+        "attach refresh status did not report pending and active");
+
+  // ECC injection and status through the attach block.
+  h.set_ecc_inject(true, 3, 17, false);
+  r = h.read_sync(0, a, 0x59, "attach ECC single injection read failed");
+  h.set_ecc_inject(false, 0, 0, false);
+  check(block_eq(r.data, v0), "attach injected single error was not corrected");
+  check(h.ecc_corrected_count() == 1 && h.ecc_uncorrected_count() == 0,
+        "attach single error counters wrong");
+  check(h.ecc_fault_sticky() && !h.ecc_fault_uncorrected()
+        && h.ecc_last_syndrome() != 0,
+        "attach single error status wrong");
+
+  h.set_ecc_inject(true, 5, 10, true);
+  r = h.read_sync(0, a, 0x5a, "attach ECC double injection read failed");
+  h.set_ecc_inject(false, 0, 0, false);
+  check(h.ecc_uncorrected_count() == 1, "attach double error counter wrong");
+  check(h.ecc_fault_sticky() && h.ecc_fault_uncorrected()
+        && h.ecc_last_syndrome() != 0,
+        "attach double error status wrong");
+  h.pulse_ecc_clear();
+  check(!h.ecc_fault_sticky() && !h.ecc_fault_uncorrected()
+        && h.ecc_last_syndrome() == 0,
+        "attach ECC fault clear failed");
+
+  std::printf("refresh and ECC wiring: ok (cycle %llu)\n",
+              static_cast<unsigned long long>(r.cycle));
+}
+
 }  // namespace
 
 int main() {
@@ -970,6 +1092,7 @@ int main() {
   case_simultaneous_requests();
   case_bank_geometry();
   case_address_boundaries();
+  case_refresh_and_ecc_wiring();
   std::printf("PASSED!\n");
   return 0;
 }

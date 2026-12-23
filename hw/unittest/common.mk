@@ -68,7 +68,7 @@ all: $(DESTDIR)/$(PROJECT)
 # already produced. Verilating into obj_dir and letting make drive the model's
 # own makefile keeps those objects, so a re-run compiles only what is missing
 # and skips verilation while the model is newer than its inputs.
-MDIR := obj_dir
+MDIR ?= obj_dir
 VL_MK := V$(TOP).mk
 
 $(MDIR)/$(VL_MK): $(SRCS) $(RTL_SRCS)

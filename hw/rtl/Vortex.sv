@@ -68,7 +68,10 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
     input  wire [VX_MEM_DATA_WIDTH-1:0]      dram_phy_rd_data,
     output wire                             dram_enabled,
     output wire [31:0]                      dram_ecc_corrected_count,
-    output wire [31:0]                      dram_ecc_uncorrected_count
+    output wire [31:0]                      dram_ecc_uncorrected_count,
+    output wire                             dram_ecc_fault_sticky,
+    output wire                             dram_ecc_fault_uncorrected,
+    output wire [7:0]                       dram_ecc_last_syndrome
 `endif
 );
     // Check clustering configuration
@@ -190,16 +193,37 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
         .TAG_WIDTH (L3_MEM_TAG_WIDTH)
     ) ext_mem_bus_if[L3_MEM_PORTS]();
 
+    wire dram_timer_refresh_req;
+
+    VX_dram_refresh_timer #(
+        .ENABLE (VX_DRAM_REFRESH_TIMER_ENABLE),
+        .T_REFI (VX_DRAM_T_REFI)
+    ) dram_refresh_timer (
+        .clk         (clk),
+        .reset       (reset),
+        .ready       (dram_enabled),
+        .refresh_req (dram_timer_refresh_req)
+    );
+
     VX_dram_attach #(
         .NUM_PORTS (VX_MEM_PORTS),
         .DATA_SIZE (L3_SECTOR_SIZE),
-        .TAG_WIDTH (VX_MEM_TAG_WIDTH)
+        .TAG_WIDTH (VX_MEM_TAG_WIDTH),
+        .ECC_WIDTH (64),
+        .ECC_INJECT_ENABLE (0)
     ) dram_attach (
         .clk        (clk),
         .reset      (reset),
         .mem_if     (mem_bus_if),
         .ext_if     (ext_mem_bus_if),
-        .refresh_req(1'b0),
+        .refresh_req(dram_timer_refresh_req),
+        .refresh_pending(),
+        .refresh_active(),
+        .ecc_inject_valid(1'b0),
+        .ecc_inject_word(3'd0),
+        .ecc_inject_lane(7'd0),
+        .ecc_inject_double(1'b0),
+        .ecc_fault_clear(1'b0),
         .train_req  (dram_phy_train_req),
         .train_done (dram_phy_train_done),
         .cmd_valid  (dram_phy_cmd_valid),
@@ -217,7 +241,10 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
         .rd_data    (dram_phy_rd_data),
         .enabled    (dram_enabled),
         .ecc_corrected_count   (dram_ecc_corrected_count),
-        .ecc_uncorrected_count (dram_ecc_uncorrected_count)
+        .ecc_uncorrected_count (dram_ecc_uncorrected_count),
+        .ecc_fault_sticky      (dram_ecc_fault_sticky),
+        .ecc_fault_uncorrected (dram_ecc_fault_uncorrected),
+        .ecc_last_syndrome     (dram_ecc_last_syndrome)
     );
 `endif
 

@@ -70,9 +70,27 @@ run-t0:
 	$(MAKE) -C t0_dbg run
 
 # DRAM controller bench and its checker mutation test.
+LPDDR5_CONFIGS := -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5 \
+	-DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16 \
+	-DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400 \
+	-DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+
 run-dram:
 	$(MAKE) -C dram_ctrl run
 	$(MAKE) -C dram_ctrl run-mutation
+
+LPDDR5_ECC_OFF_CONFIGS := $(LPDDR5_CONFIGS) \
+	-DVX_CFG_PLATFORM_MEMORY_DRAM_ECC_MODE_OFF
+
+run-dram-lpddr5:
+	$(MAKE) -C dram_ctrl PROFILE=lpddr5 \
+		CONFIGS="$(LPDDR5_CONFIGS)" run
+	$(MAKE) -C dram_ctrl PROFILE=lpddr5 \
+		CONFIGS="$(LPDDR5_CONFIGS)" run-mutation
+
+run-dram-lpddr5-eccoff:
+	$(MAKE) -C dram_ctrl PROFILE=lpddr5_eccoff \
+		CONFIGS="$(LPDDR5_ECC_OFF_CONFIGS)" run
 
 run-dram-attach:
 	$(MAKE) -C dram_attach run

@@ -185,6 +185,98 @@ def _cpp_quote(s: str) -> str:
 
 
 # -----------------------------
+# DRAM timing profiles
+# -----------------------------
+
+# Effective command-to-command delays derived from the selected timing preset.
+# Emitted as derived macros; they are not TOML knobs and must stay aligned with
+# the model preset used by sim/common/dram_configs.h.
+DRAM_TIMING_DEFAULT = {
+  "T_RCD": 3,
+  "T_RAS": 6,
+  "T_RP": 2,
+  "T_RPAB": 2,
+  "T_RC": 1,
+  "T_RFC": 6,
+  "T_WR": 4,
+  "T_RTP": 1,
+  "T_CCD_S": 1,
+  "T_CCD_L": 1,
+  "T_WTR_S": 2,
+  "T_WTR_L": 2,
+  "T_RTW_S": 2,
+  "T_RTW_L": 2,
+  "T_RRD_S": 1,
+  "T_RRD_L": 1,
+  "T_FAW": 4,
+  "T_REFI": 0,
+}
+
+DRAM_TIMING_PROFILES = {
+  "LPDDR5_6400": {
+    "T_RCD": 15,
+    "T_RAS": 34,
+    "T_RP": 15,
+    "T_RPAB": 17,
+    "T_RC": 49,
+    "T_RFC": 224,
+    "T_WR": 40,
+    "T_RTP": 6,
+    "T_CCD_S": 2,
+    "T_CCD_L": 4,
+    "T_WTR_S": 16,
+    "T_WTR_L": 23,
+    "T_RTW_S": 12,
+    "T_RTW_L": 14,
+    "T_RRD_S": 4,
+    "T_RRD_L": 4,
+    "T_FAW": 16,
+    "T_REFI": 3124,
+  },
+}
+
+
+def _dram_timing_for(timing: Any) -> Dict[str, int]:
+  return DRAM_TIMING_PROFILES.get(str(timing), DRAM_TIMING_DEFAULT)
+
+
+def _emit_dram_timing_macros(lines: List[str], d: Dialect, timing: Any,
+                              refresh_profile: Any, ecc_mode: Any) -> None:
+  profile = _dram_timing_for(timing)
+  for name, value in profile.items():
+    lines.append(f"{d.define()} VX_DRAM_{name} {value}")
+  refresh_on = 1 if str(refresh_profile) == "ALL_BANK_TIMER" else 0
+  ecc_on = 1 if str(ecc_mode) == "SECDED" else 0
+  lines.append(f"{d.define()} VX_DRAM_REFRESH_TIMER_ENABLE {refresh_on}")
+  lines.append(f"{d.define()} VX_DRAM_ECC_ENABLE {ecc_on}")
+  lines.append("")
+
+
+def _emit_dram_timing_macros_unresolved(lines: List[str], d: Dialect) -> None:
+  for profile_name, profile in DRAM_TIMING_PROFILES.items():
+    lines.append(f"{d.ifdef()} VX_CFG_PLATFORM_MEMORY_DRAM_TIMING_{profile_name}")
+    for name, value in profile.items():
+      lines.append(f"{d.define()} VX_DRAM_{name} {value}")
+    lines.append(f"{d.else_()}")
+    for name, value in DRAM_TIMING_DEFAULT.items():
+      lines.append(f"{d.define()} VX_DRAM_{name} {value}")
+    lines.append(d.endif())
+    lines.append("")
+  lines.append(f"{d.ifdef()} VX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER")
+  lines.append(f"{d.define()} VX_DRAM_REFRESH_TIMER_ENABLE 1")
+  lines.append(f"{d.else_()}")
+  lines.append(f"{d.define()} VX_DRAM_REFRESH_TIMER_ENABLE 0")
+  lines.append(d.endif())
+  lines.append("")
+  lines.append(f"{d.ifdef()} VX_CFG_PLATFORM_MEMORY_DRAM_ECC_MODE_OFF")
+  lines.append(f"{d.define()} VX_DRAM_ECC_ENABLE 0")
+  lines.append(f"{d.else_()}")
+  lines.append(f"{d.define()} VX_DRAM_ECC_ENABLE 1")
+  lines.append(d.endif())
+  lines.append("")
+
+
+# -----------------------------
 # Hex metadata (TOML source scan)
 # -----------------------------
 
@@ -451,11 +543,18 @@ def _apply_overrides(defs: List[Define], enums: Dict[str, EnumSpec]) -> Tuple[Di
       continue
 
     if "_" in d.name and d.value is None:
-      base, suffix = d.name.rsplit("_", 1)
-      if base in enums:
-        set_enum(base, _scalar(suffix))
-        overrides[d.name] = True
-        explicit.add(d.name)
+      matched = False
+      for enum_name in sorted(enums.keys(), key=len, reverse=True):
+        prefix = enum_name + "_"
+        if d.name.startswith(prefix):
+          suffix = d.name[len(prefix):]
+          if suffix in enums[enum_name].values:
+            set_enum(enum_name, _scalar(suffix))
+            overrides[d.name] = True
+            explicit.add(d.name)
+            matched = True
+            break
+      if matched:
         continue
 
     if d.value is None:
@@ -1220,6 +1319,7 @@ def emit_unresolved_header(toml_defs: Dict[str, Any], layout: Layout, enums: Dic
     lines.extend(sec_lines)
 
   lines.append("")
+  _emit_dram_timing_macros_unresolved(lines, d)
   lines.append(f"{d.endif()}  // {guard}")
   return "\n".join(lines).rstrip() + "\n"
 
@@ -1445,6 +1545,14 @@ def emit_resolved_header(cfg: Dict[str, Any], layout: Layout, enums: Dict[str, E
     lines.extend(sec_lines)
 
   lines.append("")
+  if "VX_CFG_PLATFORM_MEMORY_DRAM_TIMING" in cfg:
+    lines.append("// --- derived DRAM timing ---")
+    _emit_dram_timing_macros(
+      lines, d,
+      cfg.get("VX_CFG_PLATFORM_MEMORY_DRAM_TIMING", ""),
+      cfg.get("VX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE", "OFF"),
+      cfg.get("VX_CFG_PLATFORM_MEMORY_DRAM_ECC_MODE", "SECDED"),
+    )
   lines.append(f"{d.endif()}  // {guard}")
   return "\n".join(lines).rstrip() + "\n"
 

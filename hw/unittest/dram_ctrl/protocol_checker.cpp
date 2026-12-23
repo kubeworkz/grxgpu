@@ -19,6 +19,10 @@ ProtocolChecker::ProtocolChecker(uint32_t weak_mask)
     : weak_mask_(weak_mask) {
 }
 
+static bool same_bank_group(int a, int b) {
+  return (a >> BANKS_PER_GROUP_BITS) == (b >> BANKS_PER_GROUP_BITS);
+}
+
 void ProtocolChecker::fail(const Sample& s, const char* what) const {
   std::fprintf(stderr,
                "PROTOCOL ERROR at cycle %llu (cmd=%u bank=%u row=%u col=%u): %s\n",
@@ -74,10 +78,39 @@ void ProtocolChecker::check_cycle(const Sample& s) {
         && !weakened(RULE_TRP)) {
       fail(s, "ACT before tRP");
     }
+    if (act_valid_[b]
+        && (now - static_cast<uint64_t>(act_time_[b])) < static_cast<uint64_t>(T_RC)
+        && !weakened(RULE_TRC)) {
+      fail(s, "ACT before tRC");
+    }
+    if (last_act_valid_) {
+      const uint64_t limit = static_cast<uint64_t>(
+          same_bank_group(s.cmd_bank, last_act_bank_) ? T_RRD_L : T_RRD_S);
+      if ((now - static_cast<uint64_t>(last_act_time_)) < limit
+          && !weakened(RULE_TRRD)) {
+        fail(s, "ACT before tRRD");
+      }
+    }
+    if (act_hist_valid_[3]
+        && (now - static_cast<uint64_t>(act_hist_time_[3])) < static_cast<uint64_t>(T_FAW)
+        && !weakened(RULE_FAW)) {
+      fail(s, "ACT violates tFAW");
+    }
     bank_open_[b] = true;
     bank_row_[b] = s.cmd_row;
     act_valid_[b] = true;
     act_time_[b] = static_cast<int64_t>(now);
+    last_act_valid_ = true;
+    last_act_time_ = static_cast<int64_t>(now);
+    last_act_bank_ = b;
+    act_hist_time_[3] = act_hist_time_[2];
+    act_hist_time_[2] = act_hist_time_[1];
+    act_hist_time_[1] = act_hist_time_[0];
+    act_hist_time_[0] = static_cast<int64_t>(now);
+    act_hist_valid_[3] = act_hist_valid_[2];
+    act_hist_valid_[2] = act_hist_valid_[1];
+    act_hist_valid_[1] = act_hist_valid_[0];
+    act_hist_valid_[0] = true;
     ++act_count_;
     break;
   }
@@ -95,6 +128,11 @@ void ProtocolChecker::check_cycle(const Sample& s) {
         && (now - static_cast<uint64_t>(wr_bank_time_[b])) < static_cast<uint64_t>(T_WR)
         && !weakened(RULE_TWR)) {
       fail(s, "PRE before tWR");
+    }
+    if (rd_bank_valid_[b]
+        && (now - static_cast<uint64_t>(rd_bank_time_[b])) < static_cast<uint64_t>(T_RTP)
+        && !weakened(RULE_TRTP)) {
+      fail(s, "PRE before tRTP");
     }
     bank_open_[b] = false;
     pre_valid_[b] = true;
@@ -116,12 +154,22 @@ void ProtocolChecker::check_cycle(const Sample& s) {
       fail(s, "RD before tRCD");
     }
     if (last_wr_valid_
-        && (now - static_cast<uint64_t>(last_wr_time_)) < static_cast<uint64_t>(T_WTR)
+        && (now - static_cast<uint64_t>(last_wr_time_)) < static_cast<uint64_t>(
+            same_bank_group(b, last_wr_bank_) ? T_WTR_L : T_WTR_S)
         && !weakened(RULE_TWTR)) {
       fail(s, "RD before tWTR");
     }
+    if (last_rd_valid_
+        && (now - static_cast<uint64_t>(last_rd_time_)) < static_cast<uint64_t>(
+            same_bank_group(b, last_rd_bank_) ? T_CCD_L : T_CCD_S)
+        && !weakened(RULE_TCCD)) {
+      fail(s, "RD before tCCD");
+    }
     last_rd_valid_ = true;
     last_rd_time_ = static_cast<int64_t>(now);
+    last_rd_bank_ = b;
+    rd_bank_valid_[b] = true;
+    rd_bank_time_[b] = static_cast<int64_t>(now);
     ++rd_count_;
     break;
   }
@@ -173,12 +221,20 @@ void ProtocolChecker::check_cycle(const Sample& s) {
       last_data_wr_valid_ = false;
     }
     if (last_rd_valid_
-        && (now - static_cast<uint64_t>(last_rd_time_)) < static_cast<uint64_t>(T_RTW)
+        && (now - static_cast<uint64_t>(last_rd_time_)) < static_cast<uint64_t>(
+            same_bank_group(b, last_rd_bank_) ? T_RTW_L : T_RTW_S)
         && !weakened(RULE_TRTW)) {
       fail(s, "WR before tRTW");
     }
+    if (last_wr_valid_
+        && (now - static_cast<uint64_t>(last_wr_time_)) < static_cast<uint64_t>(
+            same_bank_group(b, last_wr_bank_) ? T_CCD_L : T_CCD_S)
+        && !weakened(RULE_TCCD)) {
+      fail(s, "WR before tCCD");
+    }
     last_wr_valid_ = true;
     last_wr_time_ = static_cast<int64_t>(now);
+    last_wr_bank_ = b;
     wr_bank_valid_[b] = true;
     wr_bank_time_[b] = static_cast<int64_t>(now);
     ++wr_count_;
@@ -190,7 +246,7 @@ void ProtocolChecker::check_cycle(const Sample& s) {
         fail(s, "REF with an open bank");
       }
       if (pre_valid_[b]
-          && (now - static_cast<uint64_t>(pre_time_[b])) < static_cast<uint64_t>(T_RP)
+          && (now - static_cast<uint64_t>(pre_time_[b])) < static_cast<uint64_t>(T_RPAB)
           && !weakened(RULE_REF_TRP)) {
         fail(s, "REF before tRP");
       }

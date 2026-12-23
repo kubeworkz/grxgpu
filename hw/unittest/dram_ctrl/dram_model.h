@@ -2,7 +2,7 @@
 
 #include "dram_types.h"
 #include <cstdint>
-#include <vector>
+#include <unordered_map>
 
 // Behavioural DRAM behind the PHY boundary. Each physical column is a 64 B
 // block. Data columns 0..7 hold data blocks; the reserved check column 8 holds
@@ -35,10 +35,10 @@ public:
   Block check_block(int bank, int row) const;
 
 private:
-  static int index_of(int bank, int row, int col);
+  static uint64_t index_of(int bank, int row, int col);
   [[noreturn]] void fail(const char* what) const;
 
-  std::vector<Block> mem_;
+  std::unordered_map<uint64_t, Block> mem_;
 
   int train_count_ = 0;
   bool phy_train_done_ = false;

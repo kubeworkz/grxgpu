@@ -1655,6 +1655,26 @@ package VX_gpu_pkg;
     localparam [31:0] VX_DRAM_WINDOW_BLOCKS    = 32'd1 << VX_DRAM_ADDR_WIDTH;
     localparam [31:0] VX_DRAM_WINDOW_SIZE      = VX_DRAM_WINDOW_BLOCKS * VX_DRAM_BLOCK_SIZE;
     localparam [31:0] VX_DRAM_WINDOW_END_ADDR  = VX_DRAM_WINDOW_BASE_ADDR + VX_DRAM_WINDOW_SIZE;
+    localparam [31:0] VX_DRAM_T_RCD             = `VX_DRAM_T_RCD;
+    localparam [31:0] VX_DRAM_T_RAS             = `VX_DRAM_T_RAS;
+    localparam [31:0] VX_DRAM_T_RP              = `VX_DRAM_T_RP;
+    localparam [31:0] VX_DRAM_T_RPAB            = `VX_DRAM_T_RPAB;
+    localparam [31:0] VX_DRAM_T_RC              = `VX_DRAM_T_RC;
+    localparam [31:0] VX_DRAM_T_RFC             = `VX_DRAM_T_RFC;
+    localparam [31:0] VX_DRAM_T_WR              = `VX_DRAM_T_WR;
+    localparam [31:0] VX_DRAM_T_RTP             = `VX_DRAM_T_RTP;
+    localparam [31:0] VX_DRAM_T_CCD_S           = `VX_DRAM_T_CCD_S;
+    localparam [31:0] VX_DRAM_T_CCD_L           = `VX_DRAM_T_CCD_L;
+    localparam [31:0] VX_DRAM_T_WTR_S           = `VX_DRAM_T_WTR_S;
+    localparam [31:0] VX_DRAM_T_WTR_L           = `VX_DRAM_T_WTR_L;
+    localparam [31:0] VX_DRAM_T_RTW_S           = `VX_DRAM_T_RTW_S;
+    localparam [31:0] VX_DRAM_T_RTW_L           = `VX_DRAM_T_RTW_L;
+    localparam [31:0] VX_DRAM_T_RRD_S           = `VX_DRAM_T_RRD_S;
+    localparam [31:0] VX_DRAM_T_RRD_L           = `VX_DRAM_T_RRD_L;
+    localparam [31:0] VX_DRAM_T_FAW             = `VX_DRAM_T_FAW;
+    localparam [31:0] VX_DRAM_T_REFI            = `VX_DRAM_T_REFI;
+    localparam VX_DRAM_REFRESH_TIMER_ENABLE     = `VX_DRAM_REFRESH_TIMER_ENABLE;
+    localparam VX_DRAM_ECC_ENABLE               = `VX_DRAM_ECC_ENABLE;
 
     ///////////////////////// Miscaellaneous functions ////////////////////////
 

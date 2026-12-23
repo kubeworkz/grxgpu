@@ -24,19 +24,32 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
     parameter TAG_WIDTH      = VX_MEM_TAG_WIDTH,
     parameter COL_BITS       = VX_DRAM_COL_BITS,
     parameter BANK_BITS      = VX_DRAM_BANK_BITS,
+    parameter BANKS_PER_GROUP_BITS = $clog2(VX_DRAM_BANKS_PER_GROUP),
     parameter ROW_BITS       = VX_DRAM_ROW_BITS,
     parameter ADDR_WIDTH     = COL_BITS + BANK_BITS + ROW_BITS,
     parameter DATA_WIDTH     = DATA_SIZE * 8,
     parameter ECC_WIDTH      = 64,
     parameter REQ_DEPTH      = 8,
     parameter WRITE_DRAIN_THRESHOLD = 4,
-    parameter [31:0] T_RCD   = 32'd3,
-    parameter [31:0] T_RAS   = 32'd6,
-    parameter [31:0] T_RP    = 32'd2,
-    parameter [31:0] T_RFC   = 32'd6,
-    parameter [31:0] T_WR    = 32'd4,
-    parameter [31:0] T_WTR   = 32'd2,
-    parameter [31:0] T_RTW   = 32'd2
+    parameter [31:0] T_RCD   = VX_DRAM_T_RCD,
+    parameter [31:0] T_RAS   = VX_DRAM_T_RAS,
+    parameter [31:0] T_RP    = VX_DRAM_T_RP,
+    parameter [31:0] T_RPAB  = VX_DRAM_T_RPAB,
+    parameter [31:0] T_RC    = VX_DRAM_T_RC,
+    parameter [31:0] T_RFC   = VX_DRAM_T_RFC,
+    parameter [31:0] T_WR    = VX_DRAM_T_WR,
+    parameter [31:0] T_RTP   = VX_DRAM_T_RTP,
+    parameter [31:0] T_CCD_S = VX_DRAM_T_CCD_S,
+    parameter [31:0] T_CCD_L = VX_DRAM_T_CCD_L,
+    parameter [31:0] T_WTR_S = VX_DRAM_T_WTR_S,
+    parameter [31:0] T_WTR_L = VX_DRAM_T_WTR_L,
+    parameter [31:0] T_RTW_S = VX_DRAM_T_RTW_S,
+    parameter [31:0] T_RTW_L = VX_DRAM_T_RTW_L,
+    parameter [31:0] T_RRD_S = VX_DRAM_T_RRD_S,
+    parameter [31:0] T_RRD_L = VX_DRAM_T_RRD_L,
+    parameter [31:0] T_FAW   = VX_DRAM_T_FAW,
+    parameter ECC_ENABLE     = VX_DRAM_ECC_ENABLE,
+    parameter ECC_INJECT_ENABLE = 0
 ) (
     input  wire                     clk,
     input  wire                     reset,
@@ -45,6 +58,14 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
     VX_mem_bus_if.master ext_if [NUM_PORTS],
 
     input  wire                     refresh_req,
+    output wire                     refresh_pending,
+    output wire                     refresh_active,
+
+    input  wire                     ecc_inject_valid,
+    input  wire [2:0]               ecc_inject_word,
+    input  wire [6:0]               ecc_inject_lane,
+    input  wire                     ecc_inject_double,
+    input  wire                     ecc_fault_clear,
 
     output wire                     train_req,
     input  wire                     train_done,
@@ -67,7 +88,10 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
 
     output wire                     enabled,
     output wire [31:0]              ecc_corrected_count,
-    output wire [31:0]              ecc_uncorrected_count
+    output wire [31:0]              ecc_uncorrected_count,
+    output wire                     ecc_fault_sticky,
+    output wire                     ecc_fault_uncorrected,
+    output wire [7:0]               ecc_last_syndrome
 );
     localparam BUS_ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DATA_SIZE);
     localparam PORT_BITS      = (NUM_PORTS > 1) ? $clog2(NUM_PORTS) : 1;
@@ -193,6 +217,7 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
     VX_dram_ctrl #(
         .COL_BITS              (COL_BITS),
         .BANK_BITS             (BANK_BITS),
+        .BANKS_PER_GROUP_BITS  (BANKS_PER_GROUP_BITS),
         .ROW_BITS              (ROW_BITS),
         .ADDR_WIDTH            (ADDR_WIDTH),
         .DATA_WIDTH            (DATA_WIDTH),
@@ -203,10 +228,22 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
         .T_RCD                 (T_RCD),
         .T_RAS                 (T_RAS),
         .T_RP                  (T_RP),
+        .T_RPAB                (T_RPAB),
+        .T_RC                  (T_RC),
         .T_RFC                 (T_RFC),
         .T_WR                  (T_WR),
-        .T_WTR                 (T_WTR),
-        .T_RTW                 (T_RTW)
+        .T_RTP                 (T_RTP),
+        .T_CCD_S               (T_CCD_S),
+        .T_CCD_L               (T_CCD_L),
+        .T_WTR_S               (T_WTR_S),
+        .T_WTR_L               (T_WTR_L),
+        .T_RTW_S               (T_RTW_S),
+        .T_RTW_L               (T_RTW_L),
+        .T_RRD_S               (T_RRD_S),
+        .T_RRD_L               (T_RRD_L),
+        .T_FAW                 (T_FAW),
+        .ECC_ENABLE            (ECC_ENABLE),
+        .ECC_INJECT_ENABLE     (ECC_INJECT_ENABLE)
     ) dram_ctrl (
         .clk                   (clk),
         .reset                 (reset),
@@ -224,6 +261,13 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
         .rsp_ecc_corrected     (ctrl_rsp_ecc_corrected),
         .rsp_ecc_uncorrected   (ctrl_rsp_ecc_uncorrected),
         .refresh_req           (refresh_req),
+        .refresh_pending       (refresh_pending),
+        .refresh_active        (refresh_active),
+        .ecc_inject_valid      (ecc_inject_valid),
+        .ecc_inject_word       (ecc_inject_word),
+        .ecc_inject_lane       (ecc_inject_lane),
+        .ecc_inject_double     (ecc_inject_double),
+        .ecc_fault_clear       (ecc_fault_clear),
         .train_req             (train_req),
         .train_done            (train_done),
         .cmd_valid             (cmd_valid),
@@ -241,7 +285,10 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
         .rd_data               (rd_data),
         .enabled               (enabled),
         .ecc_corrected_count   (ecc_corrected_count),
-        .ecc_uncorrected_count (ecc_uncorrected_count)
+        .ecc_uncorrected_count (ecc_uncorrected_count),
+        .ecc_fault_sticky      (ecc_fault_sticky),
+        .ecc_fault_uncorrected (ecc_fault_uncorrected),
+        .ecc_last_syndrome     (ecc_last_syndrome)
     );
 
     `UNUSED_VAR (ctrl_rsp_ecc_corrected)

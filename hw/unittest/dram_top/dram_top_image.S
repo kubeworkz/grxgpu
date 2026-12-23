@@ -23,10 +23,20 @@ _start:
     sw      t3, 0(t2)
     fence   iorw, iorw
     lw      t4, 0(t2)
+    fence   iorw, iorw
+
+    // Two reads of the first block: the bench corrupts one data bit before the
+    // first read (corrected) and a second bit before the second read
+    // (uncorrected). The first result must still be the written value.
+    lw      a2, 0(t0)
+    fence   iorw, iorw
+    lw      a3, 0(t0)
+    fence   iorw, iorw
 
     li      t5, RESULT_BASE
     sw      t1, 0(t5)
     sw      t4, 4(t5)
+    sw      a2, 12(t5)
     fence   iorw, iorw
     li      t6, 0x600d0000
     sw      t6, 8(t5)

@@ -11,15 +11,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Small end-to-end smoke test: boot the DRAM-enabled Vortex top, run a tiny
-// RV32 program that writes and reads the DRAM window, and serve the DRAM
-// command/data interface with a behavioral PHY model. The program reports its
-// result through the external memory port so the whole top-level attach path is
-// exercised beyond elaboration.
+// Smoke test for the DRAM-enabled Vortex top: a tiny RV32 program writes and
+// reads the DRAM window while C++ drives external SRAM and a behavioral PHY.
 
 #include "VVX_dram_top_tb_top.h"
 #include "verilated.h"
 #include "VX_config.h"
+#include "VX_types.h"
 
 #include <array>
 #include <cstdint>
@@ -45,7 +43,6 @@
 
 using Device = VVX_dram_top_tb_top;
 using Block = std::array<uint8_t, 64>;
-using Tag = std::array<uint32_t, 4>;
 
 bool sim_trace_enabled() {
     return false;
@@ -75,6 +72,11 @@ constexpr int BANK_BITS = clog2(BANK_GROUPS * BANKS_PER_GROUP);
 constexpr int NUM_BANKS = 1 << BANK_BITS;
 constexpr int ADDR_WIDTH = COL_BITS + BANK_BITS + ROW_BITS;
 constexpr uint32_t WINDOW_BLOCKS = uint32_t(1) << ADDR_WIDTH;
+constexpr uint64_t LPDDR5_T_REFI = 3124;
+
+#ifndef VX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+#error "dram_top bench requires the all-bank refresh timer profile"
+#endif
 
 template <typename Port>
 Block port_to_block(const Port& port) {
@@ -110,16 +112,6 @@ uint64_t port_to_u64(const Port& port) {
 }
 
 template <typename Port>
-void u64_to_port(Port& port, uint64_t value) {
-    if constexpr (std::is_integral_v<Port>) {
-        port = static_cast<Port>(value);
-    } else {
-        port[0] = static_cast<uint32_t>(value & 0xffffffffu);
-        port[1] = static_cast<uint32_t>(value >> 32);
-    }
-}
-
-template <typename Port>
 uint32_t port_to_u32(const Port& port) {
     if constexpr (std::is_integral_v<Port>) {
         return static_cast<uint32_t>(port);
@@ -134,22 +126,6 @@ void u32_to_port(Port& port, uint32_t value) {
         port = static_cast<Port>(value);
     } else {
         port[0] = value;
-    }
-}
-
-template <typename Port>
-Tag port_to_tag(const Port& port) {
-    Tag t{};
-    for (int i = 0; i < 4; ++i) {
-        t[i] = static_cast<uint32_t>(port[i]);
-    }
-    return t;
-}
-
-template <typename Port>
-void tag_to_port(Port& port, const Tag& t) {
-    for (int i = 0; i < 4; ++i) {
-        port[i] = t[i];
     }
 }
 
@@ -172,13 +148,11 @@ enum CmdType : uint8_t {
 struct PhySample {
     bool train_req = false;
     bool cmd_valid = false;
-    bool cmd_ready = false;
     uint8_t cmd_type = CMD_NOP;
     uint8_t cmd_bank = 0;
     uint16_t cmd_row = 0;
     uint8_t cmd_col = 0;
     bool wr_valid = false;
-    bool wr_ready = false;
     Block wr_data = {};
     uint64_t wr_be = 0;
     bool rd_ready = false;
@@ -197,6 +171,12 @@ public:
 
     int write_commands() const { return write_commands_; }
     int read_commands() const { return read_commands_; }
+    int ref_commands() const { return ref_commands_; }
+    size_t pending_corruptions() const { return corruptions_.size(); }
+
+    void corrupt_on_read(int bank, int row, int col, int bit, int skip_reads = 0) {
+        corruptions_.push_back(Corruption{key_of(bank, row, col), bit, skip_reads});
+    }
 
     Block block(int bank, int row, int col) const {
         const auto it = mem_.find(key_of(bank, row, col));
@@ -228,7 +208,7 @@ public:
             }
         }
 
-        if (!(s.cmd_valid && s.cmd_ready)) {
+        if (!s.cmd_valid || !cmd_ready()) {
             return;
         }
 
@@ -240,7 +220,7 @@ public:
 
         switch (s.cmd_type) {
         case CMD_WR: {
-            EXPECT(s.wr_valid && s.wr_ready,
+            EXPECT(s.wr_valid && wr_ready(),
                    "write command without a write data handshake");
             Block& block = block_at(s.cmd_bank, s.cmd_row, s.cmd_col);
             for (int i = 0; i < BLOCK_BYTES; ++i) {
@@ -251,17 +231,34 @@ public:
             ++write_commands_;
             break;
         }
-        case CMD_RD:
+        case CMD_RD: {
             EXPECT(!read_pending_ && !rd_valid_,
                    "read accepted while a read response was pending");
+            const uint32_t key = key_of(s.cmd_bank, s.cmd_row, s.cmd_col);
+            for (auto it = corruptions_.begin(); it != corruptions_.end(); ++it) {
+                if (it->key != key) {
+                    continue;
+                }
+                if (it->skip_reads > 0) {
+                    --it->skip_reads;
+                    continue;
+                }
+                Block& stored = block_at(s.cmd_bank, s.cmd_row, s.cmd_col);
+                stored[it->bit >> 3] ^= static_cast<uint8_t>(1u << (it->bit & 7));
+                corruptions_.erase(it);
+                break;
+            }
             read_block_ = block_at(s.cmd_bank, s.cmd_row, s.cmd_col);
             read_pending_ = true;
             read_delay_ = READ_LATENCY;
             ++read_commands_;
             break;
+        }
+        case CMD_REF:
+            ++ref_commands_;
+            break;
         case CMD_ACT:
         case CMD_PRE:
-        case CMD_REF:
         case CMD_NOP:
             break;
         default:
@@ -271,6 +268,12 @@ public:
     }
 
 private:
+    struct Corruption {
+        uint32_t key;
+        int bit;
+        int skip_reads;
+    };
+
     static uint32_t key_of(int bank, int row, int col) {
         return (static_cast<uint32_t>(bank) << (ROW_BITS + COL_BITS))
                | (static_cast<uint32_t>(row) << COL_BITS)
@@ -298,16 +301,27 @@ private:
     Block rd_data_ = {};
     int write_commands_ = 0;
     int read_commands_ = 0;
+    int ref_commands_ = 0;
+    std::vector<Corruption> corruptions_;
 };
 
 struct ExtPending {
     Block data = {};
-    Tag tag = {};
+    uint32_t tag = 0;
 };
 
 class ExtMemory {
 public:
     static constexpr int MEM_PORTS = 2;
+
+    struct Request {
+        bool valid = false;
+        bool rw = false;
+        uint32_t addr = 0;
+        Block data = {};
+        uint64_t byteen = 0;
+        uint32_t tag = 0;
+    };
 
     void load_image(const char* path) {
         std::ifstream f(path, std::ios::binary);
@@ -324,63 +338,44 @@ public:
         }
     }
 
-    struct Sample {
-        bool req_valid = false;
-        bool req_rw = false;
-        uint32_t req_addr = 0;
-        Block req_data = {};
-        uint64_t req_byteen = 0;
-        Tag req_tag = {};
-        bool rsp_ready = false;
-    };
-
-    Block block_copy(uint32_t byte_addr) const {
-        const auto it = mem_.find(byte_addr >> 6);
-        return it == mem_.end() ? Block{} : it->second;
-    }
-
     uint32_t read_word(uint32_t byte_addr) const {
-        const Block b = block_copy(byte_addr);
-        return block_word(b, static_cast<int>(byte_addr & 63u));
+        const auto it = mem_.find(byte_addr >> 6);
+        if (it == mem_.end()) {
+            return 0;
+        }
+        return block_word(it->second, static_cast<int>(byte_addr & 63u));
     }
 
-    void update(bool rsp_fire[MEM_PORTS], const Sample samples[MEM_PORTS]) {
+    void update(const bool rsp_fire[MEM_PORTS],
+                const Request requests[MEM_PORTS]) {
         for (int p = 0; p < MEM_PORTS; ++p) {
             if (rsp_fire[p]) {
                 rsp_valid_[p] = false;
-                ++rsp_count_;
             }
         }
 
         for (int p = 0; p < MEM_PORTS; ++p) {
-            const Sample& s = samples[p];
-            if (!s.req_valid) {
+            const Request& req = requests[p];
+            if (!req.valid) {
                 continue;
             }
-            ++req_count_;
-            last_addr_ = s.req_addr << 6;
-            if (s.req_rw) {
-                ++write_count_;
-            } else {
-                ++read_count_;
-            }
-            if (s.req_addr >= WINDOW_BASE_BLK
-                && s.req_addr < WINDOW_BASE_BLK + WINDOW_BLOCKS) {
+            if (req.addr >= WINDOW_BASE_BLK
+                && req.addr < WINDOW_BASE_BLK + WINDOW_BLOCKS) {
                 std::fprintf(stderr,
                              "FAIL: DRAM-window request leaked to external port %d (addr 0x%x)\n",
-                             p, s.req_addr);
+                             p, req.addr);
                 std::exit(1);
             }
 
-            if (s.req_rw) {
-                Block& block = block_at(s.req_addr);
+            if (req.rw) {
+                Block& block = block_at(req.addr);
                 for (int i = 0; i < BLOCK_BYTES; ++i) {
-                    if ((s.req_byteen >> i) & 1ULL) {
-                        block[i] = s.req_data[i];
+                    if ((req.byteen >> i) & 1ULL) {
+                        block[i] = req.data[i];
                     }
                 }
             } else {
-                pending_[p].push_back(ExtPending{block_at(s.req_addr), s.req_tag});
+                pending_[p].push_back(ExtPending{block_at(req.addr), req.tag});
             }
         }
 
@@ -397,12 +392,7 @@ public:
 
     bool rsp_valid(int p) const { return rsp_valid_[p]; }
     const Block& rsp_data(int p) const { return rsp_data_[p]; }
-    const Tag& rsp_tag(int p) const { return rsp_tag_[p]; }
-    int req_count() const { return req_count_; }
-    int read_count() const { return read_count_; }
-    int write_count() const { return write_count_; }
-    int rsp_count() const { return rsp_count_; }
-    uint32_t last_addr() const { return last_addr_; }
+    uint32_t rsp_tag(int p) const { return rsp_tag_[p]; }
 
 private:
     Block& block_at(uint32_t block_addr) {
@@ -415,14 +405,9 @@ private:
 
     std::unordered_map<uint32_t, Block> mem_;
     std::deque<ExtPending> pending_[MEM_PORTS];
-    int req_count_ = 0;
-    int read_count_ = 0;
-    int write_count_ = 0;
-    int rsp_count_ = 0;
-    uint32_t last_addr_ = 0;
     bool rsp_valid_[MEM_PORTS] = {};
     Block rsp_data_[MEM_PORTS] = {};
-    Tag rsp_tag_[MEM_PORTS] = {};
+    uint32_t rsp_tag_[MEM_PORTS] = {};
 };
 
 struct Harness {
@@ -431,6 +416,8 @@ struct Harness {
     PhyModel phy;
     uint64_t cycle = 0;
     bool saw_enabled = false;
+    uint64_t enable_cycle = 0;
+    std::vector<uint64_t> timer_ref_cycles;
 
     Harness() {
         dut = new Device;
@@ -444,10 +431,10 @@ struct Harness {
         dut->p1_req_ready = 1;
         dut->p0_rsp_valid = ext.rsp_valid(0) ? 1 : 0;
         block_to_port(dut->p0_rsp_data, ext.rsp_data(0));
-        tag_to_port(dut->p0_rsp_tag, ext.rsp_tag(0));
+        u32_to_port(dut->p0_rsp_tag, ext.rsp_tag(0));
         dut->p1_rsp_valid = ext.rsp_valid(1) ? 1 : 0;
         block_to_port(dut->p1_rsp_data, ext.rsp_data(1));
-        tag_to_port(dut->p1_rsp_tag, ext.rsp_tag(1));
+        u32_to_port(dut->p1_rsp_tag, ext.rsp_tag(1));
 
         dut->dram_phy_train_done = phy.train_done() ? 1 : 0;
         dut->dram_phy_cmd_ready = phy.cmd_ready() ? 1 : 0;
@@ -461,52 +448,57 @@ struct Harness {
         dut->clk = 0;
         dut->eval();
 
-        ExtMemory::Sample samples[2];
-        bool rsp_fire[2] = {};
-        const bool rsp_ready[2] = {
-            dut->p0_rsp_ready != 0,
-            dut->p1_rsp_ready != 0,
+        ExtMemory::Request requests[2];
+        requests[0] = ExtMemory::Request{
+            dut->p0_req_valid != 0,
+            dut->p0_req_rw != 0,
+            static_cast<uint32_t>(dut->p0_req_addr),
+            port_to_block(dut->p0_req_data),
+            port_to_u64(dut->p0_req_byteen),
+            port_to_u32(dut->p0_req_tag),
         };
-        samples[0].req_valid = dut->p0_req_valid != 0;
-        samples[0].req_rw = dut->p0_req_rw != 0;
-        samples[0].req_addr = static_cast<uint32_t>(dut->p0_req_addr);
-        samples[0].req_data = port_to_block(dut->p0_req_data);
-        samples[0].req_byteen = port_to_u64(dut->p0_req_byteen);
-        samples[0].req_tag = port_to_tag(dut->p0_req_tag);
-        samples[1].req_valid = dut->p1_req_valid != 0;
-        samples[1].req_rw = dut->p1_req_rw != 0;
-        samples[1].req_addr = static_cast<uint32_t>(dut->p1_req_addr);
-        samples[1].req_data = port_to_block(dut->p1_req_data);
-        samples[1].req_byteen = port_to_u64(dut->p1_req_byteen);
-        samples[1].req_tag = port_to_tag(dut->p1_req_tag);
-        rsp_fire[0] = ext.rsp_valid(0) && rsp_ready[0];
-        rsp_fire[1] = ext.rsp_valid(1) && rsp_ready[1];
+        requests[1] = ExtMemory::Request{
+            dut->p1_req_valid != 0,
+            dut->p1_req_rw != 0,
+            static_cast<uint32_t>(dut->p1_req_addr),
+            port_to_block(dut->p1_req_data),
+            port_to_u64(dut->p1_req_byteen),
+            port_to_u32(dut->p1_req_tag),
+        };
+        const bool rsp_fire[2] = {
+            ext.rsp_valid(0) && (dut->p0_rsp_ready != 0),
+            ext.rsp_valid(1) && (dut->p1_rsp_ready != 0),
+        };
 
         PhySample phy_sample;
         phy_sample.train_req = dut->dram_phy_train_req != 0;
         phy_sample.cmd_valid = dut->dram_phy_cmd_valid != 0;
-        phy_sample.cmd_ready = phy.cmd_ready();
         phy_sample.cmd_type = static_cast<uint8_t>(dut->dram_phy_cmd_type);
         phy_sample.cmd_bank = static_cast<uint8_t>(dut->dram_phy_cmd_bank);
         phy_sample.cmd_row = static_cast<uint16_t>(dut->dram_phy_cmd_row);
         phy_sample.cmd_col = static_cast<uint8_t>(dut->dram_phy_cmd_col);
         phy_sample.wr_valid = dut->dram_phy_wr_valid != 0;
-        phy_sample.wr_ready = phy.wr_ready();
         phy_sample.wr_data = port_to_block(dut->dram_phy_wr_data);
         phy_sample.wr_be = port_to_u64(dut->dram_phy_wr_be);
         phy_sample.rd_ready = dut->dram_phy_rd_ready != 0;
 
         if (dut->dram_enabled != 0) {
-            saw_enabled = true;
+            if (!saw_enabled) {
+                saw_enabled = true;
+                enable_cycle = cycle;
+            }
+        }
+        if (phy_sample.cmd_valid && phy.cmd_ready()
+            && phy_sample.cmd_type == CMD_REF && saw_enabled) {
+            timer_ref_cycles.push_back(cycle);
         }
 
         dut->clk = 1;
         dut->eval();
-
         dut->clk = 0;
         dut->eval();
 
-        ext.update(rsp_fire, samples);
+        ext.update(rsp_fire, requests);
         phy.step(phy_sample);
         ++cycle;
     }
@@ -541,36 +533,35 @@ struct Harness {
     }
 
     void boot_program() {
-        const uint32_t entry = TEST_SRAM_BASE;
-
-        // One active thread, as the standalone rtlsim driver launches a
-        // single-thread kernel: block dim 1, block size 1, warp step = all
-        // threads of the core.
-        dcr_write(0x010, entry);                 // STARTUP_ADDR0
-        dcr_write(0x011, 0);                     // STARTUP_ADDR1
-        dcr_write(0x012, entry);                 // KERNEL_ENTRY0
-        dcr_write(0x013, 0);                     // KERNEL_ENTRY1
-        dcr_write(0x014, 0);                     // STARTUP_ARG0
-        dcr_write(0x015, 0);                     // STARTUP_ARG1
-        dcr_write(0x016, 1);                     // BLOCK_DIM_X
-        dcr_write(0x017, 1);                     // BLOCK_DIM_Y
-        dcr_write(0x018, 1);                     // BLOCK_DIM_Z
-        dcr_write(0x019, 1);                     // GRID_DIM_X
-        dcr_write(0x01a, 1);                     // GRID_DIM_Y
-        dcr_write(0x01b, 1);                     // GRID_DIM_Z
-        dcr_write(0x01c, 0);                     // LMEM_SIZE
-        dcr_write(0x01d, 1);                     // BLOCK_SIZE
-        dcr_write(0x01e, VX_CFG_NUM_THREADS);    // WARP_STEP_X
-        dcr_write(0x01f, 0);                     // WARP_STEP_Y
-        dcr_write(0x020, 0);                     // WARP_STEP_Z
-        dcr_write(0x021, 1);                     // CLUSTER_DIM_X
-        dcr_write(0x022, 1);                     // CLUSTER_DIM_Y
-        dcr_write(0x023, 1);                     // CLUSTER_DIM_Z
+        const uint32_t writes[][2] = {
+            {VX_DCR_KMU_STARTUP_ADDR0, TEST_SRAM_BASE},
+            {VX_DCR_KMU_STARTUP_ADDR1, 0},
+            {VX_DCR_KMU_KERNEL_ENTRY0, TEST_SRAM_BASE},
+            {VX_DCR_KMU_KERNEL_ENTRY1, 0},
+            {VX_DCR_KMU_STARTUP_ARG0, 0},
+            {VX_DCR_KMU_STARTUP_ARG1, 0},
+            {VX_DCR_KMU_BLOCK_DIM_X, 1},
+            {VX_DCR_KMU_BLOCK_DIM_Y, 1},
+            {VX_DCR_KMU_BLOCK_DIM_Z, 1},
+            {VX_DCR_KMU_GRID_DIM_X, 1},
+            {VX_DCR_KMU_GRID_DIM_Y, 1},
+            {VX_DCR_KMU_GRID_DIM_Z, 1},
+            {VX_DCR_KMU_LMEM_SIZE, 0},
+            {VX_DCR_KMU_BLOCK_SIZE, 1},
+            {VX_DCR_KMU_WARP_STEP_X, VX_CFG_NUM_THREADS},
+            {VX_DCR_KMU_WARP_STEP_Y, 0},
+            {VX_DCR_KMU_WARP_STEP_Z, 0},
+            {VX_DCR_KMU_CLUSTER_DIM_X, 1},
+            {VX_DCR_KMU_CLUSTER_DIM_Y, 1},
+            {VX_DCR_KMU_CLUSTER_DIM_Z, 1},
+        };
+        for (const auto& write : writes) {
+            dcr_write(write[0], write[1]);
+        }
 
         for (int i = 0; i < 100 && dut->busy; ++i) {
             tick();
         }
-
         dut->start = 1;
         tick();
         dut->start = 0;
@@ -578,9 +569,7 @@ struct Harness {
     }
 };
 
-static void check_block_word(const Block& block, int off, uint32_t expected,
-                             const char* what) {
-    const uint32_t got = block_word(block, off);
+static void check_word(uint32_t got, uint32_t expected, const char* what) {
     if (got != expected) {
         std::fprintf(stderr, "FAIL: %s: got 0x%08x, expected 0x%08x\n",
                      what, got, expected);
@@ -593,26 +582,29 @@ int main(int argc, char** argv) {
 
     Harness h;
     h.ext.load_image(DRAM_TOP_IMAGE_PATH);
+    // The first read of block 0 is the partial-write RMW. Flip one data bit
+    // before the first software read (corrected) and a second bit before the
+    // second software read (uncorrected).
+    h.phy.corrupt_on_read(0, 0, 0, 0, 1);
+    h.phy.corrupt_on_read(0, 0, 0, 9, 1);
     h.reset_sequence();
     h.boot_program();
 
     constexpr uint64_t CYCLE_BUDGET = 500000ULL;
-    bool done = false;
-    for (uint64_t i = 0; i < CYCLE_BUDGET; ++i) {
+    uint64_t cycles = 0;
+    for (; cycles < CYCLE_BUDGET; ++cycles) {
         if (h.ext.read_word(RESULT_BASE + 8) == RESULT_MARKER) {
-            done = true;
             break;
         }
         h.tick();
     }
-
-    if (!done) {
+    if (cycles == CYCLE_BUDGET) {
         std::fprintf(stderr,
-                     "FAIL: timeout after %llu cycles: ext[0x%x]=0x%08x ext[0x%x]=0x%08x ext[0x%x]=0x%08x\n",
+                     "FAIL: timeout after %llu cycles: output 0x%08x 0x%08x 0x%08x\n",
                      static_cast<unsigned long long>(h.cycle),
-                     RESULT_BASE, h.ext.read_word(RESULT_BASE),
-                     RESULT_BASE + 4, h.ext.read_word(RESULT_BASE + 4),
-                     RESULT_BASE + 8, h.ext.read_word(RESULT_BASE + 8));
+                     h.ext.read_word(RESULT_BASE),
+                     h.ext.read_word(RESULT_BASE + 4),
+                     h.ext.read_word(RESULT_BASE + 8));
         std::fprintf(stderr,
                      "      phy writes=%d reads=%d enabled=%u ecc=%u/%u busy=%u\n",
                      h.phy.write_commands(), h.phy.read_commands(),
@@ -620,38 +612,68 @@ int main(int argc, char** argv) {
                      static_cast<unsigned>(h.dut->dram_ecc_corrected_count),
                      static_cast<unsigned>(h.dut->dram_ecc_uncorrected_count),
                      static_cast<unsigned>(h.dut->busy));
-        std::fprintf(stderr, "      ext reqs=%d reads=%d writes=%d rsps=%d last_addr=0x%08x\n",
-                     h.ext.req_count(), h.ext.read_count(), h.ext.write_count(),
-                     h.ext.rsp_count(), h.ext.last_addr());
         return 1;
     }
 
     EXPECT(h.saw_enabled, "DRAM attach never reported enabled");
-    EXPECT(h.dut->dram_ecc_corrected_count == 0,
-           "behavioral DRAM traffic reported corrected ECC errors");
-    EXPECT(h.dut->dram_ecc_uncorrected_count == 0,
-           "behavioral DRAM traffic reported uncorrected ECC errors");
 
-    const Block result_block = h.ext.block_copy(RESULT_BASE);
-    check_block_word(result_block, 0, 0x11223344u,
-                     "result word 0 from external test SRAM");
-    check_block_word(result_block, 4, 0x5a5a1234u,
-                     "result word 1 from external test SRAM");
-    check_block_word(result_block, 8, RESULT_MARKER,
-                     "result marker from external test SRAM");
+    // Keep the idle top running long enough to observe three timer-driven
+    // refreshes after the program completes. The first refresh closes open
+    // banks; the next two are idle and must be spaced by T_REFI.
+    const size_t base_refs = h.timer_ref_cycles.size();
+    const uint64_t refresh_budget = 4 * LPDDR5_T_REFI + 1000;
+    const uint64_t refresh_start = h.cycle;
+    while (h.timer_ref_cycles.size() < base_refs + 3
+           && (h.cycle - refresh_start) < refresh_budget) {
+        h.tick();
+    }
+    EXPECT(h.timer_ref_cycles.size() >= base_refs + 3,
+           "timer through Vortex did not issue periodic REF commands");
+    const uint64_t ref_gap = h.timer_ref_cycles[base_refs + 2]
+                             - h.timer_ref_cycles[base_refs + 1];
+    EXPECT(ref_gap + 8 >= LPDDR5_T_REFI && ref_gap <= LPDDR5_T_REFI + 8,
+           "top-level refresh interval is not T_REFI");
+    EXPECT(h.phy.ref_commands() > static_cast<int>(h.timer_ref_cycles.size()),
+           "controller initialization did not issue the first REF");
+
+    EXPECT(h.phy.pending_corruptions() == 0,
+           "behavioral PHY did not consume both scheduled ECC corruptions");
+    EXPECT(h.dut->dram_ecc_corrected_count == 1,
+           "top-level corrected ECC counter is wrong");
+    EXPECT(h.dut->dram_ecc_uncorrected_count == 1,
+           "top-level uncorrected ECC counter is wrong");
+    EXPECT(h.dut->dram_ecc_fault_sticky != 0,
+           "top-level sticky ECC fault was not reported");
+    EXPECT(h.dut->dram_ecc_fault_uncorrected != 0,
+           "top-level uncorrected ECC fault was not reported");
+    EXPECT(h.dut->dram_ecc_last_syndrome != 0,
+           "top-level ECC syndrome was not reported");
+
+    check_word(h.ext.read_word(RESULT_BASE), 0x11223344u,
+               "result word 0 from external test SRAM");
+    check_word(h.ext.read_word(RESULT_BASE + 4), 0x5a5a1234u,
+               "result word 1 from external test SRAM");
+    check_word(h.ext.read_word(RESULT_BASE + 12), 0x11223344u,
+               "corrected result word from external test SRAM");
+    check_word(h.ext.read_word(RESULT_BASE + 8), RESULT_MARKER,
+               "result marker from external test SRAM");
 
     EXPECT(h.phy.write_commands() >= 2, "behavioral PHY saw fewer than two DRAM writes");
     EXPECT(h.phy.read_commands() >= 1, "behavioral PHY saw no DRAM read");
 
-    check_block_word(h.phy.block(0, 0, 0), 0, 0x11223344u,
-                     "first DRAM write reached behavioral PHY");
-    check_block_word(h.phy.block(0, 0, 1), 0, 0x5a5a1234u,
-                     "second DRAM write reached behavioral PHY");
+    check_word(block_word(h.phy.block(0, 0, 1), 0), 0x5a5a1234u,
+               "second DRAM write reached behavioral PHY");
 
     std::printf("PASSED - DRAM top smoke: Vortex write/read through attach and behavioral PHY\n");
-    std::printf("  cycles=%llu phy writes=%d reads=%d\n",
+    std::printf("  cycles=%llu phy writes=%d reads=%d refs=%d timer_refs=%zu\n",
                 static_cast<unsigned long long>(h.cycle),
-                h.phy.write_commands(), h.phy.read_commands());
-
+                h.phy.write_commands(), h.phy.read_commands(),
+                h.phy.ref_commands(), h.timer_ref_cycles.size());
+    std::printf("  ecc corrected=%u uncorrected=%u sticky=%u uncorr_sticky=%u syndrome=0x%02x\n",
+                static_cast<unsigned>(h.dut->dram_ecc_corrected_count),
+                static_cast<unsigned>(h.dut->dram_ecc_uncorrected_count),
+                static_cast<unsigned>(h.dut->dram_ecc_fault_sticky),
+                static_cast<unsigned>(h.dut->dram_ecc_fault_uncorrected),
+                static_cast<unsigned>(h.dut->dram_ecc_last_syndrome));
     return 0;
 }

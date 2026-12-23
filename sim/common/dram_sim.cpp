@@ -89,6 +89,26 @@ const char* config_org_name() {
 #endif
 }
 
+const char* config_refresh_profile_name() {
+#if defined(VX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER)
+	return "ALL_BANK_TIMER";
+#elif defined(VX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_OFF)
+	return "OFF";
+#else
+#error "VX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE is not set"
+#endif
+}
+
+const char* config_ecc_mode_name() {
+#if defined(VX_CFG_PLATFORM_MEMORY_DRAM_ECC_MODE_SECDED)
+	return "SECDED";
+#elif defined(VX_CFG_PLATFORM_MEMORY_DRAM_ECC_MODE_OFF)
+	return "OFF";
+#else
+#error "VX_CFG_PLATFORM_MEMORY_DRAM_ECC_MODE is not set"
+#endif
+}
+
 const char* config_timing_name() {
 #if defined(VX_CFG_PLATFORM_MEMORY_DRAM_TIMING_HBM2_2000Mbps)
 	return "HBM2_2000Mbps";
@@ -190,6 +210,23 @@ public:
 			fail(std::string("DramSim: VX_CFG_PLATFORM_MEMORY_DRAM_DENSITY='") + std::to_string(density)
 				+ "' is fixed by org preset '" + standard->org_preset + "' (expected "
 				+ std::to_string(standard->density) + ")");
+		}
+		const char* refresh_profile = config_refresh_profile_name();
+		if (std::strcmp(refresh_profile, "OFF") != 0
+			&& std::strcmp(refresh_profile, "ALL_BANK_TIMER") != 0) {
+			fail(std::string("DramSim: unsupported VX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE='")
+				+ refresh_profile + "' (supported: OFF, ALL_BANK_TIMER)");
+		}
+		if (std::strcmp(refresh_profile, "ALL_BANK_TIMER") == 0
+			&& (VX_DRAM_T_REFI <= 0 || VX_DRAM_T_RFC <= 0)) {
+			fail(std::string("DramSim: VX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE='")
+				+ refresh_profile + "' needs a timing profile with T_REFI and T_RFC");
+		}
+		const char* ecc_mode = config_ecc_mode_name();
+		if (std::strcmp(ecc_mode, "OFF") != 0
+			&& std::strcmp(ecc_mode, "SECDED") != 0) {
+			fail(std::string("DramSim: unsupported VX_CFG_PLATFORM_MEMORY_DRAM_ECC_MODE='")
+				+ ecc_mode + "' (supported: OFF, SECDED)");
 		}
 
 		Ramulator::ConfigNode dram_config = Ramulator::Config::parse_config_string(standard->config_yaml);

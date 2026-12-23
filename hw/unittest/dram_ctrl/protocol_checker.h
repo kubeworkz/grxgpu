@@ -21,6 +21,11 @@ enum CheckRule : uint32_t {
   RULE_WR_BE       = 1u << 13,
   RULE_CHECK_COL   = 1u << 14,
   RULE_CHECK_LANE  = 1u << 15,
+  RULE_TRC         = 1u << 16,
+  RULE_FAW         = 1u << 17,
+  RULE_TCCD        = 1u << 18,
+  RULE_TRRD        = 1u << 19,
+  RULE_TRTP        = 1u << 20,
 };
 
 struct CmdLogEntry {
@@ -61,11 +66,20 @@ private:
   int64_t pre_time_[NUM_BANKS] = {};
   bool wr_bank_valid_[NUM_BANKS] = {};
   int64_t wr_bank_time_[NUM_BANKS] = {};
+  bool rd_bank_valid_[NUM_BANKS] = {};
+  int64_t rd_bank_time_[NUM_BANKS] = {};
 
   bool last_rd_valid_ = false;
   int64_t last_rd_time_ = 0;
+  int last_rd_bank_ = 0;
   bool last_wr_valid_ = false;
   int64_t last_wr_time_ = 0;
+  int last_wr_bank_ = 0;
+  bool last_act_valid_ = false;
+  int64_t last_act_time_ = 0;
+  int last_act_bank_ = 0;
+  bool act_hist_valid_[4] = {};
+  int64_t act_hist_time_[4] = {};
   bool last_ref_valid_ = false;
   int64_t last_ref_time_ = 0;
 

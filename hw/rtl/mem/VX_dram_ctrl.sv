@@ -23,6 +23,7 @@
 module VX_dram_ctrl #(
     parameter COL_BITS             = 4,
     parameter BANK_BITS            = 2,
+    parameter BANKS_PER_GROUP_BITS = BANK_BITS,
     parameter ROW_BITS             = 8,
     parameter ADDR_WIDTH           = COL_BITS + BANK_BITS + ROW_BITS,
     parameter DATA_WIDTH           = 512,
@@ -33,10 +34,22 @@ module VX_dram_ctrl #(
     parameter [31:0] T_RCD         = 32'd3,
     parameter [31:0] T_RAS         = 32'd6,
     parameter [31:0] T_RP          = 32'd2,
+    parameter [31:0] T_RPAB        = T_RP,
+    parameter [31:0] T_RC          = 32'd1,
     parameter [31:0] T_RFC         = 32'd6,
     parameter [31:0] T_WR          = 32'd4,
-    parameter [31:0] T_WTR         = 32'd2,
-    parameter [31:0] T_RTW         = 32'd2
+    parameter [31:0] T_RTP         = 32'd1,
+    parameter [31:0] T_CCD_S       = 32'd1,
+    parameter [31:0] T_CCD_L       = 32'd1,
+    parameter [31:0] T_WTR_S       = 32'd2,
+    parameter [31:0] T_WTR_L       = 32'd2,
+    parameter [31:0] T_RTW_S       = 32'd2,
+    parameter [31:0] T_RTW_L       = 32'd2,
+    parameter [31:0] T_RRD_S       = 32'd1,
+    parameter [31:0] T_RRD_L       = 32'd1,
+    parameter [31:0] T_FAW         = 32'd4,
+    parameter ECC_ENABLE           = 1,
+    parameter ECC_INJECT_ENABLE    = 0
 ) (
     input  wire                     clk,
     input  wire                     reset,
@@ -59,6 +72,15 @@ module VX_dram_ctrl #(
 
     // refresh request
     input  wire                     refresh_req,
+    output wire                     refresh_pending,
+    output wire                     refresh_active,
+
+    // simulation ECC injection
+    input  wire                     ecc_inject_valid,
+    input  wire [2:0]               ecc_inject_word,
+    input  wire [6:0]               ecc_inject_lane,
+    input  wire                     ecc_inject_double,
+    input  wire                     ecc_fault_clear,
 
     // PHY boundary
     output wire                     train_req,
@@ -83,7 +105,10 @@ module VX_dram_ctrl #(
     // status
     output wire                     enabled,
     output wire [31:0]              ecc_corrected_count,
-    output wire [31:0]              ecc_uncorrected_count
+    output wire [31:0]              ecc_uncorrected_count,
+    output wire                     ecc_fault_sticky,
+    output wire                     ecc_fault_uncorrected,
+    output wire [7:0]               ecc_last_syndrome
 );
     localparam NUM_BANKS  = 1 << BANK_BITS;
     localparam NUM_COLS   = 1 << COL_BITS;
@@ -117,6 +142,49 @@ module VX_dram_ctrl #(
                    ("unsupported ECC word geometry"))
     `STATIC_ASSERT(DATA_COLS == CHECK_COL && NUM_COLS > CHECK_COL,
                    ("unsupported check-byte column map"))
+    `STATIC_ASSERT(BANKS_PER_GROUP_BITS > 0 && BANKS_PER_GROUP_BITS <= BANK_BITS,
+                   ("unsupported bank-group geometry"))
+
+    function automatic integer bank_group(input [BANK_BITS-1:0] bank);
+        bank_group = {{(32-BANK_BITS){1'b0}}, bank} >> BANKS_PER_GROUP_BITS;
+    endfunction
+
+    function automatic [6:0] inject_second_lane(input [6:0] lane);
+        inject_second_lane = (lane < 7'd71) ? (lane + 7'd1) : (lane - 7'd1);
+    endfunction
+
+    function automatic [DATA_WIDTH-1:0] inject_data_lane(
+        input [DATA_WIDTH-1:0] blk,
+        input [2:0] word,
+        input [6:0] lane
+    );
+        reg [8:0] bit_index;
+        begin
+            inject_data_lane = blk;
+            if (lane < 7'd64) begin
+                bit_index = 9'(word) * 9'd64 + 9'(lane);
+                inject_data_lane[bit_index] = ~blk[bit_index];
+            end
+        end
+    endfunction
+
+    function automatic [DATA_WIDTH-1:0] inject_check_lane(
+        input [DATA_WIDTH-1:0] blk,
+        input [COL_BITS-1:0] col,
+        input [2:0] word,
+        input [6:0] lane
+    );
+        reg [5:0] byte_index;
+        reg [8:0] bit_index;
+        begin
+            inject_check_lane = blk;
+            if ((lane >= 7'd64) && (lane < 7'd72)) begin
+                byte_index = 6'(col) * 6'd8 + 6'(word);
+                bit_index = 9'(byte_index) * 9'd8 + 9'(lane) - 9'd64;
+                inject_check_lane[bit_index] = ~blk[bit_index];
+            end
+        end
+    endfunction
 
     reg [1:0]  state;
     reg [31:0] cyc;
@@ -142,14 +210,30 @@ module VX_dram_ctrl #(
     reg [31:0]          pre_time   [0:NUM_BANKS-1];
     reg [NUM_BANKS-1:0] wr_bank_valid;
     reg [31:0]          wr_bank_time [0:NUM_BANKS-1];
+    reg [NUM_BANKS-1:0] rd_bank_valid;
+    reg [31:0]          rd_bank_time [0:NUM_BANKS-1];
     reg                 last_rd_valid;
     reg [31:0]          last_rd_time;
+    reg [BANK_BITS-1:0] last_rd_bank;
     reg                 last_wr_valid;
     reg [31:0]          last_wr_time;
+    reg [BANK_BITS-1:0] last_wr_bank;
+    reg                 last_act_valid;
+    reg [31:0]          last_act_time;
+    reg [BANK_BITS-1:0] last_act_bank;
+    reg [3:0]           act_hist_valid;
+    reg [31:0]          act_hist_time [0:3];
     reg                 last_ref_valid;
     reg [31:0]          last_ref_time;
 
-    reg                 refresh_pending;
+    reg                 refresh_pending_r;
+    reg                 ecc_fault_sticky_r;
+    reg                 ecc_fault_uncorr_r;
+    reg [7:0]           ecc_last_syndrome_r;
+    reg                 inj_valid_r;
+    reg [2:0]           inj_word_r;
+    reg [6:0]           inj_lane_r;
+    reg                 inj_double_r;
 
     // registered command and write data
     reg                 cmd_valid_r;
@@ -191,9 +275,9 @@ module VX_dram_ctrl #(
     reg [TAG_WIDTH-1:0] rsp_tag_r;
     reg                 rsp_corr_r;
     reg                 rsp_uncorr_r;
+    reg [31:0]          corr_count_r;
+    reg [31:0]          uncorr_count_r;
 
-    reg [31:0] corr_count_r;
-    reg [31:0] uncorr_count_r;
 
     // scheduler output
     reg                 sched_valid;
@@ -209,12 +293,18 @@ module VX_dram_ctrl #(
 
     wire rd_check_issue_ok = bank_open[rd_bank_r] && (bank_row[rd_bank_r] == rd_row_r)
         && act_valid[rd_bank_r] && (cyc - act_time[rd_bank_r] >= T_RCD)
-        && (!last_wr_valid || (cyc - last_wr_time >= T_WTR))
+        && (!last_wr_valid || (cyc - last_wr_time >=
+            ((bank_group(rd_bank_r) == bank_group(last_wr_bank)) ? T_WTR_L : T_WTR_S)))
+        && (!last_rd_valid || (cyc - last_rd_time >=
+            ((bank_group(rd_bank_r) == bank_group(last_rd_bank)) ? T_CCD_L : T_CCD_S)))
         && (rd_is_rmw_r || !rsp_valid_r);
 
     wire txn_wr_issue_ok = bank_open[txn_bank_r] && (bank_row[txn_bank_r] == txn_row_r)
         && act_valid[txn_bank_r] && (cyc - act_time[txn_bank_r] >= T_RCD)
-        && (!last_rd_valid || (cyc - last_rd_time >= T_RTW));
+        && (!last_rd_valid || (cyc - last_rd_time >=
+            ((bank_group(txn_bank_r) == bank_group(last_rd_bank)) ? T_RTW_L : T_RTW_S)))
+        && (!last_wr_valid || (cyc - last_wr_time >=
+            ((bank_group(txn_bank_r) == bank_group(last_wr_bank)) ? T_CCD_L : T_CCD_S)));
 
     wire [DATA_WIDTH-1:0] check_wr_data =
         {{(DATA_WIDTH-ECC_WIDTH){1'b0}}, txn_check_r} << (txn_col_r * WORD_WIDTH);
@@ -251,6 +341,7 @@ module VX_dram_ctrl #(
         reg [BANK_BITS-1:0] pick_bank;
         reg [ROW_BITS-1:0]  pick_row;
         reg [COL_BITS-1:0]  pick_col;
+        reg [BANK_BITS-1:0] pick_group;
         reg ref_bank_found;
         reg [BANK_BITS-1:0] ref_bank;
         reg pre_ok;
@@ -281,6 +372,7 @@ module VX_dram_ctrl #(
         pick_bank = '0;
         pick_row = '0;
         pick_col = '0;
+        pick_group = '0;
         ref_bank_found = 1'b0;
         ref_bank = '0;
         pre_ok = 1'b0;
@@ -373,6 +465,7 @@ module VX_dram_ctrl #(
         pick_row = q_row[pick_idx];
         pick_col = q_col[pick_idx];
         pick_partial = (q_byteen[pick_idx] != {BLOCK_BYTES{1'b1}});
+        pick_group = BANK_BITS'(bank_group(pick_bank));
 
         if (state == ST_INIT && !cmd_valid_r) begin
             sched_valid = 1'b1;
@@ -404,7 +497,7 @@ module VX_dram_ctrl #(
                     end
                 end
             end else if ((rd_stage == 3'd0) && (wr_stage == 2'd0)) begin
-                if (refresh_pending) begin
+                if (refresh_pending_r) begin
                     ref_bank_found = 1'b0;
                     ref_bank = '0;
                     for (b = 0; b < NUM_BANKS; b = b + 1) begin
@@ -415,6 +508,7 @@ module VX_dram_ctrl #(
                     end
                     if (ref_bank_found) begin
                         if (act_valid[ref_bank] && (cyc - act_time[ref_bank] >= T_RAS)
+                            && (!rd_bank_valid[ref_bank] || (cyc - rd_bank_time[ref_bank] >= T_RTP))
                             && (!wr_bank_valid[ref_bank] || (cyc - wr_bank_time[ref_bank] >= T_WR))) begin
                             sched_valid = 1'b1;
                             sched_type = CMD_PRE;
@@ -423,7 +517,7 @@ module VX_dram_ctrl #(
                     end else begin
                         pre_ok = 1'b1;
                         for (b = 0; b < NUM_BANKS; b = b + 1) begin
-                            if (pre_valid[b] && (cyc - pre_time[b] < T_RP)) begin
+                            if (pre_valid[b] && (cyc - pre_time[b] < T_RPAB)) begin
                                 pre_ok = 1'b0;
                             end
                         end
@@ -438,7 +532,10 @@ module VX_dram_ctrl #(
                         if (bank_row[pick_bank] == pick_row) begin
                             if (pick_write && !pick_partial) begin
                                 if (act_valid[pick_bank] && (cyc - act_time[pick_bank] >= T_RCD)
-                                    && (!last_rd_valid || (cyc - last_rd_time >= T_RTW))) begin
+                                    && (!last_rd_valid || (cyc - last_rd_time >=
+                                        ((pick_group == BANK_BITS'(bank_group(last_rd_bank))) ? T_RTW_L : T_RTW_S)))
+                                    && (!last_wr_valid || (cyc - last_wr_time >=
+                                        ((pick_group == BANK_BITS'(bank_group(last_wr_bank))) ? T_CCD_L : T_CCD_S)))) begin
                                     sched_valid = 1'b1;
                                     sched_type = CMD_WR;
                                     sched_bank = pick_bank;
@@ -451,7 +548,10 @@ module VX_dram_ctrl #(
                             end else begin
                                 if (!rsp_valid_r && act_valid[pick_bank]
                                     && (cyc - act_time[pick_bank] >= T_RCD)
-                                    && (!last_wr_valid || (cyc - last_wr_time >= T_WTR))) begin
+                                    && (!last_wr_valid || (cyc - last_wr_time >=
+                                        ((pick_group == BANK_BITS'(bank_group(last_wr_bank))) ? T_WTR_L : T_WTR_S)))
+                                    && (!last_rd_valid || (cyc - last_rd_time >=
+                                        ((pick_group == BANK_BITS'(bank_group(last_rd_bank))) ? T_CCD_L : T_CCD_S)))) begin
                                     sched_valid = 1'b1;
                                     sched_type = CMD_RD;
                                     sched_bank = pick_bank;
@@ -463,6 +563,7 @@ module VX_dram_ctrl #(
                             end
                         end else begin
                             if (act_valid[pick_bank] && (cyc - act_time[pick_bank] >= T_RAS)
+                                && (!rd_bank_valid[pick_bank] || (cyc - rd_bank_time[pick_bank] >= T_RTP))
                                 && (!wr_bank_valid[pick_bank] || (cyc - wr_bank_time[pick_bank] >= T_WR))) begin
                                 sched_valid = 1'b1;
                                 sched_type = CMD_PRE;
@@ -471,7 +572,11 @@ module VX_dram_ctrl #(
                         end
                     end else begin
                         if ((!pre_valid[pick_bank] || (cyc - pre_time[pick_bank] >= T_RP))
-                            && (!last_ref_valid || (cyc - last_ref_time >= T_RFC))) begin
+                            && (!act_valid[pick_bank] || (cyc - act_time[pick_bank] >= T_RC))
+                            && (!last_ref_valid || (cyc - last_ref_time >= T_RFC))
+                            && (!last_act_valid || (cyc - last_act_time >=
+                                ((pick_group == BANK_BITS'(bank_group(last_act_bank))) ? T_RRD_L : T_RRD_S)))
+                            && (!act_hist_valid[3] || (cyc - act_hist_time[3] >= T_FAW))) begin
                             sched_valid = 1'b1;
                             sched_type = CMD_ACT;
                             sched_bank = pick_bank;
@@ -488,6 +593,7 @@ module VX_dram_ctrl #(
     wire [ECC_WIDTH-1:0] rd_check_entry =
         rd_check_block_r[rd_col_r * WORD_WIDTH +: ECC_WIDTH];
     wire [DATA_WIDTH-1:0] dec_cor_data;
+    wire [DATA_WIDTH-1:0] rd_base_data = (ECC_ENABLE != 0) ? dec_cor_data : rd_block_r;
 
     reg [DATA_WIDTH-1:0] merged_data;
     always_comb begin : g_merge
@@ -496,7 +602,7 @@ module VX_dram_ctrl #(
             if (rd_byteen_r[bi]) begin
                 merged_data[bi*8 +: 8] = rd_wdata_r[bi*8 +: 8];
             end else begin
-                merged_data[bi*8 +: 8] = dec_cor_data[bi*8 +: 8];
+                merged_data[bi*8 +: 8] = rd_base_data[bi*8 +: 8];
             end
         end
     end
@@ -529,12 +635,32 @@ module VX_dram_ctrl #(
 
     wire dec_any_corr = |dec_corr_vec;
     wire dec_any_uncorr = |dec_uncorr_vec;
+    wire resolved_corr = (ECC_ENABLE != 0) && dec_any_corr;
+    wire resolved_uncorr = (ECC_ENABLE != 0) && dec_any_uncorr;
+
+    reg [7:0] error_syndrome;
+    always_comb begin : g_err_syndrome
+        integer sw;
+        error_syndrome = 8'd0;
+        for (sw = NUM_WORDS - 1; sw >= 0; sw = sw - 1) begin
+            if (dec_corr_vec[sw] || dec_uncorr_vec[sw]) begin
+                error_syndrome = dec_syndrome[sw * WORD_ECC +: WORD_ECC];
+            end
+        end
+    end
+
+    wire inject_active =
+`ifdef SIMULATION
+        (ECC_INJECT_ENABLE != 0) && ecc_inject_valid;
+`else
+        1'b0;
+`endif
 
     assign train_req = (state == ST_TRAIN);
     assign enabled = (state == ST_RUN);
 
     wire req_col_ok = (req_addr[COL_BITS-1:0] < COL_BITS'(DATA_COLS));
-    assign req_ready = (state == ST_RUN) && free_found && req_col_ok;
+    assign req_ready = (state == ST_RUN) && free_found && req_col_ok && !refresh_pending_r;
     assign rsp_valid = rsp_valid_r;
     assign rsp_rdata = rsp_data_r;
     assign rsp_tag = rsp_tag_r;
@@ -553,8 +679,13 @@ module VX_dram_ctrl #(
 
     assign rd_ready = (rd_stage == 3'd1) || (rd_stage == 3'd2);
 
+    assign refresh_pending = refresh_pending_r;
+    assign refresh_active = refresh_pending_r && (rd_stage == 3'd0) && (wr_stage == 2'd0);
     assign ecc_corrected_count = corr_count_r;
     assign ecc_uncorrected_count = uncorr_count_r;
+    assign ecc_fault_sticky = ecc_fault_sticky_r;
+    assign ecc_fault_uncorrected = ecc_fault_uncorr_r;
+    assign ecc_last_syndrome = ecc_last_syndrome_r;
 
     wire cmd_fire = cmd_valid_r && cmd_ready
         && ((cmd_type_r != CMD_WR) || (wr_valid_r && wr_ready));
@@ -570,13 +701,20 @@ module VX_dram_ctrl #(
             act_valid <= '0;
             pre_valid <= '0;
             wr_bank_valid <= '0;
+            rd_bank_valid <= '0;
             last_rd_valid <= 1'b0;
             last_rd_time <= 32'd0;
+            last_rd_bank <= '0;
             last_wr_valid <= 1'b0;
             last_wr_time <= 32'd0;
+            last_wr_bank <= '0;
+            last_act_valid <= 1'b0;
+            last_act_time <= 32'd0;
+            last_act_bank <= '0;
+            act_hist_valid <= '0;
             last_ref_valid <= 1'b0;
             last_ref_time <= 32'd0;
-            refresh_pending <= 1'b0;
+            refresh_pending_r <= 1'b0;
             cmd_valid_r <= 1'b0;
             cmd_type_r <= CMD_NOP;
             cmd_bank_r <= '0;
@@ -611,6 +749,13 @@ module VX_dram_ctrl #(
             rsp_uncorr_r <= 1'b0;
             corr_count_r <= 32'd0;
             uncorr_count_r <= 32'd0;
+            ecc_fault_sticky_r <= 1'b0;
+            ecc_fault_uncorr_r <= 1'b0;
+            ecc_last_syndrome_r <= 8'd0;
+            inj_valid_r <= 1'b0;
+            inj_word_r <= 3'd0;
+            inj_lane_r <= 7'd0;
+            inj_double_r <= 1'b0;
             for (integer i = 0; i < REQ_DEPTH; i = i + 1) begin
                 q_bank[i] <= '0;
                 q_row[i] <= '0;
@@ -625,12 +770,22 @@ module VX_dram_ctrl #(
                 act_time[b] <= 32'd0;
                 pre_time[b] <= 32'd0;
                 wr_bank_time[b] <= 32'd0;
+                rd_bank_time[b] <= 32'd0;
+            end
+            for (integer h = 0; h < 4; h = h + 1) begin
+                act_hist_time[h] <= 32'd0;
             end
         end else begin
             cyc <= cyc + 32'd1;
 
             if (refresh_req && (state == ST_RUN)) begin
-                refresh_pending <= 1'b1;
+                refresh_pending_r <= 1'b1;
+            end
+
+            if (ecc_fault_clear) begin
+                ecc_fault_sticky_r <= 1'b0;
+                ecc_fault_uncorr_r <= 1'b0;
+                ecc_last_syndrome_r <= 8'd0;
             end
 
             if (rsp_valid_r && rsp_ready) begin
@@ -640,33 +795,55 @@ module VX_dram_ctrl #(
             // Read response pipeline: first data block, then check block,
             // then decode/merge.
             if (rd_stage == 3'd4) begin
-                if (dec_any_corr) begin
+                if (resolved_corr) begin
                     corr_count_r <= corr_count_r + 32'd1;
+                    ecc_fault_sticky_r <= 1'b1;
+                    ecc_last_syndrome_r <= error_syndrome;
                 end
-                if (dec_any_uncorr) begin
+                if (resolved_uncorr) begin
                     uncorr_count_r <= uncorr_count_r + 32'd1;
+                    ecc_fault_sticky_r <= 1'b1;
+                    ecc_fault_uncorr_r <= 1'b1;
+                    ecc_last_syndrome_r <= error_syndrome;
                 end
                 if (rd_is_rmw_r) begin
-                    txn_bank_r <= rd_bank_r;
-                    txn_row_r <= rd_row_r;
-                    txn_col_r <= rd_col_r;
-                    txn_data_r <= merged_data;
-                    txn_check_r <= enc_check;
-                    wr_stage <= 2'd1;
+                    if (!resolved_uncorr) begin
+                        txn_bank_r <= rd_bank_r;
+                        txn_row_r <= rd_row_r;
+                        txn_col_r <= rd_col_r;
+                        txn_data_r <= merged_data;
+                        txn_check_r <= enc_check;
+                        wr_stage <= 2'd1;
+                    end
                 end else begin
                     rsp_valid_r <= 1'b1;
-                    rsp_data_r <= dec_cor_data;
+                    rsp_data_r <= rd_base_data;
                     rsp_tag_r <= rd_tag_r;
-                    rsp_corr_r <= dec_any_corr;
-                    rsp_uncorr_r <= dec_any_uncorr;
+                    rsp_corr_r <= resolved_corr;
+                    rsp_uncorr_r <= resolved_uncorr;
                 end
                 rd_stage <= 3'd0;
             end else if (rd_ready && rd_valid) begin
                 if (rd_stage == 3'd1) begin
-                    rd_block_r <= rd_data;
-                    rd_stage <= 3'd3;
+                    if (inj_valid_r) begin
+                        rd_block_r <= inject_data_lane(
+                            inject_data_lane(rd_data, inj_word_r, inj_lane_r),
+                            inj_word_r,
+                            inj_double_r ? inject_second_lane(inj_lane_r) : 7'd127);
+                    end else begin
+                        rd_block_r <= rd_data;
+                    end
+                    rd_stage <= (ECC_ENABLE != 0) ? 3'd3 : 3'd4;
                 end else if (rd_stage == 3'd2) begin
-                    rd_check_block_r <= rd_data;
+                    if (inj_valid_r) begin
+                        rd_check_block_r <= inject_check_lane(
+                            inject_check_lane(rd_data, rd_col_r, inj_word_r, inj_lane_r),
+                            rd_col_r,
+                            inj_word_r,
+                            inj_double_r ? inject_second_lane(inj_lane_r) : 7'd127);
+                    end else begin
+                        rd_check_block_r <= rd_data;
+                    end
                     rd_stage <= 3'd4;
                 end
             end
@@ -680,6 +857,14 @@ module VX_dram_ctrl #(
                         bank_row[cmd_bank_r] <= cmd_row_r;
                         act_valid[cmd_bank_r] <= 1'b1;
                         act_time[cmd_bank_r] <= cyc;
+                        last_act_valid <= 1'b1;
+                        last_act_time <= cyc;
+                        last_act_bank <= cmd_bank_r;
+                        act_hist_time[3] <= act_hist_time[2];
+                        act_hist_time[2] <= act_hist_time[1];
+                        act_hist_time[1] <= act_hist_time[0];
+                        act_hist_time[0] <= cyc;
+                        act_hist_valid <= {act_hist_valid[2:0], 1'b1};
                     end
                     CMD_PRE: begin
                         bank_open[cmd_bank_r] <= 1'b0;
@@ -689,6 +874,9 @@ module VX_dram_ctrl #(
                     CMD_RD: begin
                         last_rd_valid <= 1'b1;
                         last_rd_time <= cyc;
+                        last_rd_bank <= cmd_bank_r;
+                        rd_bank_valid[cmd_bank_r] <= 1'b1;
+                        rd_bank_time[cmd_bank_r] <= cyc;
                         if (cmd_aux_r == AK_RD_CHECK) begin
                             rd_stage <= 3'd2;
                         end else begin
@@ -701,24 +889,29 @@ module VX_dram_ctrl #(
                             rd_wdata_r <= q_wdata[cmd_req_idx];
                             rd_byteen_r <= q_byteen[cmd_req_idx];
                             rd_stage <= 3'd1;
+                            inj_valid_r <= inject_active;
+                            inj_word_r <= ecc_inject_word;
+                            inj_lane_r <= ecc_inject_lane;
+                            inj_double_r <= ecc_inject_double;
                         end
                     end
                     CMD_WR: begin
                         last_wr_valid <= 1'b1;
                         last_wr_time <= cyc;
+                        last_wr_bank <= cmd_bank_r;
                         wr_bank_valid[cmd_bank_r] <= 1'b1;
                         wr_bank_time[cmd_bank_r] <= cyc;
                         if (cmd_aux_r == AK_WR_CHECK) begin
                             wr_stage <= 2'd0;
                         end else if (cmd_aux_r == AK_TXN_DATA_WR) begin
-                            wr_stage <= 2'd2;
+                            wr_stage <= (ECC_ENABLE != 0) ? 2'd2 : 2'd0;
                         end else begin
                             q_valid[cmd_req_idx] <= 1'b0;
                             txn_bank_r <= cmd_bank_r;
                             txn_row_r <= cmd_row_r;
                             txn_col_r <= cmd_col_r;
                             txn_check_r <= wr_check_r;
-                            wr_stage <= 2'd2;
+                            wr_stage <= (ECC_ENABLE != 0) ? 2'd2 : 2'd0;
                         end
                     end
                     CMD_REF: begin
@@ -727,7 +920,7 @@ module VX_dram_ctrl #(
                         if (state == ST_INIT) begin
                             state <= ST_RUN;
                         end else begin
-                            refresh_pending <= 1'b0;
+                            refresh_pending_r <= 1'b0;
                         end
                     end
                     default: begin

@@ -2,12 +2,10 @@
 #include <cstdio>
 #include <cstdlib>
 
-DramModel::DramModel()
-    : mem_(static_cast<size_t>(NUM_BANKS) * NUM_ROWS * NUM_COLS) {
-}
+DramModel::DramModel() = default;
 
-int DramModel::index_of(int bank, int row, int col) {
-  return (bank * NUM_ROWS + row) * NUM_COLS + col;
+uint64_t DramModel::index_of(int bank, int row, int col) {
+  return (static_cast<uint64_t>(bank) * NUM_ROWS + row) * NUM_COLS + col;
 }
 
 void DramModel::fail(const char* what) const {
@@ -16,11 +14,13 @@ void DramModel::fail(const char* what) const {
 }
 
 Block DramModel::data_block(int bank, int row, int col) const {
-  return mem_[index_of(bank, row, col)];
+  const auto it = mem_.find(index_of(bank, row, col));
+  return it == mem_.end() ? Block{} : it->second;
 }
 
 Block DramModel::check_block(int bank, int row) const {
-  return mem_[index_of(bank, row, CHECK_COL)];
+  const auto it = mem_.find(index_of(bank, row, CHECK_COL));
+  return it == mem_.end() ? Block{} : it->second;
 }
 
 void DramModel::corrupt(int bank, int row, int col, int word, int bit) {
@@ -32,9 +32,9 @@ void DramModel::corrupt(int bank, int row, int col, int word, int bit) {
     data[word * 8 + (bit / 8)] ^= static_cast<uint8_t>(1u << (bit % 8));
   } else if (bit < WORD_WIDTH + WORD_ECC) {
     Block& check = mem_[index_of(bank, row, CHECK_COL)];
-    const int byte_index = col * WORD_ECC + ((bit - WORD_WIDTH) / 8);
+    const int byte_index = col * NUM_WORDS + word;
     check[byte_index] ^= static_cast<uint8_t>(
-        1u << ((bit - WORD_WIDTH) % 8));
+        1u << (bit - WORD_WIDTH));
   } else {
     fail("corrupt bit out of range");
   }
@@ -118,14 +118,16 @@ void DramModel::step(const Sample& s) {
       ++wr_accept_count_;
     }
     break;
-  case CMD_RD:
+  case CMD_RD: {
     if (read_pending_ || rd_valid_) {
       fail("read accepted while a read response is pending");
     }
-    read_block_ = mem_[index_of(s.cmd_bank, s.cmd_row, s.cmd_col)];
+    const auto it = mem_.find(index_of(s.cmd_bank, s.cmd_row, s.cmd_col));
+    read_block_ = it == mem_.end() ? Block{} : it->second;
     read_pending_ = true;
     read_delay_ = READ_LATENCY;
     break;
+  }
   case CMD_ACT:
   case CMD_PRE:
   case CMD_REF:
