@@ -74,7 +74,6 @@ struct Sample {
 
   bool rd_ready = false;
 
-  bool req_valid = false;
   bool req_ready = false;
 
   bool rsp_valid = false;

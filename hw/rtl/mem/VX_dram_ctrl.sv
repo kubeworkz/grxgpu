@@ -207,6 +207,20 @@ module VX_dram_ctrl #(
     reg                 free_found;
     reg [IDX_W-1:0]     free_idx;
 
+    wire rd_check_issue_ok = bank_open[rd_bank_r] && (bank_row[rd_bank_r] == rd_row_r)
+        && act_valid[rd_bank_r] && (cyc - act_time[rd_bank_r] >= T_RCD)
+        && (!last_wr_valid || (cyc - last_wr_time >= T_WTR))
+        && (rd_is_rmw_r || !rsp_valid_r);
+
+    wire txn_wr_issue_ok = bank_open[txn_bank_r] && (bank_row[txn_bank_r] == txn_row_r)
+        && act_valid[txn_bank_r] && (cyc - act_time[txn_bank_r] >= T_RCD)
+        && (!last_rd_valid || (cyc - last_rd_time >= T_RTW));
+
+    wire [DATA_WIDTH-1:0] check_wr_data =
+        {{(DATA_WIDTH-ECC_WIDTH){1'b0}}, txn_check_r} << (txn_col_r * WORD_WIDTH);
+    wire [BLOCK_BYTES-1:0] check_wr_be =
+        {{(BLOCK_BYTES-8){1'b0}}, 8'hff} << (txn_col_r * 8);
+
     always_comb begin : g_sched
         integer i;
         integer j;
@@ -241,7 +255,6 @@ module VX_dram_ctrl #(
         reg [BANK_BITS-1:0] ref_bank;
         reg pre_ok;
         reg ref_ok;
-        reg [DATA_WIDTH-1:0] check_wr_data;
 
         blocked = 1'b0;
         drain_mode = 1'b0;
@@ -361,20 +374,12 @@ module VX_dram_ctrl #(
         pick_col = q_col[pick_idx];
         pick_partial = (q_byteen[pick_idx] != {BLOCK_BYTES{1'b1}});
 
-        check_wr_data = {{(DATA_WIDTH-ECC_WIDTH){1'b0}}, txn_check_r}
-                        << (txn_col_r * WORD_WIDTH);
-
         if (state == ST_INIT && !cmd_valid_r) begin
             sched_valid = 1'b1;
             sched_type = CMD_REF;
         end else if (state == ST_RUN && !cmd_valid_r) begin
             if (rd_stage == 3'd3) begin
-                // Issue the check-block read for a data block read or RMW read.
-                if (bank_open[rd_bank_r] && (bank_row[rd_bank_r] == rd_row_r)
-                    && act_valid[rd_bank_r]
-                    && (cyc - act_time[rd_bank_r] >= T_RCD)
-                    && (!last_wr_valid || (cyc - last_wr_time >= T_WTR))
-                    && (rd_is_rmw_r || !rsp_valid_r)) begin
+                if (rd_check_issue_ok) begin
                     sched_valid = 1'b1;
                     sched_type = CMD_RD;
                     sched_bank = rd_bank_r;
@@ -382,33 +387,21 @@ module VX_dram_ctrl #(
                     sched_col = COL_BITS'(CHECK_COL);
                     sched_aux = AK_RD_CHECK;
                 end
-            end else if (wr_stage == 2'd1) begin
-                // RMW merged data block write.
-                if (bank_open[txn_bank_r] && (bank_row[txn_bank_r] == txn_row_r)
-                    && act_valid[txn_bank_r]
-                    && (cyc - act_time[txn_bank_r] >= T_RCD)
-                    && (!last_rd_valid || (cyc - last_rd_time >= T_RTW))) begin
+            end else if (wr_stage != 2'd0) begin
+                if (txn_wr_issue_ok) begin
                     sched_valid = 1'b1;
                     sched_type = CMD_WR;
                     sched_bank = txn_bank_r;
                     sched_row = txn_row_r;
-                    sched_col = txn_col_r;
-                    sched_aux = AK_TXN_DATA_WR;
-                    sched_wdata = txn_data_r;
-                end
-            end else if (wr_stage == 2'd2) begin
-                // Update the check-byte entry in the reserved check column.
-                if (bank_open[txn_bank_r] && (bank_row[txn_bank_r] == txn_row_r)
-                    && act_valid[txn_bank_r]
-                    && (cyc - act_time[txn_bank_r] >= T_RCD)
-                    && (!last_rd_valid || (cyc - last_rd_time >= T_RTW))) begin
-                    sched_valid = 1'b1;
-                    sched_type = CMD_WR;
-                    sched_bank = txn_bank_r;
-                    sched_row = txn_row_r;
-                    sched_col = COL_BITS'(CHECK_COL);
-                    sched_aux = AK_WR_CHECK;
-                    sched_wdata = check_wr_data;
+                    if (wr_stage == 2'd1) begin
+                        sched_col = txn_col_r;
+                        sched_aux = AK_TXN_DATA_WR;
+                        sched_wdata = txn_data_r;
+                    end else begin
+                        sched_col = COL_BITS'(CHECK_COL);
+                        sched_aux = AK_WR_CHECK;
+                        sched_wdata = check_wr_data;
+                    end
                 end
             end else if ((rd_stage == 3'd0) && (wr_stage == 2'd0)) begin
                 if (refresh_pending) begin
@@ -443,31 +436,17 @@ module VX_dram_ctrl #(
                 end else if (pick_valid) begin
                     if (bank_open[pick_bank]) begin
                         if (bank_row[pick_bank] == pick_row) begin
-                            if (pick_write) begin
-                                if (pick_partial) begin
-                                    if (!rsp_valid_r && act_valid[pick_bank]
-                                        && (cyc - act_time[pick_bank] >= T_RCD)
-                                        && (!last_wr_valid || (cyc - last_wr_time >= T_WTR))) begin
-                                        sched_valid = 1'b1;
-                                        sched_type = CMD_RD;
-                                        sched_bank = pick_bank;
-                                        sched_row = pick_row;
-                                        sched_col = pick_col;
-                                        sched_req_idx = pick_idx;
-                                        sched_aux = AK_QUEUE;
-                                    end
-                                end else begin
-                                    if (act_valid[pick_bank] && (cyc - act_time[pick_bank] >= T_RCD)
-                                        && (!last_rd_valid || (cyc - last_rd_time >= T_RTW))) begin
-                                        sched_valid = 1'b1;
-                                        sched_type = CMD_WR;
-                                        sched_bank = pick_bank;
-                                        sched_row = pick_row;
-                                        sched_col = pick_col;
-                                        sched_req_idx = pick_idx;
-                                        sched_aux = AK_QUEUE;
-                                        sched_wdata = q_wdata[pick_idx];
-                                    end
+                            if (pick_write && !pick_partial) begin
+                                if (act_valid[pick_bank] && (cyc - act_time[pick_bank] >= T_RCD)
+                                    && (!last_rd_valid || (cyc - last_rd_time >= T_RTW))) begin
+                                    sched_valid = 1'b1;
+                                    sched_type = CMD_WR;
+                                    sched_bank = pick_bank;
+                                    sched_row = pick_row;
+                                    sched_col = pick_col;
+                                    sched_req_idx = pick_idx;
+                                    sched_aux = AK_QUEUE;
+                                    sched_wdata = q_wdata[pick_idx];
                                 end
                             end else begin
                                 if (!rsp_valid_r && act_valid[pick_bank]
@@ -554,7 +533,8 @@ module VX_dram_ctrl #(
     assign train_req = (state == ST_TRAIN);
     assign enabled = (state == ST_RUN);
 
-    assign req_ready = (state == ST_RUN) && free_found;
+    wire req_col_ok = (req_addr[COL_BITS-1:0] < COL_BITS'(DATA_COLS));
+    assign req_ready = (state == ST_RUN) && free_found && req_col_ok;
     assign rsp_valid = rsp_valid_r;
     assign rsp_rdata = rsp_data_r;
     assign rsp_tag = rsp_tag_r;
@@ -578,9 +558,6 @@ module VX_dram_ctrl #(
 
     wire cmd_fire = cmd_valid_r && cmd_ready
         && ((cmd_type_r != CMD_WR) || (wr_valid_r && wr_ready));
-
-    wire [BLOCK_BYTES-1:0] check_wr_be =
-        ({{(BLOCK_BYTES-8){1'b0}}, 8'hff} << (txn_col_r * 8));
 
     always_ff @(posedge clk) begin : g_seq
         if (reset) begin

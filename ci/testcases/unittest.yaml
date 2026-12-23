@@ -62,9 +62,7 @@ tests:
   - id: hw-dram
     via: script
     run: "make -C hw/unittest run-dram"
-    touches: [VX_config.toml, hw/rtl/VX_gpu_pkg.sv, hw/rtl/mem/VX_dram_ctrl.sv, hw/rtl/mem/VX_dram_phy_wrapper.sv, hw/rtl/libs/VX_ecc_secded.sv, hw/rtl/libs, hw/unittest/Makefile, hw/unittest/common.mk, hw/unittest/dram_ctrl, docs/proposals/dram_path_b.md]
-  # No ECC lanes are defined: the tree has no SECDED RTL or ECC benches
-  # (see docs/grxgpu_g100_t0_tapeout_checklist.md section 3).
+    touches: [VX_config.toml, hw/rtl/VX_gpu_pkg.sv, hw/rtl/mem/VX_dram_ctrl.sv, hw/rtl/mem/VX_dram_phy_wrapper.sv, hw/rtl/libs/VX_ecc_secded.sv, hw/rtl/libs, hw/unittest/Makefile, hw/unittest/common.mk, hw/unittest/dram_ctrl]
   # T0 JTAG debug path: executes the test-SRAM walking and restart/recovery
   # bench. RV32-only — the boot image and the SRAM/result map assume 32-bit
   # addressing — so this lane is pinned to xlen 32; the 64-bit cell's generic

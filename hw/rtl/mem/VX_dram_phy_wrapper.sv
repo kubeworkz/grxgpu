@@ -23,9 +23,6 @@ module VX_dram_phy_wrapper #(
     parameter DATA_WIDTH    = 512,
     parameter BYTE_EN_WIDTH = 64
 ) (
-    input  wire                     clk,
-    input  wire                     reset,
-
     // controller side
     input  wire                     ctrl_train_req,
     output wire                     ctrl_train_done,
@@ -66,8 +63,6 @@ module VX_dram_phy_wrapper #(
     output wire                     phy_rd_ready,
     input  wire [DATA_WIDTH-1:0]    phy_rd_data
 );
-    `UNUSED_VAR ({clk, reset})
-
     assign phy_train_req    = ctrl_train_req;
     assign ctrl_train_done  = phy_train_done;
 

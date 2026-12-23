@@ -47,7 +47,7 @@ and the verification gates.
 | Memory-side seam | AXI master per bank through `Vortex_axi.sv` and `VX_mem_to_axi`; top-level `mem_req`/`mem_rsp` arrays sized `VX_MEM_PORTS` (`hw/rtl/Vortex.sv:24-36`) | The seam stays; the controller sits behind it |
 | Top-level port | With L3 disabled, `VX_MEM_PORTS` resolves to 0, so no memory-side port is attached (production baseline §6). The T0 test SRAM is a separate block at `0x8000_0000`–`0x8003_FFFF` | Attaching a memory port is new wiring and an address-map decision |
 | SimX / RTLSim memory | `DramSim` wraps ramulator; SimX constructs it with `num_banks`, `block_size`, `clock_ratio` (`sim/simx/mem/memory.cpp:54`). `MEM_CLOCK_RATIO` is 1 | Timing for an LPDDR5 part can be modelled once the preset is selectable |
-| Ramulator models | The vendored tree has DDR3, DDR4, DDR5, GDDR6, HBM, HBM2, HBM3 and LPDDR5 models. LPDDR5 has org presets `LPDDR5_2Gb_x16` to `LPDDR5_32Gb_x16` (`third_party/ramulator/src/dram/impl/LPDDR5.cpp:12-16`) and timing preset `LPDDR5_6400` (`third_party/ramulator/src/dram/impl/LPDDR5.cpp:21`) | No new DRAM model is needed to start |
+| Ramulator models | The vendored tree has DDR3, DDR4, DDR5, GDDR6, HBM, HBM2, HBM3 and LPDDR5 models. LPDDR5 has org presets `LPDDR5_8Gb_x16` and `LPDDR5_16Gb_x16` (`third_party/ramulator/python/ramulator/dram/lpddr5.py:267-270`) and timing preset `LPDDR5_6400` (`third_party/ramulator/python/ramulator/dram/lpddr5.py:292`) | No new DRAM model is needed to start |
 | Platform config | `[platform_memory]` has 2 banks, 64-bit data, interleave on, `VX_CFG_PLATFORM_MEMORY_PEAK_BW = 460000 # 460 GB/s`, clock 400 MHz (`VX_config.toml:103-109`) | The 460 GB/s figure is not a model of any real part and is not read by RTL or SimX. Set it from the selected part |
 | Package and clock | QFN-128 planning package, memory unbonded, pin numbers TBD (`docs/proposals/g100_t0_interface_contract.md:111`, `:420`, `:435`); 400 MHz target, 800 MHz stretch; 10 W envelope (production baseline §6) | Pin budget and power are the first-silicon constraints on the standard |
 
@@ -131,10 +131,11 @@ number. A capacity figure is not a result.
    reaches a rate; it does not prove the RTL path.
 2. **Controller bench** (`hw/unittest/dram_ctrl/`). A DRAM behavioural model
    behind the controller and a protocol checker on the command bus. Cases:
-   refresh collision, bank conflict, open and closed row transitions,
-   write-after-read to the same row, write-buffer drain, ECC single-bit correct
-   and double-bit detect, and the init/training sequence. Each case must fail
-   when the checker is weakened, so the bench is a check, not a demo.
+   init/training, open and closed row transitions, bank conflict,
+   write-after-read to the same row, timing rules, write-buffer drain, write
+   backpressure, refresh collision, ECC single-bit correct, ECC double-bit
+   detect and partial-write read-modify-write. Each case must fail when the
+   checker is weakened, so the bench is a check, not a demo.
 3. **Model parity.** The same kernel on SimX and RTLSim with the controller
    RTL. Exact retired-instruction match and cycle agreement within the case
    tolerance. The controller timing must be in SimX first; a tolerance is never

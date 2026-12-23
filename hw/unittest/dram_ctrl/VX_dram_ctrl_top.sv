@@ -162,8 +162,6 @@ module VX_dram_ctrl_top #(
         .DATA_WIDTH    (DATA_WIDTH),
         .BYTE_EN_WIDTH (BYTE_EN_WIDTH)
     ) phy_wrapper (
-        .clk              (clk),
-        .reset            (reset),
         .ctrl_train_req   (ctrl_train_req),
         .ctrl_train_done  (ctrl_train_done),
         .ctrl_cmd_valid   (ctrl_cmd_valid),

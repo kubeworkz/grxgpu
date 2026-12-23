@@ -24,7 +24,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -175,7 +174,6 @@ public:
 
     s.rd_ready = (sim_->phy_rd_ready != 0);
 
-    s.req_valid = (sim_->req_valid != 0);
     s.req_ready = (sim_->req_ready != 0);
 
     s.rsp_valid = (sim_->rsp_valid != 0);
@@ -424,6 +422,25 @@ const Harness::Rsp* find_tag(const std::vector<Harness::Rsp>& rsps, uint8_t tag)
     }
   }
   return nullptr;
+}
+
+struct CmdSpan {
+  int64_t first_wr = -1;
+  int64_t last_rd = -1;
+};
+
+CmdSpan scan_cmd_span(const Harness& h, size_t cmd_base) {
+  CmdSpan span;
+  const auto& cmds = h.checker().commands();
+  for (size_t i = cmd_base; i < cmds.size(); ++i) {
+    if (cmds[i].type == CMD_WR && span.first_wr < 0) {
+      span.first_wr = static_cast<int64_t>(cmds[i].cycle);
+    }
+    if (cmds[i].type == CMD_RD) {
+      span.last_rd = static_cast<int64_t>(cmds[i].cycle);
+    }
+  }
+  return span;
 }
 
 void check_timing_rules(const Harness& h) {
@@ -708,17 +725,22 @@ void case_write_after_read_same_row() {
               static_cast<unsigned long long>(r.cycle));
 }
 
+void setup_write_buffer_case(Harness& h, uint8_t seed, const char* what) {
+  h.startup();
+  const uint32_t base_addr = make_addr(0, 0, 0);
+  const Block vbase = pattern_block(seed);
+  h.submit_write(base_addr, vbase, all_bytes_mask(), 1);
+  const auto r = h.read_sync(base_addr, 2);
+  check(block_eq(r.data, vbase), what);
+}
+
 void case_write_buffer_drain() {
   // Part A: writes below the drain threshold stay buffered while reads are
   // pending and drain only after the reads finish.
   {
     Harness h;
-    h.startup();
-    const uint32_t base_addr = make_addr(0, 0, 0);
-    const Block vbase = pattern_block(0x61);
-    h.submit_write(base_addr, vbase, all_bytes_mask(), 1);
-    auto r = h.read_sync(base_addr, 2);
-    check(block_eq(r.data, vbase), "write buffer setup failed");
+    setup_write_buffer_case(h, 0x61, "write buffer setup failed");
+    auto r = Harness::Rsp{};
 
     const uint64_t cmd_base = h.checker().commands().size();
     const uint64_t wr_base = h.checker().wr_count();
@@ -736,18 +758,9 @@ void case_write_buffer_drain() {
     h.collect(rsp_base, 5);
     h.wait_for_wr_count(wr_base + 6, "buffered writes did not drain");
 
-    int64_t last_rd = -1;
-    int64_t first_wr = -1;
-    const auto& cmds = h.checker().commands();
-    for (size_t i = cmd_base; i < cmds.size(); ++i) {
-      if (cmds[i].type == CMD_RD) {
-        last_rd = static_cast<int64_t>(cmds[i].cycle);
-      }
-      if (cmds[i].type == CMD_WR && first_wr < 0) {
-        first_wr = static_cast<int64_t>(cmds[i].cycle);
-      }
-    }
-    check(first_wr >= 0 && last_rd >= 0 && last_rd < first_wr,
+    const CmdSpan span = scan_cmd_span(h, cmd_base);
+    check(span.first_wr >= 0 && span.last_rd >= 0
+          && span.last_rd < span.first_wr,
           "below-threshold writes drained before pending reads");
 
     for (int c = 4; c < 7; ++c) {
@@ -762,12 +775,8 @@ void case_write_buffer_drain() {
   // Part B: reaching the threshold drains writes while reads are still queued.
   {
     Harness h;
-    h.startup();
-    const uint32_t base_addr = make_addr(0, 0, 0);
-    const Block vbase = pattern_block(0x71);
-    h.submit_write(base_addr, vbase, all_bytes_mask(), 1);
-    auto r = h.read_sync(base_addr, 2);
-    check(block_eq(r.data, vbase), "write buffer threshold setup failed");
+    setup_write_buffer_case(h, 0x71, "write buffer threshold setup failed");
+    auto r = Harness::Rsp{};
 
     const uint64_t cmd_base = h.checker().commands().size();
     const uint64_t wr_base = h.checker().wr_count();
@@ -785,18 +794,9 @@ void case_write_buffer_drain() {
     h.wait_for_wr_count(wr_base + 2 * WRITE_DRAIN_THRESHOLD,
                         "threshold writes did not drain");
 
-    int64_t first_wr = -1;
-    int64_t last_rd = -1;
-    const auto& cmds = h.checker().commands();
-    for (size_t i = cmd_base; i < cmds.size(); ++i) {
-      if (cmds[i].type == CMD_WR && first_wr < 0) {
-        first_wr = static_cast<int64_t>(cmds[i].cycle);
-      }
-      if (cmds[i].type == CMD_RD) {
-        last_rd = static_cast<int64_t>(cmds[i].cycle);
-      }
-    }
-    check(first_wr >= 0 && last_rd >= 0 && first_wr < last_rd,
+    const CmdSpan span = scan_cmd_span(h, cmd_base);
+    check(span.first_wr >= 0 && span.last_rd >= 0
+          && span.first_wr < span.last_rd,
           "threshold writes did not drain while reads were pending");
     r = h.read_sync(make_addr(0, 0, 7), 9);
     check(block_eq(r.data, pattern_block(0x72 + 7)),
@@ -1278,17 +1278,9 @@ int main(int argc, char** argv) {
 
   std::printf("dram_ctrl bench: banks=%d rows=%d cols=%d block=%dB\n",
               NUM_BANKS, NUM_ROWS, NUM_COLS, BLOCK_BYTES);
-  case_init_training();
-  case_open_closed_row_transitions();
-  case_bank_conflict();
-  case_write_after_read_same_row();
-  case_timing_rules();
-  case_write_buffer_drain();
-  case_write_backpressure();
-  case_refresh_collision();
-  case_ecc_single_bit_correct();
-  case_ecc_double_bit_detect();
-  case_partial_write_rmw();
+  for (const auto& c : kCases) {
+    c.fn();
+  }
 
   std::printf("PASSED!\n");
   return 0;
