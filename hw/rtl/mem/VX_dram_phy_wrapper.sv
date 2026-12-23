@@ -17,56 +17,54 @@
 // pin timing; this wrapper carries the command and data streams and the
 // training handshake across the boundary.
 module VX_dram_phy_wrapper #(
-    parameter COL_BITS   = 4,
-    parameter BANK_BITS  = 2,
-    parameter ROW_BITS   = 8,
-    parameter DATA_WIDTH = 64,
-    parameter ECC_WIDTH  = 8
+    parameter COL_BITS      = 4,
+    parameter BANK_BITS     = 2,
+    parameter ROW_BITS      = 8,
+    parameter DATA_WIDTH    = 512,
+    parameter BYTE_EN_WIDTH = 64
 ) (
-    input  wire                    clk,
-    input  wire                    reset,
+    input  wire                     clk,
+    input  wire                     reset,
 
     // controller side
-    input  wire                    ctrl_train_req,
-    output wire                    ctrl_train_done,
+    input  wire                     ctrl_train_req,
+    output wire                     ctrl_train_done,
 
-    input  wire                    ctrl_cmd_valid,
-    output wire                    ctrl_cmd_ready,
-    input  wire [2:0]              ctrl_cmd_type,
-    input  wire [BANK_BITS-1:0]    ctrl_cmd_bank,
-    input  wire [ROW_BITS-1:0]     ctrl_cmd_row,
-    input  wire [COL_BITS-1:0]     ctrl_cmd_col,
+    input  wire                     ctrl_cmd_valid,
+    output wire                     ctrl_cmd_ready,
+    input  wire [2:0]               ctrl_cmd_type,
+    input  wire [BANK_BITS-1:0]     ctrl_cmd_bank,
+    input  wire [ROW_BITS-1:0]      ctrl_cmd_row,
+    input  wire [COL_BITS-1:0]      ctrl_cmd_col,
 
-    input  wire                    ctrl_wr_valid,
-    output wire                    ctrl_wr_ready,
-    input  wire [DATA_WIDTH-1:0]   ctrl_wr_data,
-    input  wire [ECC_WIDTH-1:0]    ctrl_wr_ecc,
+    input  wire                     ctrl_wr_valid,
+    output wire                     ctrl_wr_ready,
+    input  wire [DATA_WIDTH-1:0]    ctrl_wr_data,
+    input  wire [BYTE_EN_WIDTH-1:0] ctrl_wr_be,
 
-    output wire                    ctrl_rd_valid,
-    input  wire                    ctrl_rd_ready,
-    output wire [DATA_WIDTH-1:0]   ctrl_rd_data,
-    output wire [ECC_WIDTH-1:0]    ctrl_rd_ecc,
+    output wire                     ctrl_rd_valid,
+    input  wire                     ctrl_rd_ready,
+    output wire [DATA_WIDTH-1:0]    ctrl_rd_data,
 
     // PHY side (DRAM behavioural model)
-    output wire                    phy_train_req,
-    input  wire                    phy_train_done,
+    output wire                     phy_train_req,
+    input  wire                     phy_train_done,
 
-    output wire                    phy_cmd_valid,
-    input  wire                    phy_cmd_ready,
-    output wire [2:0]              phy_cmd_type,
-    output wire [BANK_BITS-1:0]    phy_cmd_bank,
-    output wire [ROW_BITS-1:0]     phy_cmd_row,
-    output wire [COL_BITS-1:0]     phy_cmd_col,
+    output wire                     phy_cmd_valid,
+    input  wire                     phy_cmd_ready,
+    output wire [2:0]               phy_cmd_type,
+    output wire [BANK_BITS-1:0]     phy_cmd_bank,
+    output wire [ROW_BITS-1:0]      phy_cmd_row,
+    output wire [COL_BITS-1:0]      phy_cmd_col,
 
-    output wire                    phy_wr_valid,
-    input  wire                    phy_wr_ready,
-    output wire [DATA_WIDTH-1:0]   phy_wr_data,
-    output wire [ECC_WIDTH-1:0]    phy_wr_ecc,
+    output wire                     phy_wr_valid,
+    input  wire                     phy_wr_ready,
+    output wire [DATA_WIDTH-1:0]    phy_wr_data,
+    output wire [BYTE_EN_WIDTH-1:0] phy_wr_be,
 
-    input  wire                    phy_rd_valid,
-    output wire                    phy_rd_ready,
-    input  wire [DATA_WIDTH-1:0]   phy_rd_data,
-    input  wire [ECC_WIDTH-1:0]    phy_rd_ecc
+    input  wire                     phy_rd_valid,
+    output wire                     phy_rd_ready,
+    input  wire [DATA_WIDTH-1:0]    phy_rd_data
 );
     `UNUSED_VAR ({clk, reset})
 
@@ -86,10 +84,9 @@ module VX_dram_phy_wrapper #(
     assign phy_wr_valid     = ctrl_wr_valid;
     assign ctrl_wr_ready    = phy_wr_ready;
     assign phy_wr_data      = ctrl_wr_data;
-    assign phy_wr_ecc       = ctrl_wr_ecc;
+    assign phy_wr_be        = ctrl_wr_be;
 
     assign ctrl_rd_valid    = phy_rd_valid;
     assign phy_rd_ready     = ctrl_rd_ready;
     assign ctrl_rd_data     = phy_rd_data;
-    assign ctrl_rd_ecc      = phy_rd_ecc;
 endmodule

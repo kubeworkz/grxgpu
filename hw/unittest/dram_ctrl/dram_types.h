@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 
 // Must match the parameters of VX_dram_ctrl_top and VX_dram_ctrl.
@@ -9,9 +10,16 @@ constexpr int ROW_BITS = 8;
 constexpr int NUM_BANKS = 1 << BANK_BITS;
 constexpr int NUM_ROWS = 1 << ROW_BITS;
 constexpr int NUM_COLS = 1 << COL_BITS;
+constexpr int DATA_COLS = 8;
+constexpr int CHECK_COL = 8;
 constexpr int ADDR_WIDTH = COL_BITS + BANK_BITS + ROW_BITS;
-constexpr int DATA_WIDTH = 64;
-constexpr int ECC_WIDTH = 8;
+constexpr int DATA_WIDTH = 512;
+constexpr int ECC_WIDTH = 64;
+constexpr int WORD_WIDTH = 64;
+constexpr int WORD_ECC = 8;
+constexpr int NUM_WORDS = DATA_WIDTH / WORD_WIDTH;
+constexpr int BLOCK_BYTES = DATA_WIDTH / 8;
+constexpr int BYTE_EN_WIDTH = BLOCK_BYTES;
 constexpr int TAG_WIDTH = 4;
 constexpr int REQ_DEPTH = 8;
 constexpr int WRITE_DRAIN_THRESHOLD = 4;
@@ -23,6 +31,8 @@ constexpr int T_RFC = 6;
 constexpr int T_WR = 4;
 constexpr int T_WTR = 2;
 constexpr int T_RTW = 2;
+
+using Block = std::array<uint8_t, BLOCK_BYTES>;
 
 enum CmdType : uint8_t {
   CMD_NOP = 0,
@@ -37,6 +47,10 @@ inline uint32_t make_addr(int bank, int row, int col) {
   return (static_cast<uint32_t>(row) << (COL_BITS + BANK_BITS))
          | (static_cast<uint32_t>(bank) << COL_BITS)
          | static_cast<uint32_t>(col);
+}
+
+inline uint64_t all_bytes_mask() {
+  return ~uint64_t(0);
 }
 
 struct Sample {
@@ -55,8 +69,8 @@ struct Sample {
 
   bool wr_valid = false;
   bool wr_ready = false;
-  uint64_t wr_data = 0;
-  uint8_t wr_ecc = 0;
+  Block wr_data = {};
+  uint64_t wr_be = 0;
 
   bool rd_ready = false;
 
@@ -65,7 +79,7 @@ struct Sample {
 
   bool rsp_valid = false;
   bool rsp_ready = false;
-  uint64_t rsp_rdata = 0;
+  Block rsp_rdata = {};
   uint8_t rsp_tag = 0;
   bool rsp_ecc_corrected = false;
   bool rsp_ecc_uncorrected = false;

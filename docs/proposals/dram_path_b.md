@@ -160,6 +160,17 @@ result that quotes a bandwidth figure.
 | B2.4 | Mirror controller timing in SimX; parity case; perf gate | Exact instruction match; cycles within tolerance |
 | B2.5 | PHY supplier, package pin list, training bring-up | Quote and pin list signed by the package owner; this step is not in-tree |
 
+**B2.2 data and ECC layout.** The B2.2 controller, ECC path and bench use a
+64 B data block (eight 64-bit words) per request. Each 64-bit word has an
+8-bit SECDED check byte. The eight check bytes of a block are stored inline in
+a reserved check-byte region: data blocks use columns 0..7 of each row and
+column 8 holds the check entries for that row (12.5% capacity overhead).
+Every write updates the data block and the check entry, so write traffic also
+pays the check-byte write. Partial writes use the closure plan's
+read-modify-write path. The behavioural DRAM model stores data blocks and the
+inline check bytes in the same physical address space and applies write byte
+enables.
+
 Step B4 (HBM3e) starts only after B2 has a measured stream rate and a working
 controller.
 

@@ -12,7 +12,8 @@
 // limitations under the License.
 
 // Directed check of the DRAM controller against a behavioural DRAM model and a
-// command-bus protocol checker.
+// command-bus protocol checker. The data path is a 64 B block with inline
+// check bytes in a reserved check column.
 
 #include "vl_simulator.h"
 #include "VVX_dram_ctrl_top.h"
@@ -25,6 +26,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -39,6 +41,61 @@ using Device = VVX_dram_ctrl_top;
 void check(bool cond, const char* what) {
   if (!cond) {
     fail(what);
+  }
+}
+
+bool block_eq(const Block& a, const Block& b) {
+  return a == b;
+}
+
+Block pattern_block(uint8_t seed) {
+  Block b{};
+  for (int i = 0; i < BLOCK_BYTES; ++i) {
+    b[i] = static_cast<uint8_t>((seed * 29 + i * 7 + 3) & 0xff);
+  }
+  return b;
+}
+
+template <typename Port>
+Block port_to_block(const Port& port) {
+  Block b{};
+  for (int i = 0; i < 16; ++i) {
+    const uint32_t w = static_cast<uint32_t>(port[i]);
+    b[4 * i + 0] = static_cast<uint8_t>(w & 0xffu);
+    b[4 * i + 1] = static_cast<uint8_t>((w >> 8) & 0xffu);
+    b[4 * i + 2] = static_cast<uint8_t>((w >> 16) & 0xffu);
+    b[4 * i + 3] = static_cast<uint8_t>((w >> 24) & 0xffu);
+  }
+  return b;
+}
+
+template <typename Port>
+void block_to_port(Port& port, const Block& b) {
+  for (int i = 0; i < 16; ++i) {
+    port[i] = static_cast<uint32_t>(b[4 * i + 0])
+              | (static_cast<uint32_t>(b[4 * i + 1]) << 8)
+              | (static_cast<uint32_t>(b[4 * i + 2]) << 16)
+              | (static_cast<uint32_t>(b[4 * i + 3]) << 24);
+  }
+}
+
+template <typename Port>
+uint64_t port_to_u64(const Port& port) {
+  if constexpr (std::is_integral_v<Port>) {
+    return static_cast<uint64_t>(port);
+  } else {
+    return static_cast<uint64_t>(static_cast<uint32_t>(port[0]))
+           | (static_cast<uint64_t>(static_cast<uint32_t>(port[1])) << 32);
+  }
+}
+
+template <typename Port>
+void u64_to_port(Port& port, uint64_t value) {
+  if constexpr (std::is_integral_v<Port>) {
+    port = static_cast<Port>(value);
+  } else {
+    port[0] = static_cast<uint32_t>(value & 0xffffffffu);
+    port[1] = static_cast<uint32_t>(value >> 32);
   }
 }
 
@@ -69,7 +126,7 @@ BenchConfig g_cfg;
 class Harness {
 public:
   struct Rsp {
-    uint64_t data = 0;
+    Block data = {};
     uint8_t tag = 0;
     bool corrected = false;
     bool uncorrected = false;
@@ -113,8 +170,8 @@ public:
 
     s.wr_valid = (sim_->phy_wr_valid != 0);
     s.wr_ready = (sim_->phy_wr_ready != 0);
-    s.wr_data = sim_->phy_wr_data;
-    s.wr_ecc = sim_->phy_wr_ecc;
+    s.wr_data = port_to_block(sim_->phy_wr_data);
+    s.wr_be = port_to_u64(sim_->phy_wr_be);
 
     s.rd_ready = (sim_->phy_rd_ready != 0);
 
@@ -123,7 +180,7 @@ public:
 
     s.rsp_valid = (sim_->rsp_valid != 0);
     s.rsp_ready = (sim_->rsp_ready != 0);
-    s.rsp_rdata = sim_->rsp_rdata;
+    s.rsp_rdata = port_to_block(sim_->rsp_rdata);
     s.rsp_tag = sim_->rsp_tag;
     s.rsp_ecc_corrected = (sim_->rsp_ecc_corrected != 0);
     s.rsp_ecc_uncorrected = (sim_->rsp_ecc_uncorrected != 0);
@@ -252,11 +309,13 @@ public:
     fail("controller did not become ready after training and init");
   }
 
-  void submit(bool write, uint32_t addr, uint64_t wdata, uint8_t tag) {
+  void submit(bool write, uint32_t addr, const Block& wdata, uint64_t byteen,
+              uint8_t tag) {
     sim_->req_valid = 1;
     sim_->req_write = write ? 1 : 0;
     sim_->req_addr = addr;
-    sim_->req_wdata = wdata;
+    block_to_port(sim_->req_wdata, wdata);
+    u64_to_port(sim_->req_byteen, byteen);
     sim_->req_tag = tag;
     bool accepted = false;
     for (int i = 0; i < 2000 && !accepted; ++i) {
@@ -269,6 +328,16 @@ public:
     sim_->req_valid = 0;
   }
 
+  void submit_write(uint32_t addr, const Block& data, uint64_t byteen,
+                    uint8_t tag) {
+    submit(true, addr, data, byteen, tag);
+  }
+
+  void submit_read(uint32_t addr, uint8_t tag) {
+    Block zero{};
+    submit(false, addr, zero, 0, tag);
+  }
+
   void pulse_refresh() {
     sim_->refresh_req = 1;
     tick();
@@ -279,8 +348,8 @@ public:
 
   Rsp read_sync(uint32_t addr, uint8_t tag) {
     const size_t base = responses_.size();
-    submit(false, addr, 0, tag);
-    for (int i = 0; i < 2000 && responses_.size() == base; ++i) {
+    submit_read(addr, tag);
+    for (int i = 0; i < 3000 && responses_.size() == base; ++i) {
       tick();
     }
     check(responses_.size() > base, "read response timeout");
@@ -293,7 +362,7 @@ public:
   }
 
   std::vector<Rsp> collect(size_t base, size_t count) {
-    for (int i = 0; i < 4000 && responses_.size() < base + count; ++i) {
+    for (int i = 0; i < 5000 && responses_.size() < base + count; ++i) {
       tick();
     }
     check(responses_.size() >= base + count, "response timeout");
@@ -302,7 +371,7 @@ public:
   }
 
   void wait_for_wr_count(uint64_t target, const char* what) {
-    for (int i = 0; i < 2000 && checker_.wr_count() < target; ++i) {
+    for (int i = 0; i < 3000 && checker_.wr_count() < target; ++i) {
       tick();
     }
     check(checker_.wr_count() >= target, what);
@@ -314,7 +383,9 @@ private:
     sim_->req_valid = 0;
     sim_->req_write = 0;
     sim_->req_addr = 0;
-    sim_->req_wdata = 0;
+    Block zero{};
+    block_to_port(sim_->req_wdata, zero);
+    u64_to_port(sim_->req_byteen, 0);
     sim_->req_tag = 0;
     sim_->rsp_ready = 1;
     sim_->refresh_req = 0;
@@ -325,8 +396,7 @@ private:
     sim_->phy_cmd_ready = model_.cmd_ready() ? 1 : 0;
     sim_->phy_wr_ready = model_.wr_ready() ? 1 : 0;
     sim_->phy_rd_valid = model_.rd_valid() ? 1 : 0;
-    sim_->phy_rd_data = model_.rd_data();
-    sim_->phy_rd_ecc = model_.rd_ecc();
+    block_to_port(sim_->phy_rd_data, model_.rd_data());
   }
 
   vl_simulator<Device> sim_;
@@ -437,37 +507,31 @@ void case_timing_rules() {
 
   const uint32_t r0c0 = make_addr(0, 0, 0);
   const uint32_t r1c0 = make_addr(0, 1, 0);
-  const uint64_t va = 0x3333444455556666ULL;
-  const uint64_t vb = 0x777788889999aaaaULL;
+  const Block va = pattern_block(0x11);
+  const Block vb = pattern_block(0x12);
+  const Block zero{};
 
   // Read a second row to cover ACT->RD, ACT->PRE and PRE->ACT.
   auto r = h.read_sync(r0c0, 1);
-  check(r.data == 0, "timing read row 0 was not zero");
+  check(block_eq(r.data, zero), "timing read row 0 was not zero");
   r = h.read_sync(r1c0, 2);
-  check(r.data == 0, "timing read row 1 was not zero");
+  check(block_eq(r.data, zero), "timing read row 1 was not zero");
 
-  // A write after the row-1 read covers RD->WR.
-  const uint64_t wr_base = h.checker().wr_count();
-  h.submit(true, r1c0, va, 3);
-  for (int i = 0; i < 200 && h.checker().wr_count() == wr_base; ++i) {
-    h.tick();
-  }
-  check(h.checker().wr_count() == wr_base + 1, "timing write did not issue");
+  // A write after the row-1 read covers RD->WR and data/check writes.
+  uint64_t wr_base = h.checker().wr_count();
+  h.submit_write(r1c0, va, all_bytes_mask(), 3);
+  h.wait_for_wr_count(wr_base + 2, "timing write did not issue data/check WR");
 
   // Switching rows after the write covers WR->PRE.
   r = h.read_sync(r0c0, 4);
-  check(r.data == 0, "timing read back row 0 was not zero");
+  check(block_eq(r.data, zero), "timing read back row 0 was not zero");
 
   // A write then a same-row read covers WR->RD.
-  const uint64_t wr2_base = h.checker().wr_count();
-  h.submit(true, r0c0, vb, 5);
-  for (int i = 0; i < 200 && h.checker().wr_count() == wr2_base; ++i) {
-    h.tick();
-  }
-  check(h.checker().wr_count() == wr2_base + 1,
-        "timing second write did not issue");
+  wr_base = h.checker().wr_count();
+  h.submit_write(r0c0, vb, all_bytes_mask(), 5);
+  h.wait_for_wr_count(wr_base + 2, "timing second write did not issue");
   r = h.read_sync(make_addr(0, 0, 1), 6);
-  check(r.data == 0, "timing row-hit read was not zero");
+  check(block_eq(r.data, zero), "timing row-hit read was not zero");
 
   // Refresh with an open bank covers PRE->REF and REF->ACT.
   const uint64_t ref_base = h.checker().ref_count();
@@ -481,7 +545,7 @@ void case_timing_rules() {
   check(h.checker().pre_count() > pre_base,
         "timing refresh did not precharge the open bank");
   r = h.read_sync(r1c0, 7);
-  check(r.data == va, "timing read after refresh returned wrong data");
+  check(block_eq(r.data, va), "timing read after refresh returned wrong data");
 
   check_timing_rules(h);
   std::printf("timing rules: ok (cycle %llu)\n",
@@ -515,10 +579,12 @@ void case_init_training() {
         "init must not issue access commands");
 
   const uint32_t a = make_addr(0, 0, 0);
-  const uint64_t v = 0x123456789abcdef0ULL;
-  h.submit(true, a, v, 1);
+  const Block v = pattern_block(0x21);
+  h.submit_write(a, v, all_bytes_mask(), 1);
   const auto r = h.read_sync(a, 2);
-  check(r.data == v && !r.corrected && !r.uncorrected, "post-init access failed");
+
+  check(block_eq(r.data, v) && !r.corrected && !r.uncorrected,
+        "post-init access failed");
   std::printf("init/training sequence: ok (cycle %llu)\n",
               static_cast<unsigned long long>(r.cycle));
 }
@@ -530,28 +596,29 @@ void case_open_closed_row_transitions() {
   const uint32_t a10 = make_addr(0, 1, 0);
   const uint32_t a11 = make_addr(0, 1, 1);
   const uint32_t a20 = make_addr(0, 2, 0);
-  const uint64_t va = 0x1111222233334444ULL;
-  const uint64_t vb = 0x5555666677778888ULL;
+  const Block va = pattern_block(0x31);
+  const Block vb = pattern_block(0x32);
+  const Block zero{};
 
-  h.submit(true, a10, va, 1);
+  h.submit_write(a10, va, all_bytes_mask(), 1);
   auto r = h.read_sync(a10, 2);
-  check(r.data == va, "row 1 write/read mismatch");
+  check(block_eq(r.data, va), "row 1 write/read mismatch");
   check(h.checker().act_count() == 1 && h.checker().pre_count() == 0,
         "first access must activate one row without precharge");
 
   r = h.read_sync(a11, 3);
-  check(r.data == 0, "unwritten row-hit column was not zero");
+  check(block_eq(r.data, zero), "unwritten row-hit column was not zero");
   check(h.checker().act_count() == 1 && h.checker().pre_count() == 0,
         "row hit caused an extra ACT or PRE");
 
-  h.submit(true, a20, vb, 4);
+  h.submit_write(a20, vb, all_bytes_mask(), 4);
   r = h.read_sync(a20, 5);
-  check(r.data == vb, "row 2 write/read mismatch");
+  check(block_eq(r.data, vb), "row 2 write/read mismatch");
   check(h.checker().act_count() == 2 && h.checker().pre_count() == 1,
         "row change did not precharge then activate");
 
   r = h.read_sync(a10, 6);
-  check(r.data == va, "row 1 data lost across precharge");
+  check(block_eq(r.data, va), "row 1 data lost across precharge");
   check(h.checker().act_count() == 3 && h.checker().pre_count() == 2,
         "return to row 1 did not reopen the row");
   std::printf("open and closed row transitions: ok (cycle %llu)\n",
@@ -564,25 +631,27 @@ void case_bank_conflict() {
 
   const uint32_t a00 = make_addr(0, 0, 0);
   const uint32_t a10 = make_addr(0, 1, 0);
-  const uint64_t va = 0xaaaa0000aaaa0001ULL;
-  const uint64_t vb = 0xbbbb0000bbbb0002ULL;
+  const Block va = pattern_block(0x41);
+  const Block vb = pattern_block(0x42);
 
-  h.submit(true, a00, va, 1);
+  h.submit_write(a00, va, all_bytes_mask(), 1);
   auto r = h.read_sync(a00, 2);
-  check(r.data == va, "bank conflict setup row 0 failed");
-  h.submit(true, a10, vb, 3);
+  check(block_eq(r.data, va), "bank conflict setup row 0 failed");
+  h.submit_write(a10, vb, all_bytes_mask(), 3);
   r = h.read_sync(a10, 4);
-  check(r.data == vb, "bank conflict setup row 1 failed");
+  check(block_eq(r.data, vb), "bank conflict setup row 1 failed");
 
   const uint64_t pre_before = h.checker().pre_count();
   const size_t base = h.response_count();
-  h.submit(false, a00, 0, 5);
-  h.submit(false, a10, 0, 6);
+  h.submit_read(a00, 5);
+  h.submit_read(a10, 6);
   const auto rsps = h.collect(base, 2);
   const auto* r5 = find_tag(rsps, 5);
   const auto* r6 = find_tag(rsps, 6);
-  check(r5 != nullptr && r5->data == va, "bank conflict row 0 data mismatch");
-  check(r6 != nullptr && r6->data == vb, "bank conflict row 1 data mismatch");
+  check(r5 != nullptr && block_eq(r5->data, va),
+        "bank conflict row 0 data mismatch");
+  check(r6 != nullptr && block_eq(r6->data, vb),
+        "bank conflict row 1 data mismatch");
   check(h.checker().pre_count() >= pre_before + 1,
         "bank conflict to a different row did not precharge");
   std::printf("bank conflict: ok (cycle %llu)\n",
@@ -594,26 +663,26 @@ void case_write_after_read_same_row() {
   h.startup();
 
   const uint32_t a = make_addr(1, 3, 0);
-  const uint64_t oldv = 0x0102030405060708ULL;
-  const uint64_t newv = 0x1112131415161718ULL;
+  const Block oldv = pattern_block(0x51);
+  const Block newv = pattern_block(0x52);
 
-  h.submit(true, a, oldv, 1);
+  h.submit_write(a, oldv, all_bytes_mask(), 1);
   auto r = h.read_sync(a, 2);
-  check(r.data == oldv, "write-after-read setup failed");
+  check(block_eq(r.data, oldv), "write-after-read setup failed");
 
   const uint64_t act_before = h.checker().act_count();
   const uint64_t pre_before = h.checker().pre_count();
   const size_t cmd_base = h.checker().commands().size();
   const size_t rsp_base = h.response_count();
 
-  h.submit(false, a, 0, 3);
-  h.submit(true, a, newv, 0);
+  h.submit_read(a, 3);
+  h.submit_write(a, newv, all_bytes_mask(), 0);
   const auto rsps = h.collect(rsp_base, 1);
-  check(rsps[0].tag == 3 && rsps[0].data == oldv,
+  check(rsps[0].tag == 3 && block_eq(rsps[0].data, oldv),
         "write-after-read returned the new value");
 
   r = h.read_sync(a, 4);
-  check(r.data == newv, "write-after-read write did not land");
+  check(block_eq(r.data, newv), "write-after-read write did not land");
   check(h.checker().act_count() == act_before,
         "write-after-read same row caused an extra ACT");
   check(h.checker().pre_count() == pre_before,
@@ -646,24 +715,26 @@ void case_write_buffer_drain() {
     Harness h;
     h.startup();
     const uint32_t base_addr = make_addr(0, 0, 0);
-    h.submit(true, base_addr, 0xfeedfacecafebeefULL, 1);
+    const Block vbase = pattern_block(0x61);
+    h.submit_write(base_addr, vbase, all_bytes_mask(), 1);
     auto r = h.read_sync(base_addr, 2);
-    check(r.data == 0xfeedfacecafebeefULL, "write buffer setup failed");
+    check(block_eq(r.data, vbase), "write buffer setup failed");
 
     const uint64_t cmd_base = h.checker().commands().size();
     const uint64_t wr_base = h.checker().wr_count();
     const size_t rsp_base = h.response_count();
 
     for (int c = 0; c < 4; ++c) {
-      h.submit(false, make_addr(0, 0, c), 0, static_cast<uint8_t>(c + 1));
+      h.submit_read(make_addr(0, 0, c), static_cast<uint8_t>(c + 1));
     }
     for (int c = 4; c < 7; ++c) {
-      h.submit(true, make_addr(0, 0, c), 0x1000ULL + c, 0);
+      h.submit_write(make_addr(0, 0, c), pattern_block(0x62 + c),
+                     all_bytes_mask(), 0);
     }
-    h.submit(false, make_addr(0, 0, 7), 0, 9);
+    h.submit_read(make_addr(0, 0, 7), 9);
 
     h.collect(rsp_base, 5);
-    h.wait_for_wr_count(wr_base + 3, "buffered writes did not drain");
+    h.wait_for_wr_count(wr_base + 6, "buffered writes did not drain");
 
     int64_t last_rd = -1;
     int64_t first_wr = -1;
@@ -681,7 +752,8 @@ void case_write_buffer_drain() {
 
     for (int c = 4; c < 7; ++c) {
       r = h.read_sync(make_addr(0, 0, c), static_cast<uint8_t>(10 + c));
-      check(r.data == 0x1000ULL + c, "buffered write data mismatch");
+      check(block_eq(r.data, pattern_block(0x62 + c)),
+            "buffered write data mismatch");
     }
     check(h.model().wr_stall_cycles() > 0,
           "write buffer drain setup did not see write backpressure");
@@ -692,23 +764,25 @@ void case_write_buffer_drain() {
     Harness h;
     h.startup();
     const uint32_t base_addr = make_addr(0, 0, 0);
-    h.submit(true, base_addr, 0x0a0b0c0d0e0f1011ULL, 1);
+    const Block vbase = pattern_block(0x71);
+    h.submit_write(base_addr, vbase, all_bytes_mask(), 1);
     auto r = h.read_sync(base_addr, 2);
-    check(r.data == 0x0a0b0c0d0e0f1011ULL, "write buffer threshold setup failed");
+    check(block_eq(r.data, vbase), "write buffer threshold setup failed");
 
     const uint64_t cmd_base = h.checker().commands().size();
     const uint64_t wr_base = h.checker().wr_count();
     const size_t rsp_base = h.response_count();
 
     for (int c = 0; c < 4; ++c) {
-      h.submit(false, make_addr(0, 0, c), 0, static_cast<uint8_t>(c + 1));
+      h.submit_read(make_addr(0, 0, c), static_cast<uint8_t>(c + 1));
     }
     for (int c = 4; c < 8; ++c) {
-      h.submit(true, make_addr(0, 0, c), 0x2000ULL + c, 0);
+      h.submit_write(make_addr(0, 0, c), pattern_block(0x72 + c),
+                     all_bytes_mask(), 0);
     }
 
     h.collect(rsp_base, 4);
-    h.wait_for_wr_count(wr_base + WRITE_DRAIN_THRESHOLD,
+    h.wait_for_wr_count(wr_base + 2 * WRITE_DRAIN_THRESHOLD,
                         "threshold writes did not drain");
 
     int64_t first_wr = -1;
@@ -725,7 +799,8 @@ void case_write_buffer_drain() {
     check(first_wr >= 0 && last_rd >= 0 && first_wr < last_rd,
           "threshold writes did not drain while reads were pending");
     r = h.read_sync(make_addr(0, 0, 7), 9);
-    check(r.data == 0x2007ULL, "threshold write data mismatch");
+    check(block_eq(r.data, pattern_block(0x72 + 7)),
+          "threshold write data mismatch");
     check(h.model().wr_stall_cycles() > 0,
           "write buffer drain did not see write backpressure");
   }
@@ -738,15 +813,15 @@ void case_refresh_collision() {
 
   const uint32_t a0 = make_addr(0, 0, 0);
   const uint32_t a1 = make_addr(1, 0, 0);
-  const uint64_t va = 0xdeadbeef00000001ULL;
-  const uint64_t vb = 0xdeadbeef00000002ULL;
+  const Block va = pattern_block(0x81);
+  const Block vb = pattern_block(0x82);
 
-  h.submit(true, a0, va, 1);
+  h.submit_write(a0, va, all_bytes_mask(), 1);
   auto r = h.read_sync(a0, 2);
-  check(r.data == va, "refresh setup bank 0 failed");
-  h.submit(true, a1, vb, 3);
+  check(block_eq(r.data, va), "refresh setup bank 0 failed");
+  h.submit_write(a1, vb, all_bytes_mask(), 3);
   r = h.read_sync(a1, 4);
-  check(r.data == vb, "refresh setup bank 1 failed");
+  check(block_eq(r.data, vb), "refresh setup bank 1 failed");
   check(h.checker().act_count() == 2, "refresh setup did not open both banks");
 
   const uint64_t ref_base = h.checker().ref_count();
@@ -754,15 +829,17 @@ void case_refresh_collision() {
   const uint64_t act_base = h.checker().act_count();
   const size_t rsp_base = h.response_count();
 
-  h.submit(false, a0, 0, 5);
+  h.submit_read(a0, 5);
   h.pulse_refresh();
-  h.submit(false, a1, 0, 6);
+  h.submit_read(a1, 6);
   const auto rsps = h.collect(rsp_base, 2);
 
   const auto* r5 = find_tag(rsps, 5);
   const auto* r6 = find_tag(rsps, 6);
-  check(r5 != nullptr && r5->data == va, "refresh collision lost bank 0 data");
-  check(r6 != nullptr && r6->data == vb, "refresh collision lost bank 1 data");
+  check(r5 != nullptr && block_eq(r5->data, va),
+        "refresh collision lost bank 0 data");
+  check(r6 != nullptr && block_eq(r6->data, vb),
+        "refresh collision lost bank 1 data");
   check(h.checker().ref_count() == ref_base + 1,
         "refresh collision did not issue one REF");
   check(h.checker().pre_count() >= pre_base + 2,
@@ -770,9 +847,10 @@ void case_refresh_collision() {
   check(h.checker().act_count() >= act_base + 1,
         "pending access did not reopen its bank after refresh");
 
-  h.submit(true, a0, va + 1, 7);
+  const Block va2 = pattern_block(0x83);
+  h.submit_write(a0, va2, all_bytes_mask(), 7);
   r = h.read_sync(a0, 8);
-  check(r.data == va + 1, "access after refresh failed");
+  check(block_eq(r.data, va2), "access after refresh failed");
   check(h.model().wr_stall_cycles() > 0,
         "refresh collision did not see write backpressure");
   std::printf("refresh collision: ok (cycle %llu)\n",
@@ -784,14 +862,14 @@ void case_write_backpressure() {
   h.startup();
 
   const uint32_t a0 = make_addr(0, 0, 0);
-  const uint64_t v0 = 0x5a5a0123456789abULL;
+  const Block v0 = pattern_block(0x91);
   const uint64_t wr_before = h.model().wr_accept_count();
   const uint64_t chk_wr_before = h.checker().wr_count();
 
   h.model().set_wr_backpressure(true);
-  h.submit(true, a0, v0, 1);
+  h.submit_write(a0, v0, all_bytes_mask(), 1);
 
-  for (int i = 0; i < 200 && h.model().wr_stall_cycles() == 0; ++i) {
+  for (int i = 0; i < 300 && h.model().wr_stall_cycles() == 0; ++i) {
     h.tick();
   }
   check(h.model().wr_stall_cycles() > 0, "write backpressure was not exercised");
@@ -807,16 +885,16 @@ void case_write_backpressure() {
         "checker saw a write while wr_ready was low");
 
   h.model().set_wr_backpressure(false);
-  for (int i = 0; i < 200 && h.model().wr_accept_count() == wr_before; ++i) {
+  for (int i = 0; i < 400 && h.model().wr_accept_count() < wr_before + 2; ++i) {
     h.tick();
   }
-  check(h.model().wr_accept_count() == wr_before + 1,
-        "stalled write did not complete after wr_ready");
-  check(h.checker().wr_count() == chk_wr_before + 1,
+  check(h.model().wr_accept_count() == wr_before + 2,
+        "stalled write data/check commands did not complete after wr_ready");
+  check(h.checker().wr_count() == chk_wr_before + 2,
         "stalled write was accepted more than once");
 
   auto r = h.read_sync(a0, 2);
-  check(r.data == v0 && !r.corrected && !r.uncorrected,
+  check(block_eq(r.data, v0) && !r.corrected && !r.uncorrected,
         "write under backpressure lost data");
   std::printf("write backpressure: ok (stalled %llu cycles, cycle %llu)\n",
               static_cast<unsigned long long>(h.model().wr_stall_cycles()),
@@ -828,25 +906,29 @@ void case_ecc_single_bit_correct() {
   h.startup();
 
   const uint32_t a0 = make_addr(0, 0, 0);
-  const uint64_t v0 = 0x0123456789abcdefULL;
-  h.submit(true, a0, v0, 1);
+  const Block v0 = pattern_block(0xa1);
+  h.submit_write(a0, v0, all_bytes_mask(), 1);
   auto r = h.read_sync(a0, 2);
-  check(r.data == v0 && !r.corrected && !r.uncorrected, "clean read failed");
+  check(block_eq(r.data, v0) && !r.corrected && !r.uncorrected,
+        "clean read failed");
 
-  h.model().corrupt(0, 0, 0, 7);
+  const Block check_before = h.model().check_block(0, 0);
+  check(!block_eq(check_before, Block{}),
+        "check bytes were not stored in the inline check column");
+  h.model().corrupt(0, 0, 0, 5, 13);
   r = h.read_sync(a0, 3);
-  check(r.data == v0, "single-bit data error was not corrected");
+  check(block_eq(r.data, v0), "single-bit data error was not corrected");
   check(r.corrected && !r.uncorrected, "single-bit data error flag wrong");
 
   const uint32_t a1 = make_addr(0, 0, 1);
-  const uint64_t v1 = 0xfedcba9876543210ULL;
-  h.submit(true, a1, v1, 4);
+  const Block v1 = pattern_block(0xa2);
+  h.submit_write(a1, v1, all_bytes_mask(), 4);
   r = h.read_sync(a1, 5);
-  check(r.data == v1, "second clean write/read failed");
+  check(block_eq(r.data, v1), "second clean write/read failed");
 
-  h.model().corrupt(0, 0, 1, DATA_WIDTH + 3);
+  h.model().corrupt(0, 0, 1, 2, WORD_WIDTH + 3);
   r = h.read_sync(a1, 6);
-  check(r.data == v1, "single-bit check error changed the data");
+  check(block_eq(r.data, v1), "single-bit check error changed the data");
   check(r.corrected && !r.uncorrected, "single-bit check error flag wrong");
 
   check(h.sim_ecc_corrected_count() == 2 && h.sim_ecc_uncorrected_count() == 0,
@@ -862,25 +944,73 @@ void case_ecc_double_bit_detect() {
   h.startup();
 
   const uint32_t a0 = make_addr(0, 0, 0);
-  const uint64_t v0 = 0x1122334455667788ULL;
-  h.submit(true, a0, v0, 1);
+  const Block v0 = pattern_block(0xb1);
+  h.submit_write(a0, v0, all_bytes_mask(), 1);
   auto r = h.read_sync(a0, 2);
-  check(r.data == v0 && !r.corrected && !r.uncorrected, "clean read failed");
+  check(block_eq(r.data, v0) && !r.corrected && !r.uncorrected,
+        "clean read failed");
 
-  h.model().corrupt(0, 0, 0, 1);
-  h.model().corrupt(0, 0, 0, 9);
-  const uint64_t raw = h.model().stored(0, 0, 0).data;
-  check(raw != v0, "corruption did not change stored data");
+  h.model().corrupt(0, 0, 0, 3, 6);
+  h.model().corrupt(0, 0, 0, 3, 15);
+  const Block raw = h.model().data_block(0, 0, 0);
+  check(!block_eq(raw, v0), "corruption did not change stored data");
 
   r = h.read_sync(a0, 3);
   check(!r.corrected && r.uncorrected, "double-bit error was not detected");
-  check(r.data == raw, "double-bit error was silently corrected");
+  check(block_eq(r.data, raw), "double-bit error was silently corrected");
 
   check(h.sim_ecc_corrected_count() == 0 && h.sim_ecc_uncorrected_count() == 1,
         "double-bit error counters wrong");
   check(h.model().wr_stall_cycles() > 0,
         "ECC double-bit case did not see write backpressure");
   std::printf("ECC double-bit detect: ok (cycle %llu)\n",
+              static_cast<unsigned long long>(r.cycle));
+}
+
+void case_partial_write_rmw() {
+  Harness h;
+  h.startup();
+
+  const uint32_t a = make_addr(1, 4, 2);
+  const Block v0 = pattern_block(0xc1);
+  h.submit_write(a, v0, all_bytes_mask(), 1);
+  auto r = h.read_sync(a, 2);
+  check(block_eq(r.data, v0), "partial write setup failed");
+
+  uint64_t be = 0;
+  const int bytes[] = {0, 1, 7, 8, 15, 16, 31, 40, 55, 63};
+  for (int i : bytes) {
+    be |= uint64_t(1) << i;
+  }
+  const Block v1 = pattern_block(0xc2);
+  Block expected = v0;
+  for (int i = 0; i < BLOCK_BYTES; ++i) {
+    if ((be >> i) & 1ULL) {
+      expected[i] = v1[i];
+    }
+  }
+
+  const uint64_t rd_before = h.checker().rd_count();
+  const uint64_t wr_before = h.checker().wr_count();
+  const uint64_t accept_before = h.model().wr_accept_count();
+  const Block check_before = h.model().check_block(1, 4);
+
+  h.submit_write(a, v1, be, 3);
+  h.wait_for_wr_count(wr_before + 2, "partial write did not issue data/check WR");
+  check(h.checker().rd_count() == rd_before + 2,
+        "partial write did not read data and check blocks");
+  check(h.checker().wr_count() == wr_before + 2,
+        "partial write did not write data and check blocks");
+  check(h.model().wr_accept_count() == accept_before + 2,
+        "partial write did not write both data and check blocks");
+
+  const Block check_after = h.model().check_block(1, 4);
+  check(!block_eq(check_before, check_after),
+        "partial write did not update the inline check bytes");
+  r = h.read_sync(a, 4);
+  check(block_eq(r.data, expected) && !r.corrected && !r.uncorrected,
+        "partial write read-modify-write result mismatch");
+  std::printf("partial write RMW: ok (cycle %llu)\n",
               static_cast<unsigned long long>(r.cycle));
 }
 
@@ -902,6 +1032,7 @@ const CaseEntry kCases[] = {
     {"refresh_collision", case_refresh_collision},
     {"ecc_single_bit_correct", case_ecc_single_bit_correct},
     {"ecc_double_bit_detect", case_ecc_double_bit_detect},
+    {"partial_write_rmw", case_partial_write_rmw},
 };
 
 void run_case_by_name(const std::string& name) {
@@ -1038,6 +1169,7 @@ bool run_child_case(const std::string& exe, const char* case_name,
     cmd += weaken;
   }
   cmd += " >/dev/null 2>&1";
+
   return std::system(cmd.c_str()) == 0;
 }
 
@@ -1061,7 +1193,8 @@ void run_mutation_tests(const std::string& exe) {
        {"init_training", "open_closed_row_transitions", "bank_conflict",
         "write_after_read_same_row", "write_buffer_drain",
         "write_backpressure", "refresh_collision",
-        "ecc_single_bit_correct", "ecc_double_bit_detect"}},
+        "ecc_single_bit_correct", "ecc_double_bit_detect",
+        "partial_write_rmw"}},
       {"ignore-wr-ready", "ignore_wr_ready", "",
        {"write_backpressure"}},
       {"hide-training-done", "hide_training_done", "training",
@@ -1143,8 +1276,8 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  std::printf("dram_ctrl bench: banks=%d rows=%d cols=%d\n",
-              NUM_BANKS, NUM_ROWS, NUM_COLS);
+  std::printf("dram_ctrl bench: banks=%d rows=%d cols=%d block=%dB\n",
+              NUM_BANKS, NUM_ROWS, NUM_COLS, BLOCK_BYTES);
   case_init_training();
   case_open_closed_row_transitions();
   case_bank_conflict();
@@ -1155,6 +1288,7 @@ int main(int argc, char** argv) {
   case_refresh_collision();
   case_ecc_single_bit_correct();
   case_ecc_double_bit_detect();
+  case_partial_write_rmw();
 
   std::printf("PASSED!\n");
   return 0;

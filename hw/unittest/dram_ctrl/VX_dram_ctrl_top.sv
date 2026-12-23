@@ -18,8 +18,9 @@ module VX_dram_ctrl_top #(
     parameter BANK_BITS            = 2,
     parameter ROW_BITS             = 8,
     parameter ADDR_WIDTH           = COL_BITS + BANK_BITS + ROW_BITS,
-    parameter DATA_WIDTH           = 64,
-    parameter ECC_WIDTH            = 8,
+    parameter DATA_WIDTH           = 512,
+    parameter ECC_WIDTH            = 64,
+    parameter BYTE_EN_WIDTH        = DATA_WIDTH / 8,
     parameter TAG_WIDTH            = 4,
     parameter REQ_DEPTH            = 8,
     parameter WRITE_DRAIN_THRESHOLD = 4,
@@ -39,6 +40,7 @@ module VX_dram_ctrl_top #(
     input  wire                     req_write,
     input  wire [ADDR_WIDTH-1:0]    req_addr,
     input  wire [DATA_WIDTH-1:0]    req_wdata,
+    input  wire [BYTE_EN_WIDTH-1:0] req_byteen,
     input  wire [TAG_WIDTH-1:0]     req_tag,
 
     output wire                     rsp_valid,
@@ -65,12 +67,11 @@ module VX_dram_ctrl_top #(
     output wire                     phy_wr_valid,
     input  wire                     phy_wr_ready,
     output wire [DATA_WIDTH-1:0]    phy_wr_data,
-    output wire [ECC_WIDTH-1:0]     phy_wr_ecc,
+    output wire [BYTE_EN_WIDTH-1:0] phy_wr_be,
 
     input  wire                     phy_rd_valid,
     output wire                     phy_rd_ready,
     input  wire [DATA_WIDTH-1:0]    phy_rd_data,
-    input  wire [ECC_WIDTH-1:0]     phy_rd_ecc,
 
     output wire                     dut_ready,
     output wire [31:0]              ecc_corrected_count,
@@ -89,7 +90,7 @@ module VX_dram_ctrl_top #(
     wire                    ctrl_wr_valid;
     wire                    ctrl_wr_ready;
     wire [DATA_WIDTH-1:0]   ctrl_wr_data;
-    wire [ECC_WIDTH-1:0]    ctrl_wr_ecc;
+    wire [BYTE_EN_WIDTH-1:0] ctrl_wr_be;
 
     wire                    ctrl_cmd_ready_eff = fault_ignore_wr_ready
         ? phy_cmd_ready : ctrl_cmd_ready;
@@ -99,7 +100,6 @@ module VX_dram_ctrl_top #(
     wire                    ctrl_rd_valid;
     wire                    ctrl_rd_ready;
     wire [DATA_WIDTH-1:0]   ctrl_rd_data;
-    wire [ECC_WIDTH-1:0]    ctrl_rd_ecc;
 
     VX_dram_ctrl #(
         .COL_BITS              (COL_BITS),
@@ -126,6 +126,7 @@ module VX_dram_ctrl_top #(
         .req_write             (req_write),
         .req_addr              (req_addr),
         .req_wdata             (req_wdata),
+        .req_byteen            (req_byteen),
         .req_tag               (req_tag),
         .rsp_valid             (rsp_valid),
         .rsp_ready             (rsp_ready),
@@ -145,22 +146,21 @@ module VX_dram_ctrl_top #(
         .wr_valid              (ctrl_wr_valid),
         .wr_ready              (ctrl_wr_ready_eff),
         .wr_data               (ctrl_wr_data),
-        .wr_ecc                (ctrl_wr_ecc),
+        .wr_be                 (ctrl_wr_be),
         .rd_valid              (ctrl_rd_valid),
         .rd_ready              (ctrl_rd_ready),
         .rd_data               (ctrl_rd_data),
-        .rd_ecc                (ctrl_rd_ecc),
         .enabled               (dut_ready),
         .ecc_corrected_count   (ecc_corrected_count),
         .ecc_uncorrected_count (ecc_uncorrected_count)
     );
 
     VX_dram_phy_wrapper #(
-        .COL_BITS   (COL_BITS),
-        .BANK_BITS  (BANK_BITS),
-        .ROW_BITS   (ROW_BITS),
-        .DATA_WIDTH (DATA_WIDTH),
-        .ECC_WIDTH  (ECC_WIDTH)
+        .COL_BITS      (COL_BITS),
+        .BANK_BITS     (BANK_BITS),
+        .ROW_BITS      (ROW_BITS),
+        .DATA_WIDTH    (DATA_WIDTH),
+        .BYTE_EN_WIDTH (BYTE_EN_WIDTH)
     ) phy_wrapper (
         .clk              (clk),
         .reset            (reset),
@@ -175,11 +175,10 @@ module VX_dram_ctrl_top #(
         .ctrl_wr_valid    (ctrl_wr_valid),
         .ctrl_wr_ready    (ctrl_wr_ready),
         .ctrl_wr_data     (ctrl_wr_data),
-        .ctrl_wr_ecc      (ctrl_wr_ecc),
+        .ctrl_wr_be       (ctrl_wr_be),
         .ctrl_rd_valid    (ctrl_rd_valid),
         .ctrl_rd_ready    (ctrl_rd_ready),
         .ctrl_rd_data     (ctrl_rd_data),
-        .ctrl_rd_ecc      (ctrl_rd_ecc),
         .phy_train_req    (phy_train_req),
         .phy_train_done   (phy_train_done),
         .phy_cmd_valid    (phy_cmd_valid),
@@ -191,10 +190,9 @@ module VX_dram_ctrl_top #(
         .phy_wr_valid     (phy_wr_valid),
         .phy_wr_ready     (phy_wr_ready),
         .phy_wr_data      (phy_wr_data),
-        .phy_wr_ecc       (phy_wr_ecc),
+        .phy_wr_be        (phy_wr_be),
         .phy_rd_valid     (phy_rd_valid),
         .phy_rd_ready     (phy_rd_ready),
-        .phy_rd_data      (phy_rd_data),
-        .phy_rd_ecc       (phy_rd_ecc)
+        .phy_rd_data      (phy_rd_data)
     );
 endmodule

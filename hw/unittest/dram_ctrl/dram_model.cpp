@@ -15,16 +15,26 @@ void DramModel::fail(const char* what) const {
   std::abort();
 }
 
-DramModel::Codeword DramModel::stored(int bank, int row, int col) const {
+Block DramModel::data_block(int bank, int row, int col) const {
   return mem_[index_of(bank, row, col)];
 }
 
-void DramModel::corrupt(int bank, int row, int col, int bit) {
-  Codeword& cw = mem_[index_of(bank, row, col)];
-  if (bit < DATA_WIDTH) {
-    cw.data ^= (uint64_t(1) << bit);
-  } else if (bit < DATA_WIDTH + ECC_WIDTH) {
-    cw.ecc ^= static_cast<uint8_t>(1u << (bit - DATA_WIDTH));
+Block DramModel::check_block(int bank, int row) const {
+  return mem_[index_of(bank, row, CHECK_COL)];
+}
+
+void DramModel::corrupt(int bank, int row, int col, int word, int bit) {
+  if (col < 0 || col >= DATA_COLS || word < 0 || word >= NUM_WORDS) {
+    fail("corrupt block/word out of range");
+  }
+  if (bit < WORD_WIDTH) {
+    Block& data = mem_[index_of(bank, row, col)];
+    data[word * 8 + (bit / 8)] ^= static_cast<uint8_t>(1u << (bit % 8));
+  } else if (bit < WORD_WIDTH + WORD_ECC) {
+    Block& check = mem_[index_of(bank, row, CHECK_COL)];
+    const int byte_index = col * WORD_ECC + ((bit - WORD_WIDTH) / 8);
+    check[byte_index] ^= static_cast<uint8_t>(
+        1u << ((bit - WORD_WIDTH) % 8));
   } else {
     fail("corrupt bit out of range");
   }
@@ -56,8 +66,7 @@ void DramModel::step(const Sample& s) {
     }
     if (read_delay_ == 0) {
       rd_valid_ = true;
-      rd_data_ = read_word_.data;
-      rd_ecc_ = read_word_.ecc;
+      rd_data_ = read_block_;
       read_pending_ = false;
     }
   }
@@ -71,7 +80,7 @@ void DramModel::step(const Sample& s) {
     }
     if (s.cmd_bank != stall_bank_ || s.cmd_row != stall_row_ ||
         s.cmd_col != stall_col_ || s.wr_data != stall_data_ ||
-        s.wr_ecc != stall_ecc_) {
+        s.wr_be != stall_be_) {
       fail("write command/data changed while wr_ready was low");
     }
   }
@@ -83,7 +92,7 @@ void DramModel::step(const Sample& s) {
       stall_row_ = s.cmd_row;
       stall_col_ = s.cmd_col;
       stall_data_ = s.wr_data;
-      stall_ecc_ = s.wr_ecc;
+      stall_be_ = s.wr_be;
     }
     ++wr_stall_cycles_;
     return;
@@ -100,8 +109,12 @@ void DramModel::step(const Sample& s) {
   switch (s.cmd_type) {
   case CMD_WR:
     if (s.wr_valid && s.wr_ready) {
-      mem_[index_of(s.cmd_bank, s.cmd_row, s.cmd_col)].data = s.wr_data;
-      mem_[index_of(s.cmd_bank, s.cmd_row, s.cmd_col)].ecc = s.wr_ecc;
+      Block& block = mem_[index_of(s.cmd_bank, s.cmd_row, s.cmd_col)];
+      for (int i = 0; i < BLOCK_BYTES; ++i) {
+        if ((s.wr_be >> i) & 1ULL) {
+          block[i] = s.wr_data[i];
+        }
+      }
       ++wr_accept_count_;
     }
     break;
@@ -109,7 +122,7 @@ void DramModel::step(const Sample& s) {
     if (read_pending_ || rd_valid_) {
       fail("read accepted while a read response is pending");
     }
-    read_word_ = mem_[index_of(s.cmd_bank, s.cmd_row, s.cmd_col)];
+    read_block_ = mem_[index_of(s.cmd_bank, s.cmd_row, s.cmd_col)];
     read_pending_ = true;
     read_delay_ = READ_LATENCY;
     break;
