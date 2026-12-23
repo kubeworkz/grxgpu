@@ -9,7 +9,7 @@ include $(ROOT_DIR)/config.mk
 
 # --- master list ------------------------------------------------------
 TESTS := compute cflow shmem triangle indexed tristrip cull ubo depth multidraw swom swom_draw3d textured draw3d raytrace rtquery rtquery_id \
-         ssbo instanced mrt ubo_multiset rtquery_anyhit
+         ssbo instanced mrt ubo_multiset rtquery_anyhit raster_features
 
 # --- common exclude list ---------------------------------------------
 # Unsupported on the vortexpipe/simx path:
