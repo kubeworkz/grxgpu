@@ -1,6 +1,7 @@
 all:
 	$(MAKE) -C generic_queue
 	$(MAKE) -C mem_scheduler
+	$(MAKE) -C dram_ctrl
 	$(MAKE) -C cache
 	$(MAKE) -C core
 	$(MAKE) -C issue
@@ -32,6 +33,7 @@ all:
 run:
 	$(MAKE) -C generic_queue run
 	$(MAKE) -C mem_scheduler run
+	$(MAKE) -C dram_ctrl run
 	$(MAKE) -C cache run
 	$(MAKE) -C core run
 	$(MAKE) -C issue run
@@ -65,6 +67,11 @@ run:
 # xlen 32. Kept out of `all`/`run` so a 64-bit tree does not try to build it.
 run-t0:
 	$(MAKE) -C t0_dbg run
+
+# DRAM controller bench and its checker mutation test.
+run-dram:
+	$(MAKE) -C dram_ctrl run
+	$(MAKE) -C dram_ctrl run-mutation
 
 # One 16-core cluster behind the SBA. RV32-only for the same reason as run-t0,
 # and it asserts the 16-core shape, so the catalog lane pins both.
@@ -136,6 +143,7 @@ run-tcu-dsp:
 clean:
 	$(MAKE) -C generic_queue clean
 	$(MAKE) -C mem_scheduler clean
+	$(MAKE) -C dram_ctrl clean
 	$(MAKE) -C cache clean
 	$(MAKE) -C core clean
 	$(MAKE) -C issue clean

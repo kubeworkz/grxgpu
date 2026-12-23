@@ -55,6 +55,13 @@ tests:
     via: script
     run: "make -C hw/unittest run-tcu-dsp"
     touches: [hw/rtl/tcu, hw/unittest/tcu_fedp]
+  # DRAM controller bench and its checker mutation test. The `hw` lane above
+  # only builds the bench; this lane executes it, including the weakened-rule
+  # mutation cases, so a controller or checker regression fails CI.
+  - id: hw-dram
+    via: script
+    run: "make -C hw/unittest run-dram"
+    touches: [VX_config.toml, hw/rtl/VX_gpu_pkg.sv, hw/rtl/mem/VX_dram_ctrl.sv, hw/rtl/mem/VX_dram_phy_wrapper.sv, hw/rtl/libs/VX_ecc_secded.sv, hw/rtl/libs, hw/unittest/Makefile, hw/unittest/common.mk, hw/unittest/dram_ctrl]
   # No ECC lanes are defined: the tree has no SECDED RTL or ECC benches
   # (see docs/grxgpu_g100_t0_tapeout_checklist.md section 3).
   # T0 JTAG debug path: executes the test-SRAM walking and restart/recovery
