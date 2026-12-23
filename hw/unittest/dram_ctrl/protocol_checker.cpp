@@ -2,6 +2,19 @@
 #include <cstdio>
 #include <cstdlib>
 
+namespace {
+
+bool is_check_entry_be(uint64_t be) {
+  for (int entry = 0; entry < CHECK_COL; ++entry) {
+    if (be == (uint64_t(0xff) << (entry * 8))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
 ProtocolChecker::ProtocolChecker(uint32_t weak_mask)
     : weak_mask_(weak_mask) {
 }
@@ -127,6 +140,21 @@ void ProtocolChecker::check_cycle(const Sample& s) {
     }
     if (!s.wr_valid && !weakened(RULE_WR_DATA)) {
       fail(s, "WR command without write data");
+    }
+    const uint64_t all_be = ~uint64_t(0);
+    if (!weakened(RULE_WR_BE) && s.wr_be != all_be && !is_check_entry_be(s.wr_be)) {
+      fail(s, "WR byte enable is neither full block nor one aligned check entry");
+    }
+    if (!weakened(RULE_CHECK_COL)) {
+      if (s.cmd_col >= DATA_COLS && s.cmd_col != CHECK_COL) {
+        fail(s, "WR targets an unused column");
+      }
+      if (s.cmd_col == CHECK_COL && s.wr_be == all_be) {
+        fail(s, "check-column WR must enable one check entry");
+      }
+      if (s.cmd_col != CHECK_COL && s.wr_be != all_be) {
+        fail(s, "partial WR must target the check column");
+      }
     }
     if (last_rd_valid_
         && (now - static_cast<uint64_t>(last_rd_time_)) < static_cast<uint64_t>(T_RTW)

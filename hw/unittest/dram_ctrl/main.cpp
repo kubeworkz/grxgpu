@@ -113,6 +113,8 @@ enum class Fault {
   EARLY_RD_AFTER_WR,
   EARLY_WR_AFTER_RD,
   EARLY_REF_AFTER_PRE,
+  BAD_PARTIAL_BE,
+  BAD_CHECK_COL,
 };
 
 struct BenchConfig {
@@ -190,6 +192,16 @@ public:
         s.cmd_valid = false;
       } else if (fault_ == Fault::WR_NO_VALID && s.cmd_type == CMD_WR) {
         s.wr_valid = false;
+      } else if (fault_ == Fault::BAD_PARTIAL_BE && !fault_done_
+                 && s.cmd_type == CMD_WR && s.wr_valid && s.wr_ready
+                 && s.cmd_col < DATA_COLS) {
+        s.wr_be = 0x3ULL;
+        fault_done_ = true;
+      } else if (fault_ == Fault::BAD_CHECK_COL && !fault_done_
+                 && s.cmd_type == CMD_WR && s.wr_valid && s.wr_ready
+                 && s.cmd_col == CHECK_COL) {
+        s.cmd_col = 0;
+        fault_done_ = true;
       }
     }
 
@@ -1184,6 +1196,12 @@ Fault parse_fault(const std::string& name) {
   if (name == "early_ref_after_pre") {
     return Fault::EARLY_REF_AFTER_PRE;
   }
+  if (name == "bad_partial_be") {
+    return Fault::BAD_PARTIAL_BE;
+  }
+  if (name == "bad_check_col") {
+    return Fault::BAD_CHECK_COL;
+  }
   std::fprintf(stderr, "FAILED: unknown fault '%s'\n", name.c_str());
   std::abort();
 }
@@ -1217,6 +1235,10 @@ void add_rule(uint32_t& mask, const std::string& name) {
     mask |= RULE_REF_CLOSED;
   } else if (name == "ref_trp") {
     mask |= RULE_REF_TRP;
+  } else if (name == "wr_be") {
+    mask |= RULE_WR_BE;
+  } else if (name == "check_col") {
+    mask |= RULE_CHECK_COL;
   } else {
     std::fprintf(stderr, "FAILED: unknown checker rule '%s'\n", name.c_str());
     std::abort();
@@ -1308,6 +1330,10 @@ void run_mutation_tests(const std::string& exe) {
        {"timing_rules"}},
       {"early-ref-after-pre", "early_ref_after_pre", "ref_trp",
        {"timing_rules"}},
+      {"bad-partial-be", "bad_partial_be", "wr_be,check_col",
+       {"partial_write_rmw"}},
+      {"bad-check-col", "bad_check_col", "check_col",
+       {"partial_write_rmw"}},
   };
 
   for (const auto& m : mutations) {

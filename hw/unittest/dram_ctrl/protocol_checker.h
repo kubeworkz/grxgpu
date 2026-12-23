@@ -18,6 +18,8 @@ enum CheckRule : uint32_t {
   RULE_WR_DATA     = 1u << 10,
   RULE_REF_CLOSED  = 1u << 11,
   RULE_REF_TRP     = 1u << 12,
+  RULE_WR_BE       = 1u << 13,
+  RULE_CHECK_COL   = 1u << 14,
 };
 
 struct CmdLogEntry {
