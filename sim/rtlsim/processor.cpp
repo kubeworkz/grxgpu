@@ -200,6 +200,7 @@ public:
   static constexpr int DATA_COLS = 8;
   static constexpr int CHECK_COL = 8;
   static constexpr int NUM_BANKS = 1 << BANK_BITS;
+  static constexpr uint64_t BLOCK_BYTES = 64;
   static constexpr uint64_t BLOCK_BASE = static_cast<uint64_t>(VX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR);
 
   DramPhyModel() {
@@ -228,6 +229,14 @@ public:
     read_pending_ = false;
     read_delay_ = 0;
     rd_valid_ = false;
+    write_commands_ = 0;
+    read_commands_ = 0;
+    ref_commands_ = 0;
+    data_blocks_ = 0;
+    check_blocks_ = 0;
+    access_commands_ = 0;
+    first_access_cycle_ = 0;
+    last_access_cycle_ = 0;
   }
 
   bool cmd_ready() const { return true; }
@@ -239,8 +248,16 @@ public:
   int write_commands() const { return write_commands_; }
   int read_commands() const { return read_commands_; }
   int ref_commands() const { return ref_commands_; }
+  int data_blocks() const { return data_blocks_; }
+  int check_blocks() const { return check_blocks_; }
+  uint64_t access_bytes() const {
+    return static_cast<uint64_t>(write_commands_ + read_commands_) * BLOCK_BYTES;
+  }
+  uint64_t active_cycles() const {
+    return access_commands_ ? (last_access_cycle_ - first_access_cycle_ + 1) : 0;
+  }
 
-  void step(const DramPhySample& s) {
+  void step(const DramPhySample& s, uint64_t cycle) {
     if (s.train_req) {
       if (train_count_ < TRAIN_CYCLES) {
         ++train_count_;
@@ -292,6 +309,7 @@ public:
       }
       write_ram(addr, block);
       ++write_commands_;
+      record_access(cycle, s.cmd_col == CHECK_COL);
       break;
     }
     case DRAM_CMD_RD: {
@@ -314,6 +332,7 @@ public:
       read_pending_ = true;
       read_delay_ = READ_LATENCY;
       ++read_commands_;
+      record_access(cycle, s.cmd_col == CHECK_COL);
       break;
     }
     case DRAM_CMD_REF:
@@ -331,6 +350,19 @@ public:
   }
 
 private:
+  void record_access(uint64_t cycle, bool check_column) {
+    if (access_commands_ == 0) {
+      first_access_cycle_ = cycle;
+    }
+    last_access_cycle_ = cycle;
+    ++access_commands_;
+    if (check_column) {
+      ++check_blocks_;
+    } else {
+      ++data_blocks_;
+    }
+  }
+
   uint64_t address_of(int bank, int row, int col) const {
     const uint64_t block = (static_cast<uint64_t>(row) << (BANK_BITS + COL_BITS))
                            | (static_cast<uint64_t>(bank) << COL_BITS)
@@ -379,6 +411,11 @@ private:
   int write_commands_ = 0;
   int read_commands_ = 0;
   int ref_commands_ = 0;
+  int data_blocks_ = 0;
+  int check_blocks_ = 0;
+  uint64_t access_commands_ = 0;
+  uint64_t first_access_cycle_ = 0;
+  uint64_t last_access_cycle_ = 0;
   int ecc_inject_bits_ = 0;
 };
 
@@ -555,6 +592,25 @@ public:
               << " ecc_syndrome=0x" << std::hex << std::setw(2) << std::setfill('0')
               << static_cast<unsigned>(device_->dram_ecc_last_syndrome)
               << std::dec << std::setfill(' ') << std::endl;
+    const uint64_t bw_bytes = phy_.access_bytes();
+    const uint64_t bw_cycles = phy_.active_cycles();
+    const double bw_bpc = bw_cycles
+        ? static_cast<double>(bw_bytes) / static_cast<double>(bw_cycles) : 0.0;
+    const double bw_gbps = bw_bpc * VX_CFG_PLATFORM_CLOCK_RATE / 1000.0;
+    const double bw_run_bpc = dram_cycles_
+        ? static_cast<double>(bw_bytes) / static_cast<double>(dram_cycles_) : 0.0;
+    const double bw_run_gbps = bw_run_bpc * VX_CFG_PLATFORM_CLOCK_RATE / 1000.0;
+    std::cout << "DRAM_BW: source=rtlsim bytes=" << bw_bytes
+              << " data_blocks=" << phy_.data_blocks()
+              << " check_blocks=" << phy_.check_blocks()
+              << " cycles=" << bw_cycles
+              << " bytes_per_cycle=" << std::fixed << std::setprecision(3) << bw_bpc
+              << " GBps=" << bw_gbps
+              << " at " << VX_CFG_PLATFORM_CLOCK_RATE << " MHz"
+              << " run_cycles=" << dram_cycles_
+              << " run_GBps=" << bw_run_gbps
+              << " (behavioral PHY, active command window)"
+              << std::defaultfloat << std::endl;
   #endif
   }
 
@@ -826,7 +882,7 @@ private:
         && sample.cmd_type == DRAM_CMD_REF) {
       ++dram_timer_refs_;
     }
-    phy_.step(sample);
+    phy_.step(sample, dram_cycles_);
   }
   #endif
 

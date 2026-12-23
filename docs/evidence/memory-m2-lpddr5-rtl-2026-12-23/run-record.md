@@ -462,6 +462,7 @@ Output:
 copybuf vortex2: n=64 buf=256B moved=512B
 DRAM: std=LPDDR5 org=LPDDR5_16Gb_x16 timing=LPDDR5_6400 channel_width=16 density=16384Mb tx=32B channels=1
 DRAM_PHY: enabled=1 cycles=3666 phy_writes=64 phy_reads=80 phy_refs=2 timer_refs=1 ecc_corrected=1 ecc_uncorrected=0 ecc_sticky=1 ecc_uncorr_sticky=0 ecc_syndrome=0x07
+DRAM_BW: source=rtlsim bytes=9216 data_blocks=72 check_blocks=72 cycles=1735 bytes_per_cycle=5.312 GBps=2.125 at 400 MHz run_cycles=3666 run_GBps=1.006 (behavioral PHY, active command window)
 PERF: instrs=384, cycles=435, IPC=0.883
 PASSED!
 ```
@@ -469,7 +470,7 @@ PASSED!
 Without `VX_RTLSIM_DRAM_ECC_INJECT`, the same run passes with
 `ecc_corrected=0 ecc_uncorrected=0 ecc_sticky=0 ecc_uncorr_sticky=0
 ecc_syndrome=0x00` and the same `cycles=3666 phy_writes=64 phy_reads=80
-phy_refs=2 timer_refs=1` counts.
+phy_refs=2 timer_refs=1` and `DRAM_BW` counts.
 
 Summary:
 
@@ -480,6 +481,11 @@ Summary:
 | Moved bytes | 512 |
 | RTLSim total cycles / kernel cycles | 3666 / 435 |
 | PHY writes / reads / refs | 64 / 80 / 2 |
+| RTL PHY bytes (data / check blocks) | 9216 (72 / 72 blocks of 64 B) |
+| RTL active command window | 1735 cycles, 5.312 B/cycle, 2.125 GB/s at 400 MHz |
+| RTL whole-run rate | 3666 cycles, 2.514 B/cycle, 1.006 GB/s at 400 MHz |
+| RTL active-window utilization | 16.6% of 12.8 GB/s (32 B/cycle) peak |
+| RTL whole-run utilization | 7.9% of 12.8 GB/s peak |
 | Timer-driven refs | 1 |
 | ECC corrected / uncorrected | 1 / 0 (with single-bit injection) |
 | ECC syndrome / sticky | 0x07 / 1 |
@@ -496,6 +502,31 @@ RAM data blocks on a check-column read because host command-processor DMA writes
 the backing RAM directly. After the kernel goes idle, the driver ticks until the
 controller has no command activity for 512 cycles and at least one timer-driven
 REF has occurred, so queued writes reach the shared RAM before host readback.
+
+The `DRAM_BW` line measures the RTLSim behavioral PHY traffic. Each accepted
+PHY block read or write counts as 64 B at the 512-bit controller/PHY boundary,
+including the ECC check-column blocks. The active command window runs from the
+first accepted block command to the last accepted block command, inclusive. The
+9216 B total is 144 block commands (72 data-column blocks and 72 check-column
+blocks); the 512 B user copy payload is moved inside that controller traffic.
+The one 16-bit LPDDR5-6400 channel has a 12.8 GB/s (32 B/cycle at 400 MHz)
+peak, so 2.125 GB/s is 16.6% active-window utilization and 1.006 GB/s is 7.9%
+over the whole bounded run. This is an RTLSim behavioral-PHY figure, not a
+physical LPDDR5 bus or silicon measurement.
+
+The bounded path is enforced by the `dram:rtl-bw-lpddr5-x16` case in
+`ci/testcases/dram.yaml`, which runs `ci/dram_rtlsim_bw_case.py` with 1 cluster
+and 4 cores. The script parses `DRAM_BW`, checks the block-byte and rate
+arithmetic, and asserts a minimum active-window bandwidth of 1.9 GB/s (14.8%
+of the 12.8 GB/s peak). The measured 2.125 GB/s clears that floor.
+
+```bash
+VX_XLEN=32 python3 -m pytest ci -k "rtl-bw-lpddr5-x16" -q --strict-markers -s
+```
+
+Result: `DRAM-RTLSIM-BW-CASE: active_window_gbps=2.125 min_gbps=1.900
+bytes=9216 data_blocks=72 check_blocks=72 cycles=1735 bytes_per_cycle=5.312`
+and `1 passed, 685 deselected`.
 
 M2 stays single-channel; no HBM3e, H100/H200, multi-stack, multi-channel or
 shared LLC changes were made. `git diff --check` passed.
