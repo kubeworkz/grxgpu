@@ -1,17 +1,55 @@
 # Device-memory model cases: run a stream workload on SimX with a named DRAM
 # part and report the rate from moved bytes and SimX cycles.
-# See docs/proposals/dram_path_b.md step B2.1.
+# See docs/proposals/memory_m1_single_channel_plan.md.
 category: dram
 defaults:
   xlen: [32]
 tests:
 - id: stream-lpddr5-x16
   via: script
-  # One LPDDR5 x16 channel (Path B); the default TOML has two platform banks.
-  configs: -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
-  run: python3 ci/dram_stream_case.py
+  # One LPDDR5 x16 channel selected by VX_config; the legacy VX_DRAM_* values
+  # are deliberately wrong so the case proves compiled config wins.
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+  run: >-
+    VX_DRAM_STD=HBM2 VX_DRAM_ORG=HBM2_8Gb VX_DRAM_TIMING=HBM2_2000Mbps
+    VX_DRAM_CHANNEL_WIDTH=128 VX_DRAM_DENSITY=8192
+    python3 ci/dram_stream_case.py
+    --std LPDDR5 --org LPDDR5_16Gb_x16 --timing LPDDR5_6400
+    --channel-width 16 --density 16384 --channels 1
+    --clock-mhz 400 --args=-n65536
   touches:
+  - VX_config.toml
   - sim/common/dram_sim.cpp
+  - sim/common/dram_configs.h
   - sim/simx/mem
   - tests/regression/copybuf
   - ci/dram_stream_case.py
+  - ci/testcases/dram.yaml
+- id: config-mismatch-rejected
+  via: script
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_HBM2_8Gb
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+  run: >-
+    python3 ci/dram_stream_case.py --expect-error
+    --std LPDDR5 --org HBM2_8Gb --timing LPDDR5_6400
+    --channel-width 16 --density 16384 --channels 1
+  touches:
+  - VX_config.toml
+  - sim/common/dram_sim.cpp
+  - ci/dram_stream_case.py
+  - ci/testcases/dram.yaml

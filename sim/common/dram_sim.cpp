@@ -12,7 +12,9 @@
 // limitations under the License.
 
 #include "dram_sim.h"
+#include "dram_configs.h"
 #include "util.h"
+#include <VX_config.h>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -23,11 +25,12 @@
 DISABLE_WARNING_PUSH
 DISABLE_WARNING_UNUSED_PARAMETER
 DISABLE_WARNING_MISSING_FIELD_INITIALIZERS
-#include <base/base.h>
-#include <base/request.h>
-#include <base/config.h>
-#include <frontend/frontend.h>
-#include <memory_system/memory_system.h>
+#include <ramulator/base/config.h>
+#include <ramulator/base/config_node.h>
+#include <ramulator/base/factory.h>
+#include <ramulator/base/request.h>
+#include <ramulator/frontend/i_frontend.h>
+#include <ramulator/memory_system/i_memory_system.h>
 DISABLE_WARNING_POP
 
 using namespace vortex;
@@ -38,16 +41,16 @@ struct DramStandard {
 	const char* name;
 	const char* org_preset;
 	const char* timing_preset;
+	const char* config_yaml;
 	uint32_t channel_width; // bits per channel
 	uint32_t density;       // Mb
-	uint32_t prefetch;      // columns per transaction
 };
 
 const DramStandard kDramStandards[] = {
-	{"HBM2",   "HBM2_8Gb",        "HBM2_2Gbps",  64, 8192,  2},
-	{"HBM3",   "HBM3_8Gb",        "HBM3_2Gbps",  64, 8192,  2},
-	{"LPDDR5", "LPDDR5_16Gb_x16", "LPDDR5_6400", 16, 16384, 8},
-	{"DDR4",   "DDR4_8Gb_x16",    "DDR4_1600J",  16, 8192,  8},
+	{"HBM2",   "HBM2_8Gb",        "HBM2_2000Mbps", kHbm2ConfigYaml,   128, 8192},
+	{"HBM3",   "HBM3_8Gb_8hi",    "HBM3_6400Mbps", kHbm3ConfigYaml,    64, 8192},
+	{"LPDDR5", "LPDDR5_16Gb_x16", "LPDDR5_6400",   kLpddr5ConfigYaml,  16, 16384},
+	{"DDR4",   "DDR4_8Gb_x16",    "DDR4_1600J",    kDdr4ConfigYaml,    64, 8192},
 };
 
 const DramStandard* find_standard(const char* name) {
@@ -58,26 +61,51 @@ const DramStandard* find_standard(const char* name) {
 	return nullptr;
 }
 
-const char* get_env(const char* name, const char* fallback = nullptr) {
-	const char* value = std::getenv(name);
-	return (value && value[0]) ? value : fallback;
+const char* config_standard_name() {
+#if defined(VX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_HBM2)
+	return "HBM2";
+#elif defined(VX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_HBM3)
+	return "HBM3";
+#elif defined(VX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5)
+	return "LPDDR5";
+#elif defined(VX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_DDR4)
+	return "DDR4";
+#else
+#error "VX_CFG_PLATFORM_MEMORY_DRAM_STANDARD is not set"
+#endif
+}
+
+const char* config_org_name() {
+#if defined(VX_CFG_PLATFORM_MEMORY_DRAM_ORG_HBM2_8Gb)
+	return "HBM2_8Gb";
+#elif defined(VX_CFG_PLATFORM_MEMORY_DRAM_ORG_HBM3_8Gb_8hi)
+	return "HBM3_8Gb_8hi";
+#elif defined(VX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16)
+	return "LPDDR5_16Gb_x16";
+#elif defined(VX_CFG_PLATFORM_MEMORY_DRAM_ORG_DDR4_8Gb_x16)
+	return "DDR4_8Gb_x16";
+#else
+#error "VX_CFG_PLATFORM_MEMORY_DRAM_ORG is not set"
+#endif
+}
+
+const char* config_timing_name() {
+#if defined(VX_CFG_PLATFORM_MEMORY_DRAM_TIMING_HBM2_2000Mbps)
+	return "HBM2_2000Mbps";
+#elif defined(VX_CFG_PLATFORM_MEMORY_DRAM_TIMING_HBM3_6400Mbps)
+	return "HBM3_6400Mbps";
+#elif defined(VX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400)
+	return "LPDDR5_6400";
+#elif defined(VX_CFG_PLATFORM_MEMORY_DRAM_TIMING_DDR4_1600J)
+	return "DDR4_1600J";
+#else
+#error "VX_CFG_PLATFORM_MEMORY_DRAM_TIMING is not set"
+#endif
 }
 
 [[noreturn]] void fail(const std::string& message) {
 	std::cerr << message << std::endl;
 	throw std::runtime_error(message);
-}
-
-uint32_t get_env_u32(const char* name, uint32_t fallback) {
-	const char* value = get_env(name);
-	if (!value)
-		return fallback;
-	char* end = nullptr;
-	unsigned long parsed = std::strtoul(value, &end, 0);
-	if (end == value || *end != '\0') {
-		fail(std::string("DramSim: invalid ") + name + "='" + value + "'");
-	}
-	return static_cast<uint32_t>(parsed);
 }
 
 } // namespace
@@ -99,10 +127,10 @@ private:
 	Ramulator::IFrontEnd* ramulator_frontend_;
 	Ramulator::IMemorySystem* ramulator_memorysystem_;
 	uint32_t cpu_channel_size_;
+	uint32_t dram_tx_bytes_;
 	uint64_t cpu_cycles_;
 	uint32_t scaled_dram_cycles_;
 	static const uint32_t tick_cycles_ = 1000;
-	static const uint32_t dram_channel_size_ = 16; // 128 bits
 	std::queue<mem_req_t> pending_reqs_;
 	std::queue<mem_rsp_t> pending_rsps_;
 
@@ -122,73 +150,91 @@ private:
 		auto req_type = req.is_write ? Ramulator::Request::Type::Write : Ramulator::Request::Type::Read;
 		std::function<void(Ramulator::Request&)> callback = nullptr;
 		if (req.callback) {
-			callback = [this, req_callback = std::move(req.callback), req_arg = std::move(req.arg)](Ramulator::Request& /*dram_req*/) {
+			callback = [this, req_callback = req.callback, req_arg = req.arg](Ramulator::Request& /*dram_req*/) {
 				this->pending_rsps_.push({req_callback, req_arg});
 			};
 		}
-		if (ramulator_frontend_->receive_external_requests(req_type, req.addr, 0, callback)) {
-			// Ramulator does not handle write responses, so we handle the callback ourselves.
-			if (req.is_write && req.callback) {
-				pending_rsps_.push({req.callback, req.arg});
-			}
+		if (ramulator_frontend_->receive_external_requests(req_type, req.addr, 0, callback, dram_tx_bytes_)) {
 			pending_reqs_.pop();
 		}
 	}
 
 public:
 	Impl(uint32_t num_channels, uint32_t channel_size, float clock_ratio) {
-		const char* std_name = get_env("VX_DRAM_STD", "HBM2");
+		if (num_channels == 0) {
+			fail("DramSim: channel count must be at least 1");
+		}
+		const char* std_name = config_standard_name();
 		const DramStandard* standard = find_standard(std_name);
 		if (!standard) {
-			fail(std::string("DramSim: unsupported VX_DRAM_STD='") + std_name
+			fail(std::string("DramSim: unsupported VX_CFG_PLATFORM_MEMORY_DRAM_STANDARD='") + std_name
 				+ "' (supported: HBM2, HBM3, LPDDR5, DDR4)");
 		}
-		const char* org_preset = get_env("VX_DRAM_ORG", standard->org_preset);
-		const char* timing_preset = get_env("VX_DRAM_TIMING", standard->timing_preset);
-		const uint32_t channel_width = get_env_u32("VX_DRAM_CHANNEL_WIDTH", standard->channel_width);
-		const uint32_t density = get_env_u32("VX_DRAM_DENSITY", standard->density);
-
-		const uint32_t tx_bytes = standard->prefetch * channel_width / 8;
-		if (tx_bytes != dram_channel_size_) {
-			fail(std::string("DramSim: ") + std_name
-				+ " with channel_width=" + std::to_string(channel_width) + " gives a "
-				+ std::to_string(tx_bytes) + " B transaction; DramSim splits blocks at "
-				+ std::to_string(dram_channel_size_) + " B. Set VX_DRAM_CHANNEL_WIDTH to match.");
+		const char* org_preset = config_org_name();
+		if (std::strcmp(org_preset, standard->org_preset) != 0) {
+			fail(std::string("DramSim: VX_CFG_PLATFORM_MEMORY_DRAM_ORG='") + org_preset + "' is not available for "
+				+ std_name + " (expected: " + standard->org_preset + ")");
 		}
-		std::cout << "DRAM: std=" << std_name << " org=" << org_preset << " timing=" << timing_preset
-			<< " channel_width=" << channel_width << " density=" << density << "Mb tx=" << tx_bytes << "B"
-			<< " channels=" << num_channels << std::endl;
+		const char* timing_preset = config_timing_name();
+		if (std::strcmp(timing_preset, standard->timing_preset) != 0) {
+			fail(std::string("DramSim: VX_CFG_PLATFORM_MEMORY_DRAM_TIMING='") + timing_preset + "' is not available for "
+				+ std_name + " (expected: " + standard->timing_preset + ")");
+		}
+		const uint32_t channel_width = VX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH;
+		if (channel_width != standard->channel_width) {
+			fail(std::string("DramSim: VX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH='") + std::to_string(channel_width)
+				+ "' is not available for " + std_name + " (expected: " + std::to_string(standard->channel_width) + ")");
+		}
+		const uint32_t density = VX_CFG_PLATFORM_MEMORY_DRAM_DENSITY;
+		if (density != standard->density) {
+			fail(std::string("DramSim: VX_CFG_PLATFORM_MEMORY_DRAM_DENSITY='") + std::to_string(density)
+				+ "' is fixed by org preset '" + standard->org_preset + "' (expected "
+				+ std::to_string(standard->density) + ")");
+		}
 
-		YAML::Node dram_config;
-		dram_config["Frontend"]["impl"] = "GEM5";
-		dram_config["MemorySystem"]["impl"] = "GenericDRAM";
-		dram_config["MemorySystem"]["clock_ratio"] = 1;
-		dram_config["MemorySystem"]["DRAM"]["impl"] = std_name;
-		dram_config["MemorySystem"]["DRAM"]["org"]["preset"] = org_preset;
-		dram_config["MemorySystem"]["DRAM"]["org"]["density"] = density;
-		dram_config["MemorySystem"]["DRAM"]["org"]["channel"] = num_channels;
-		dram_config["MemorySystem"]["DRAM"]["org"]["channel_width"] = channel_width;
-		dram_config["MemorySystem"]["DRAM"]["timing"]["preset"] = timing_preset;
-		dram_config["MemorySystem"]["Controller"]["impl"] = "Generic";
-		dram_config["MemorySystem"]["Controller"]["Scheduler"]["impl"] = "FRFCFS";
-		dram_config["MemorySystem"]["Controller"]["RefreshManager"]["impl"] = "AllBank";
-		dram_config["MemorySystem"]["Controller"]["RowPolicy"]["impl"] = "OpenRowPolicy";
+		Ramulator::ConfigNode dram_config = Ramulator::Config::parse_config_string(standard->config_yaml);
+		Ramulator::ConfigNode::Map root_map = dram_config.map();
+		Ramulator::ConfigNode::Map ms_map = root_map["memory_system"].map();
+		Ramulator::ConfigNode ctrls_node = ms_map["controllers"];
+		Ramulator::ConfigNode::Map ctrl_map = ctrls_node.seq()[0].map();
+		Ramulator::ConfigNode::Map dram_map = ctrl_map["dram"].map();
+		dram_map["channel_width"] = Ramulator::ConfigNode(channel_width);
+		ctrl_map["dram"] = Ramulator::ConfigNode(std::move(dram_map));
 		// Per-command DRAM trace recording is a debugging aid only: it writes an
 		// entry for every DRAM command and dominates simulation time (100s of MB
 		// of I/O for even tiny workloads). Keep it opt-in via the DRAM_TRACE env
 		// var so default simx/rtlsim runs stay fast.
 		if (const char* trace_path = getenv("DRAM_TRACE")) {
-			YAML::Node draw_plugin;
-			draw_plugin["ControllerPlugin"]["impl"] = "TraceRecorder";
-			draw_plugin["ControllerPlugin"]["path"] = trace_path[0] ? trace_path : "./trace/ramulator.log";
-			dram_config["MemorySystem"]["Controller"]["plugins"].push_back(draw_plugin);
+			Ramulator::ConfigNode::Map plugin_map;
+			plugin_map["impl"] = Ramulator::ConfigNode("CmdTraceRecorder");
+			plugin_map["path"] = Ramulator::ConfigNode(trace_path[0] ? trace_path : "./trace/ramulator.log");
+			Ramulator::ConfigNode::Seq plugins;
+			plugins.push_back(Ramulator::ConfigNode(std::move(plugin_map)));
+			ctrl_map["controller_plugins"] = Ramulator::ConfigNode(std::move(plugins));
 		}
-		dram_config["MemorySystem"]["AddrMapper"]["impl"] = "RoBaRaCoCh";
+		Ramulator::ConfigNode::Seq controllers;
+		for (uint32_t i = 0; i < num_channels; ++i) {
+			controllers.push_back(Ramulator::ConfigNode(ctrl_map));
+		}
+		ms_map["controllers"] = Ramulator::ConfigNode(std::move(controllers));
+		root_map["memory_system"] = Ramulator::ConfigNode(std::move(ms_map));
+		dram_config = Ramulator::ConfigNode(std::move(root_map));
 
 		ramulator_frontend_ = Ramulator::Factory::create_frontend(dram_config);
 		ramulator_memorysystem_ = Ramulator::Factory::create_memory_system(dram_config);
 		ramulator_frontend_->connect_memory_system(ramulator_memorysystem_);
 		ramulator_memorysystem_->connect_frontend(ramulator_frontend_);
+
+		const int tx_bytes = ramulator_memorysystem_->get_tx_bytes();
+		if (tx_bytes <= 0 || channel_size % static_cast<uint32_t>(tx_bytes) != 0) {
+			fail(std::string("DramSim: ") + std_name + " with channel_width="
+				+ std::to_string(channel_width) + " gives a " + std::to_string(tx_bytes)
+				+ " B transaction; DramSim needs a block size that is a multiple of it.");
+		}
+		dram_tx_bytes_ = static_cast<uint32_t>(tx_bytes);
+		std::cout << "DRAM: std=" << std_name << " org=" << org_preset << " timing=" << timing_preset
+			<< " channel_width=" << channel_width << " density=" << density << "Mb tx=" << dram_tx_bytes_
+			<< "B channels=" << num_channels << std::endl;
 
 		cpu_channel_size_ = channel_size;
 		scaled_dram_cycles_ = static_cast<uint64_t>(clock_ratio * tick_cycles_);
@@ -200,7 +246,7 @@ public:
 		auto original_buf = std::cout.rdbuf();
 		std::cout.rdbuf(nullstream.rdbuf());
 		ramulator_frontend_->finalize();
-  	ramulator_memorysystem_->finalize();
+		ramulator_memorysystem_->finalize();
 		std::cout.rdbuf(original_buf);
 	}
 
@@ -221,22 +267,15 @@ public:
 	}
 
 	void send_request(uint64_t addr, bool is_write, ResponseCallback response_cb, void* arg) {
-		if (cpu_channel_size_ > dram_channel_size_) {
-			uint32_t n = cpu_channel_size_ / dram_channel_size_;
-			for (uint32_t i = 0; i < n; ++i) {
-				uint64_t dram_byte_addr = (addr / cpu_channel_size_) * dram_channel_size_ + (i * dram_channel_size_);
-				if (i == 0) {
-					pending_reqs_.push({dram_byte_addr, is_write, response_cb, arg});
-				} else {
-					pending_reqs_.push({dram_byte_addr, is_write, nullptr, nullptr});
-				}
+		uint64_t block_addr = (addr / cpu_channel_size_) * cpu_channel_size_;
+		uint32_t n = cpu_channel_size_ / dram_tx_bytes_;
+		for (uint32_t i = 0; i < n; ++i) {
+			uint64_t dram_byte_addr = block_addr + uint64_t(i) * dram_tx_bytes_;
+			if (i == 0) {
+				pending_reqs_.push({dram_byte_addr, is_write, response_cb, arg});
+			} else {
+				pending_reqs_.push({dram_byte_addr, is_write, nullptr, nullptr});
 			}
-		} else if (cpu_channel_size_ < dram_channel_size_) {
-			uint64_t dram_byte_addr = (addr / cpu_channel_size_) * dram_channel_size_;
-			pending_reqs_.push({dram_byte_addr, is_write, response_cb, arg});
-		} else {
-			uint64_t dram_byte_addr = addr;
-			pending_reqs_.push({dram_byte_addr, is_write, response_cb, arg});
 		}
 	}
 };
