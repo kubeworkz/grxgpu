@@ -1,8 +1,9 @@
 # M2 single-channel RTL controller validation — LPDDR5, 2026-12-23
 
 Runs for the M2 controller timing, refresh and ECC validation. The controller,
-attach and top-level results are Verilator RTL results. The M1 and default
-results are SimX timing-model results. None are silicon measurements.
+attach and top-level results are Verilator RTL results. The bounded RTLSim
+smoke is an RTLSim result. The M1 and default results are SimX timing-model
+results. None are silicon measurements.
 
 ## 1. Worktree commit and uncommitted change list
 
@@ -421,5 +422,80 @@ a8e29cd67bd98ee210946f06e9daaaebe1c0a46bab3e2dc963d2b161337f973c  ci/perf/baseli
 309b05e1b2a58c72a053c272675ffdeab235b56e66ade672eec8b26e4b42dba5  ci/perf/baselines/tensor.json
 ```
 
-`git diff --check` passed. M2 stays single-channel; no HBM3e, H100/H200,
-multi-stack, multi-channel or shared LLC changes were made.
+## 7. Bounded 1 cluster x 4 cores RTLSim smoke
+
+The RTLSim shim now connects the DRAM PHY boundary (`dram_phy_*`), `dram_enabled`
+and the ECC status outputs to the `Vortex` instance under
+`VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE`. `sim/rtlsim/processor.cpp` models training,
+command/response handshakes, read latency and the check column backed by the
+simulator's `RAM` store. The smoke overrides the DRAM window base to the runtime
+allocation base (`0x10000`) so the copy buffers and kernel arguments use the
+DRAM controller, and sets `VX_RTLSIM_DRAM_ECC_INJECT=1` to flip one data bit on
+the first data-column read so the ECC correction path and status pins are
+exercised while the copy still passes.
+
+Command run from `build32/` with `TOOLDIR=/home/kubew/tools`, DRAM enabled and
+the LPDDR5 x16 part selected:
+
+```bash
+CONFIGS="-DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5 \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16 \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400 \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16 \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384 \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4 \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4 \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16 \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4 \
+  -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536" \
+TOOLDIR=/home/kubew/tools VX_RTLSIM_DRAM_ECC_INJECT=1 ./ci/blackbox.sh \
+  --driver=rtlsim --app=copybuf --args="-n64" \
+  --clusters=1 --cores=4
+```
+
+Output:
+
+```text
+copybuf vortex2: n=64 buf=256B moved=512B
+DRAM: std=LPDDR5 org=LPDDR5_16Gb_x16 timing=LPDDR5_6400 channel_width=16 density=16384Mb tx=32B channels=1
+DRAM_PHY: enabled=1 cycles=3666 phy_writes=64 phy_reads=80 phy_refs=2 timer_refs=1 ecc_corrected=1 ecc_uncorrected=0 ecc_sticky=1 ecc_uncorr_sticky=0 ecc_syndrome=0x07
+PERF: instrs=384, cycles=435, IPC=0.883
+PASSED!
+```
+
+Without `VX_RTLSIM_DRAM_ECC_INJECT`, the same run passes with
+`ecc_corrected=0 ecc_uncorrected=0 ecc_sticky=0 ecc_uncorr_sticky=0
+ecc_syndrome=0x00` and the same `cycles=3666 phy_writes=64 phy_reads=80
+phy_refs=2 timer_refs=1` counts.
+
+Summary:
+
+| Item | Value |
+|---|---:|
+| Clusters / cores | 1 / 4 |
+| DRAM part | LPDDR5_16Gb_x16, LPDDR5_6400, 16-bit channel, 16384 Mb |
+| Moved bytes | 512 |
+| RTLSim total cycles / kernel cycles | 3666 / 435 |
+| PHY writes / reads / refs | 64 / 80 / 2 |
+| Timer-driven refs | 1 |
+| ECC corrected / uncorrected | 1 / 0 (with single-bit injection) |
+| ECC syndrome / sticky | 0x07 / 1 |
+| Instructions | 384 |
+| Kernel IPC | 0.883 |
+
+### Verification notes
+
+The Verilator build no longer reports `PINMISSING` for the DRAM PHY or ECC
+status pins; the only DRAM-related warnings are the existing `PINCONNECTEMPTY`
+warnings for the unused `refresh_pending` and `refresh_active` outputs in
+`Vortex.sv`. The RTLSim PHY derives the inline ECC check column from the current
+RAM data blocks on a check-column read because host command-processor DMA writes
+the backing RAM directly. After the kernel goes idle, the driver ticks until the
+controller has no command activity for 512 cycles and at least one timer-driven
+REF has occurred, so queued writes reach the shared RAM before host readback.
+
+M2 stays single-channel; no HBM3e, H100/H200, multi-stack, multi-channel or
+shared LLC changes were made. `git diff --check` passed.

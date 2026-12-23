@@ -30,6 +30,9 @@
 
 
 #include <cstdlib>
+#include <array>
+#include <cstring>
+#include <type_traits>
 #include <iostream>
 #include <fstream>
 #include <iomanip>
@@ -76,6 +79,310 @@ typedef uint64_t Word;
   VL_SEL_IWII(0, n * w, 0, 0, lwp, i * w, w)
 
 using namespace vortex;
+
+#if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+
+using DramBlock = std::array<uint8_t, 64>;
+
+enum DramCmdType : uint8_t {
+  DRAM_CMD_NOP = 0,
+  DRAM_CMD_ACT = 1,
+  DRAM_CMD_PRE = 2,
+  DRAM_CMD_RD  = 3,
+  DRAM_CMD_WR  = 4,
+  DRAM_CMD_REF = 5,
+};
+
+struct DramPhySample {
+  bool train_req = false;
+  bool cmd_valid = false;
+  uint8_t cmd_type = DRAM_CMD_NOP;
+  uint8_t cmd_bank = 0;
+  uint16_t cmd_row = 0;
+  uint8_t cmd_col = 0;
+  bool wr_valid = false;
+  DramBlock wr_data = {};
+  uint64_t wr_be = 0;
+  bool rd_ready = false;
+  bool enabled = false;
+};
+
+template <typename Port>
+DramBlock dram_port_to_block(const Port& port) {
+  DramBlock b{};
+  if constexpr (std::is_integral_v<Port>) {
+    const uint64_t v = static_cast<uint64_t>(port);
+    for (int i = 0; i < 8; ++i) {
+      b[i] = static_cast<uint8_t>((v >> (8 * i)) & 0xffu);
+    }
+  } else {
+    for (int i = 0; i < 16; ++i) {
+      const uint32_t w = static_cast<uint32_t>(port[i]);
+      b[4 * i + 0] = static_cast<uint8_t>(w & 0xffu);
+      b[4 * i + 1] = static_cast<uint8_t>((w >> 8) & 0xffu);
+      b[4 * i + 2] = static_cast<uint8_t>((w >> 16) & 0xffu);
+      b[4 * i + 3] = static_cast<uint8_t>((w >> 24) & 0xffu);
+    }
+  }
+  return b;
+}
+
+template <typename Port>
+void dram_block_to_port(Port& port, const DramBlock& b) {
+  if constexpr (std::is_integral_v<Port>) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; ++i) {
+      v |= static_cast<uint64_t>(b[i]) << (8 * i);
+    }
+    port = static_cast<Port>(v);
+  } else {
+    for (int i = 0; i < 16; ++i) {
+      port[i] = static_cast<uint32_t>(b[4 * i + 0])
+                | (static_cast<uint32_t>(b[4 * i + 1]) << 8)
+                | (static_cast<uint32_t>(b[4 * i + 2]) << 16)
+                | (static_cast<uint32_t>(b[4 * i + 3]) << 24);
+    }
+  }
+}
+
+template <typename Port>
+uint64_t dram_port_to_u64(const Port& port) {
+  if constexpr (std::is_integral_v<Port>) {
+    return static_cast<uint64_t>(port);
+  } else {
+    return static_cast<uint64_t>(static_cast<uint32_t>(port[0]))
+           | (static_cast<uint64_t>(static_cast<uint32_t>(port[1])) << 32);
+  }
+}
+
+static constexpr int dram_clog2(int value) {
+  int bits = 0;
+  while ((1u << bits) < static_cast<unsigned>(value)) {
+    ++bits;
+  }
+  return bits;
+}
+
+// Hsiao (64,72) encoder matching hw/rtl/libs/VX_ecc_secded.sv.
+static uint8_t dram_ecc_encode64(uint64_t d) {
+  static constexpr uint64_t masks[8] = {
+    0xff000000001fffffull, 0xff00000fffe0003full,
+    0xff003ff003e007c1ull, 0x0f0fc0f03c207842ull,
+    0x7171c711c4438884ull, 0x92b65926488c9108ull,
+    0xa4daaa4a91152210ull, 0x48ed348d221a4420ull,
+  };
+  uint8_t check = 0;
+  for (int i = 0; i < 8; ++i) {
+    uint64_t v = d & masks[i];
+    v ^= v >> 32;
+    v ^= v >> 16;
+    v ^= v >> 8;
+    v ^= v >> 4;
+    v ^= v >> 2;
+    v ^= v >> 1;
+    check |= static_cast<uint8_t>((v & 1ull) << i);
+  }
+  return check;
+}
+
+// Behavioral single-channel DRAM PHY backed by the simulator's RAM store.
+// It models training, command handshake, read latency and ECC check-column
+// storage in the same address layout as VX_dram_attach/VX_dram_ctrl.
+class DramPhyModel {
+public:
+  static constexpr int TRAIN_CYCLES = 4;
+  static constexpr int READ_LATENCY = 3;
+  static constexpr int BANK_GROUPS = VX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS;
+  static constexpr int BANKS_PER_GROUP = VX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP;
+  static constexpr int ROW_BITS = VX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS;
+  static constexpr int COL_BITS = VX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS;
+  static constexpr int BANK_BITS = dram_clog2(BANK_GROUPS * BANKS_PER_GROUP);
+  static constexpr int DATA_COLS = 8;
+  static constexpr int CHECK_COL = 8;
+  static constexpr int NUM_BANKS = 1 << BANK_BITS;
+  static constexpr uint64_t BLOCK_BASE = static_cast<uint64_t>(VX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR);
+
+  DramPhyModel() {
+    // Test-only fault injection: flip N data bits on the first data-column
+    // read. "single" (or 1) exercises ECC correction; "double" (or 2)
+    // exercises ECC uncorrectable detection.
+    if (const char* inject = std::getenv("VX_RTLSIM_DRAM_ECC_INJECT")) {
+      if (std::strcmp(inject, "single") == 0) {
+        ecc_inject_bits_ = 1;
+      } else if (std::strcmp(inject, "double") == 0) {
+        ecc_inject_bits_ = 2;
+      } else {
+        const int n = std::atoi(inject);
+        if (n > 0) {
+          ecc_inject_bits_ = n;
+        }
+      }
+    }
+  }
+
+  void set_ram(RAM* ram) { ram_ = ram; }
+
+  void reset() {
+    train_count_ = 0;
+    train_done_ = false;
+    read_pending_ = false;
+    read_delay_ = 0;
+    rd_valid_ = false;
+  }
+
+  bool cmd_ready() const { return true; }
+  bool wr_ready() const { return true; }
+  bool rd_valid() const { return rd_valid_; }
+  const DramBlock& rd_data() const { return rd_data_; }
+  bool train_done() const { return train_done_; }
+
+  int write_commands() const { return write_commands_; }
+  int read_commands() const { return read_commands_; }
+  int ref_commands() const { return ref_commands_; }
+
+  void step(const DramPhySample& s) {
+    if (s.train_req) {
+      if (train_count_ < TRAIN_CYCLES) {
+        ++train_count_;
+      }
+      train_done_ = (train_count_ >= TRAIN_CYCLES);
+    } else {
+      train_count_ = 0;
+      train_done_ = false;
+    }
+
+    if (rd_valid_ && s.rd_ready) {
+      rd_valid_ = false;
+    }
+    if (read_pending_) {
+      if (read_delay_ > 0) {
+        --read_delay_;
+      }
+      if (read_delay_ == 0) {
+        rd_valid_ = true;
+        rd_data_ = read_block_;
+        read_pending_ = false;
+      }
+    }
+
+    if (!s.cmd_valid || !cmd_ready()) {
+      return;
+    }
+
+    if (s.cmd_bank >= NUM_BANKS) {
+      std::cerr << "DRAM_PHY: controller issued bank "
+                << static_cast<unsigned>(s.cmd_bank)
+                << " outside geometry" << std::endl;
+      std::exit(1);
+    }
+
+    switch (s.cmd_type) {
+    case DRAM_CMD_WR: {
+      if (!s.wr_valid || !wr_ready()) {
+        std::cerr << "DRAM_PHY: write command without write data handshake" << std::endl;
+        std::exit(1);
+      }
+      DramBlock block;
+      const uint64_t addr = address_of(s.cmd_bank, s.cmd_row, s.cmd_col);
+      read_ram(addr, block);
+      for (int i = 0; i < static_cast<int>(block.size()); ++i) {
+        if ((s.wr_be >> i) & 1ull) {
+          block[i] = s.wr_data[i];
+        }
+      }
+      write_ram(addr, block);
+      ++write_commands_;
+      break;
+    }
+    case DRAM_CMD_RD: {
+      if (read_pending_ || rd_valid_) {
+        std::cerr << "DRAM_PHY: read accepted while a read response was pending" << std::endl;
+        std::exit(1);
+      }
+      const uint64_t addr = address_of(s.cmd_bank, s.cmd_row, s.cmd_col);
+      if (s.cmd_col == CHECK_COL) {
+        build_check_block(s.cmd_bank, s.cmd_row);
+      } else {
+        read_ram(addr, read_block_);
+      }
+      if (ecc_inject_bits_ > 0 && s.cmd_col < DATA_COLS) {
+        for (int bit = 0; bit < ecc_inject_bits_ && bit < 16; ++bit) {
+          read_block_[bit >> 3] ^= static_cast<uint8_t>(1u << (bit & 7));
+        }
+        ecc_inject_bits_ = 0;
+      }
+      read_pending_ = true;
+      read_delay_ = READ_LATENCY;
+      ++read_commands_;
+      break;
+    }
+    case DRAM_CMD_REF:
+      ++ref_commands_;
+      break;
+    case DRAM_CMD_ACT:
+    case DRAM_CMD_PRE:
+    case DRAM_CMD_NOP:
+      break;
+    default:
+      std::cerr << "DRAM_PHY: illegal DRAM command type "
+                << static_cast<unsigned>(s.cmd_type) << std::endl;
+      std::exit(1);
+    }
+  }
+
+private:
+  uint64_t address_of(int bank, int row, int col) const {
+    const uint64_t block = (static_cast<uint64_t>(row) << (BANK_BITS + COL_BITS))
+                           | (static_cast<uint64_t>(bank) << COL_BITS)
+                           | static_cast<uint64_t>(col);
+    return BLOCK_BASE + block * 64u;
+  }
+
+  void read_ram(uint64_t addr, DramBlock& block) {
+    block.fill(0);
+    if (ram_ != nullptr) {
+      ram_->read(block.data(), addr, block.size());
+    }
+  }
+
+  void write_ram(uint64_t addr, const DramBlock& block) {
+    if (ram_ != nullptr) {
+      ram_->write(block.data(), addr, block.size());
+    }
+  }
+
+  // Host command-processor DMA writes the RAM backing store directly, so
+  // derive the inline check column from the current data blocks on read.
+  void build_check_block(int bank, int row) {
+    read_block_.fill(0);
+    DramBlock data_block;
+    for (int col = 0; col < DATA_COLS; ++col) {
+      read_ram(address_of(bank, row, col), data_block);
+      for (int word = 0; word < 8; ++word) {
+        uint64_t data = 0;
+        for (int b = 0; b < 8; ++b) {
+          data |= static_cast<uint64_t>(data_block[word * 8 + b]) << (8 * b);
+        }
+        read_block_[col * 8 + word] = dram_ecc_encode64(data);
+      }
+    }
+  }
+
+  RAM* ram_ = nullptr;
+  int train_count_ = 0;
+  bool train_done_ = false;
+  bool read_pending_ = false;
+  int read_delay_ = 0;
+  DramBlock read_block_ = {};
+  bool rd_valid_ = false;
+  DramBlock rd_data_ = {};
+  int write_commands_ = 0;
+  int read_commands_ = 0;
+  int ref_commands_ = 0;
+  int ecc_inject_bits_ = 0;
+};
+
+#endif
 
 static uint32_t g_mem_bank_addr_width = (VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH - log2ceil(VX_CFG_PLATFORM_MEMORY_NUM_BANKS));
 
@@ -163,6 +470,9 @@ public:
 
   void attach_ram(RAM* ram) {
     ram_ = ram;
+  #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+    phy_.set_ram(ram);
+  #endif
   }
 
   void run(HostMonitor* monitor, CoutDrainer* cout_drainer) {
@@ -212,7 +522,40 @@ public:
     }
     if (cout_drainer) cout_drainer->tick(); // final flush
 
+  #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+    // Host command-processor reads/writes go directly to the RAM backing
+    // store. Let the DRAM controller drain queued writes to that store before
+    // the launch reports completion to the runtime. With the refresh timer
+    // enabled, also tick until at least one timer-driven REF has occurred.
+    constexpr int DRAM_DRAIN_IDLE_CYCLES = 512;
+    const bool require_timer_ref = (VX_DRAM_REFRESH_TIMER_ENABLE != 0)
+                                   && (VX_DRAM_T_REFI > 1);
+    const uint32_t wait_limit = 100000u
+        + (require_timer_ref ? (2u * VX_DRAM_T_REFI + 1024u) : 0u);
+    for (uint32_t i = 0; i < wait_limit && dram_saw_enabled_
+         && (dram_idle_cycles_ < DRAM_DRAIN_IDLE_CYCLES
+             || (require_timer_ref && dram_timer_refs_ == 0)); ++i) {
+      this->tick();
+    }
+  #endif
+
     this->cout_flush();
+
+  #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+    std::cout << "DRAM_PHY: enabled=" << (dram_saw_enabled_ ? 1 : 0)
+              << " cycles=" << dram_cycles_
+              << " phy_writes=" << phy_.write_commands()
+              << " phy_reads=" << phy_.read_commands()
+              << " phy_refs=" << phy_.ref_commands()
+              << " timer_refs=" << dram_timer_refs_
+              << " ecc_corrected=" << static_cast<unsigned>(device_->dram_ecc_corrected_count)
+              << " ecc_uncorrected=" << static_cast<unsigned>(device_->dram_ecc_uncorrected_count)
+              << " ecc_sticky=" << (device_->dram_ecc_fault_sticky ? 1 : 0)
+              << " ecc_uncorr_sticky=" << (device_->dram_ecc_fault_uncorrected ? 1 : 0)
+              << " ecc_syndrome=0x" << std::hex << std::setw(2) << std::setfill('0')
+              << static_cast<unsigned>(device_->dram_ecc_last_syndrome)
+              << std::dec << std::setfill(' ') << std::endl;
+  #endif
   }
 
   int dcr_write(uint32_t addr, uint32_t value) {
@@ -247,6 +590,9 @@ private:
   void reset() {
     this->mem_bus_reset();
     this->dcr_bus_reset();
+  #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+    this->dram_phy_reset();
+  #endif
 
     print_bufs_.clear();
 
@@ -286,15 +632,26 @@ private:
   }
 
   void tick() {
+  #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+    this->apply_dram_inputs();
+  #endif
     device_->clk = 0;
     this->eval();
 
     this->mem_bus_eval(0);
 
+  #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+    const DramPhySample dram_sample = this->sample_dram_outputs();
+  #endif
+
     device_->clk = 1;
     this->eval();
 
     this->mem_bus_eval(1);
+
+  #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+    this->dram_phy_eval(dram_sample);
+  #endif
 
     dram_sim_.tick();
 
@@ -421,6 +778,58 @@ private:
     }
   }
 
+  #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+  void dram_phy_reset() {
+    phy_.reset();
+    dram_saw_enabled_ = false;
+    dram_timer_refs_ = 0;
+    dram_idle_cycles_ = 0;
+    dram_cycles_ = 0;
+    this->apply_dram_inputs();
+  }
+
+  void apply_dram_inputs() {
+    device_->dram_phy_train_done = phy_.train_done() ? 1 : 0;
+    device_->dram_phy_cmd_ready = 1;
+    device_->dram_phy_wr_ready = 1;
+    device_->dram_phy_rd_valid = phy_.rd_valid() ? 1 : 0;
+    dram_block_to_port(device_->dram_phy_rd_data, phy_.rd_data());
+  }
+
+  DramPhySample sample_dram_outputs() {
+    DramPhySample sample;
+    sample.train_req = device_->dram_phy_train_req != 0;
+    sample.cmd_valid = device_->dram_phy_cmd_valid != 0;
+    sample.cmd_type = static_cast<uint8_t>(device_->dram_phy_cmd_type);
+    sample.cmd_bank = static_cast<uint8_t>(device_->dram_phy_cmd_bank);
+    sample.cmd_row = static_cast<uint16_t>(device_->dram_phy_cmd_row);
+    sample.cmd_col = static_cast<uint8_t>(device_->dram_phy_cmd_col);
+    sample.wr_valid = device_->dram_phy_wr_valid != 0;
+    sample.wr_data = dram_port_to_block(device_->dram_phy_wr_data);
+    sample.wr_be = dram_port_to_u64(device_->dram_phy_wr_be);
+    sample.rd_ready = device_->dram_phy_rd_ready != 0;
+    sample.enabled = device_->dram_enabled != 0;
+    return sample;
+  }
+
+  void dram_phy_eval(const DramPhySample& sample) {
+    ++dram_cycles_;
+    if (sample.enabled) {
+      dram_saw_enabled_ = true;
+    }
+    if (sample.cmd_valid && phy_.cmd_ready()) {
+      dram_idle_cycles_ = 0;
+    } else if (dram_idle_cycles_ < 1000000) {
+      ++dram_idle_cycles_;
+    }
+    if (dram_saw_enabled_ && sample.cmd_valid && phy_.cmd_ready()
+        && sample.cmd_type == DRAM_CMD_REF) {
+      ++dram_timer_refs_;
+    }
+    phy_.step(sample);
+  }
+  #endif
+
   void dcr_bus_reset() {
     device_->dcr_req_valid = 0;
     device_->dcr_req_rw    = 0;
@@ -456,6 +865,14 @@ private:
   Vrtlsim_shim* device_;
 
   RAM* ram_;
+
+  #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+  DramPhyModel phy_;
+  bool dram_saw_enabled_ = false;
+  uint64_t dram_timer_refs_ = 0;
+  int dram_idle_cycles_ = 0;
+  uint64_t dram_cycles_ = 0;
+  #endif
 
 #ifdef VCD_OUTPUT
   VerilatedVcdC *tfp_;

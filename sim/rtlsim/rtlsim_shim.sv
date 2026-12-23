@@ -53,6 +53,31 @@ module rtlsim_shim import VX_gpu_pkg::*; #(
     // ctrl/status
     input  wire                             start,
     output wire                             busy
+`ifdef VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+        ,
+    // DRAM PHY boundary
+    output wire                             dram_phy_train_req,
+    input  wire                             dram_phy_train_done,
+    output wire                             dram_phy_cmd_valid,
+    input  wire                             dram_phy_cmd_ready,
+    output wire [2:0]                       dram_phy_cmd_type,
+    output wire [VX_DRAM_BANK_BITS-1:0]      dram_phy_cmd_bank,
+    output wire [VX_DRAM_ROW_BITS-1:0]       dram_phy_cmd_row,
+    output wire [VX_DRAM_COL_BITS-1:0]       dram_phy_cmd_col,
+    output wire                             dram_phy_wr_valid,
+    input  wire                             dram_phy_wr_ready,
+    output wire [VX_MEM_DATA_WIDTH-1:0]      dram_phy_wr_data,
+    output wire [VX_MEM_BYTEEN_WIDTH-1:0]    dram_phy_wr_be,
+    input  wire                             dram_phy_rd_valid,
+    output wire                             dram_phy_rd_ready,
+    input  wire [VX_MEM_DATA_WIDTH-1:0]      dram_phy_rd_data,
+    output wire                             dram_enabled,
+    output wire [31:0]                      dram_ecc_corrected_count,
+    output wire [31:0]                      dram_ecc_uncorrected_count,
+    output wire                             dram_ecc_fault_sticky,
+    output wire                             dram_ecc_fault_uncorrected,
+    output wire [7:0]                       dram_ecc_last_syndrome
+`endif
 );
     localparam DST_LDATAW = `CLOG2(MEM_DATA_WIDTH);
     localparam SRC_LDATAW = `CLOG2(VX_MEM_DATA_WIDTH);
@@ -104,6 +129,30 @@ module rtlsim_shim import VX_gpu_pkg::*; #(
 
         .start          (start),
         .busy           (busy)
+`ifdef VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+        ,
+        .dram_phy_train_req     (dram_phy_train_req),
+        .dram_phy_train_done    (dram_phy_train_done),
+        .dram_phy_cmd_valid     (dram_phy_cmd_valid),
+        .dram_phy_cmd_ready     (dram_phy_cmd_ready),
+        .dram_phy_cmd_type      (dram_phy_cmd_type),
+        .dram_phy_cmd_bank      (dram_phy_cmd_bank),
+        .dram_phy_cmd_row       (dram_phy_cmd_row),
+        .dram_phy_cmd_col       (dram_phy_cmd_col),
+        .dram_phy_wr_valid      (dram_phy_wr_valid),
+        .dram_phy_wr_ready      (dram_phy_wr_ready),
+        .dram_phy_wr_data       (dram_phy_wr_data),
+        .dram_phy_wr_be         (dram_phy_wr_be),
+        .dram_phy_rd_valid      (dram_phy_rd_valid),
+        .dram_phy_rd_ready      (dram_phy_rd_ready),
+        .dram_phy_rd_data       (dram_phy_rd_data),
+        .dram_enabled           (dram_enabled),
+        .dram_ecc_corrected_count   (dram_ecc_corrected_count),
+        .dram_ecc_uncorrected_count (dram_ecc_uncorrected_count),
+        .dram_ecc_fault_sticky      (dram_ecc_fault_sticky),
+        .dram_ecc_fault_uncorrected (dram_ecc_fault_uncorrected),
+        .dram_ecc_last_syndrome     (dram_ecc_last_syndrome)
+`endif
     );
 
     wire                            mem_req_valid_a [VX_MEM_PORTS];
