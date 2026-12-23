@@ -31,10 +31,12 @@ RTL_PKGS := $(RTL_DIR)/VX_gpu_pkg.sv
 RTL_PKGS += $(RTL_DIR)/fpu/VX_fpu_pkg.sv
 RTL_PKGS += $(RTL_DIR)/dxa/VX_dxa_pkg.sv
 RTL_PKGS += $(RTL_DIR)/tcu/VX_tcu_pkg.sv
+RTL_PKGS += $(RTL_DIR)/gfx/VX_gfx_window_pkg.sv
 
 RTL_INCLUDE := -I$(ROOT_DIR)/sw -I$(ROOT_DIR)/hw -I$(RTL_DIR) -I$(DPI_DIR) -I$(RTL_DIR)/libs
 RTL_INCLUDE += -I$(RTL_DIR)/interfaces -I$(RTL_DIR)/mem -I$(RTL_DIR)/dbg -I$(SRC_DIR)
 RTL_INCLUDE += -I$(RTL_DIR)/core -I$(RTL_DIR)/fpu -I$(RTL_DIR)/dxa -I$(RTL_DIR)/tex -I$(RTL_DIR)/om -I$(RTL_DIR)/tcu
+RTL_INCLUDE += -I$(RTL_DIR)/gfx
 RTL_INCLUDE += -I$(RTL_DIR)/tcu/tfr -I$(RTL_DIR)/tcu/dpi -I$(RTL_DIR)/tcu/fpnew -I$(RTL_DIR)/tcu/dsp -I$(RTL_DIR)/tcu/bhf
 # The cluster's own caches live here; the single-core bench never instantiates
 # them, so its include list did not need this directory.
