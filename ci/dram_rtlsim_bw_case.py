@@ -3,7 +3,8 @@
 
 Runs copybuf on the 1-cluster x 4-core RTLSim DRAM smoke with the selected
 LPDDR5 x16 part, parses the DRAM_BW line from the behavioral PHY, checks the
-reported arithmetic, and enforces a minimum active-window bandwidth.
+reported arithmetic, and enforces minimum active-window and whole-run
+bandwidths.
 """
 
 import argparse
@@ -15,7 +16,9 @@ import sys
 DRAM_RE = re.compile(
     r"^DRAM: std=(\S+) org=(\S+) timing=(\S+) channel_width=(\d+) "
     r"density=(\d+)Mb tx=\d+B channels=(\d+)$", re.M)
-DRAM_PHY_RE = re.compile(r"^DRAM_PHY: enabled=(\d+) ", re.M)
+DRAM_PHY_RE = re.compile(
+    r"^DRAM_PHY: enabled=(\d+) cycles=\d+ phy_writes=(\d+) phy_reads=(\d+) ",
+    re.M)
 DRAM_BW_RE = re.compile(
     r"^DRAM_BW: source=rtlsim bytes=(\d+) data_blocks=(\d+) "
     r"check_blocks=(\d+) cycles=(\d+) bytes_per_cycle=([0-9.]+) "
@@ -36,15 +39,22 @@ def main():
     parser.add_argument("--channel-width", type=int, default=16)
     parser.add_argument("--density", type=int, default=16384)
     parser.add_argument("--channels", type=int, default=1)
+    parser.add_argument("--clock-mhz", type=int, default=400)
     parser.add_argument("--min-gbps", type=float, default=1.9)
+    parser.add_argument("--min-run-gbps", type=float, default=0.9)
     parser.add_argument("--args", default="-n64")
     parser.add_argument("--blackbox-args",
                         default="--clusters=1 --cores=4")
     args = parser.parse_args()
 
+    blackbox_args = args.blackbox_args.split()
+    for required in ("--clusters=1", "--cores=4"):
+        if required not in blackbox_args:
+            return fail("bounded 1x4 run requires " + required)
+
     cmd = ["./ci/blackbox.sh", "--driver=rtlsim", "--app=copybuf",
            "--args=" + args.args]
-    cmd += args.blackbox_args.split()
+    cmd += blackbox_args
 
     sys.stdout.write("DRAM-RTLSIM-BW-CASE: " + " ".join(cmd) + "\n")
     sys.stdout.flush()
@@ -81,7 +91,8 @@ def main():
     phy = DRAM_PHY_RE.search(out)
     if not phy:
         return fail("no DRAM_PHY line in output")
-    if int(phy.group(1)) != 1:
+    phy_enabled, phy_writes, phy_reads = (int(v) for v in phy.groups())
+    if phy_enabled != 1:
         return fail("DRAM PHY was not enabled")
 
     bw = DRAM_BW_RE.search(out)
@@ -102,11 +113,24 @@ def main():
     if cycles <= 0 or run_cycles <= 0 or bytes_moved <= 0:
         return fail("empty measurement (bytes={}, cycles={}, run_cycles={})"
                     .format(bytes_moved, cycles, run_cycles))
+    if cycles > run_cycles:
+        return fail("active window {} cycles exceeds whole run {} cycles"
+                    .format(cycles, run_cycles))
+    if data_blocks <= 0 or check_blocks <= 0:
+        return fail("expected data and inline ECC check blocks, got {} data "
+                    "and {} check".format(data_blocks, check_blocks))
+    if phy_writes + phy_reads != data_blocks + check_blocks:
+        return fail("DRAM_PHY writes+reads {} != DRAM_BW blocks {}"
+                    .format(phy_writes + phy_reads,
+                            data_blocks + check_blocks))
     expected_bytes = (data_blocks + check_blocks) * 64
     if bytes_moved != expected_bytes:
         return fail("byte count {} != ({} data + {} check blocks) * 64 = {}"
                     .format(bytes_moved, data_blocks, check_blocks,
                             expected_bytes))
+    if clock_mhz != args.clock_mhz:
+        return fail("reported clock {} MHz != expected {} MHz"
+                    .format(clock_mhz, args.clock_mhz))
 
     expected_bpc = bytes_moved / float(cycles)
     if abs(bytes_per_cycle - expected_bpc) > 0.002:
@@ -126,12 +150,18 @@ def main():
         return fail("active-window bandwidth {:.3f} GB/s is below minimum "
                     "{:.3f} GB/s (bytes={}, cycles={})".format(
                         gbps, args.min_gbps, bytes_moved, cycles))
+    if run_gbps < args.min_run_gbps:
+        return fail("whole-run bandwidth {:.3f} GB/s is below minimum "
+                    "{:.3f} GB/s (bytes={}, run_cycles={})".format(
+                        run_gbps, args.min_run_gbps, bytes_moved, run_cycles))
 
     print("DRAM-RTLSIM-BW-CASE: active_window_gbps={:.3f} min_gbps={:.3f} "
+          "run_gbps={:.3f} min_run_gbps={:.3f} "
           "bytes={} data_blocks={} check_blocks={} cycles={} "
-          "bytes_per_cycle={:.3f}".format(
-              gbps, args.min_gbps, bytes_moved, data_blocks, check_blocks,
-              cycles, bytes_per_cycle))
+          "run_cycles={} bytes_per_cycle={:.3f} clock_mhz={}".format(
+              gbps, args.min_gbps, run_gbps, args.min_run_gbps, bytes_moved,
+              data_blocks, check_blocks, cycles, run_cycles, bytes_per_cycle,
+              clock_mhz))
     return 0
 
 

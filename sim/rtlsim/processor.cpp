@@ -234,7 +234,6 @@ public:
     ref_commands_ = 0;
     data_blocks_ = 0;
     check_blocks_ = 0;
-    access_commands_ = 0;
     first_access_cycle_ = 0;
     last_access_cycle_ = 0;
   }
@@ -251,10 +250,11 @@ public:
   int data_blocks() const { return data_blocks_; }
   int check_blocks() const { return check_blocks_; }
   uint64_t access_bytes() const {
-    return static_cast<uint64_t>(write_commands_ + read_commands_) * BLOCK_BYTES;
+    return static_cast<uint64_t>(data_blocks_ + check_blocks_) * BLOCK_BYTES;
   }
   uint64_t active_cycles() const {
-    return access_commands_ ? (last_access_cycle_ - first_access_cycle_ + 1) : 0;
+    return (data_blocks_ + check_blocks_)
+        ? (last_access_cycle_ - first_access_cycle_ + 1) : 0;
   }
 
   void step(const DramPhySample& s, uint64_t cycle) {
@@ -351,11 +351,10 @@ public:
 
 private:
   void record_access(uint64_t cycle, bool check_column) {
-    if (access_commands_ == 0) {
+    if (data_blocks_ + check_blocks_ == 0) {
       first_access_cycle_ = cycle;
     }
     last_access_cycle_ = cycle;
-    ++access_commands_;
     if (check_column) {
       ++check_blocks_;
     } else {
@@ -413,7 +412,6 @@ private:
   int ref_commands_ = 0;
   int data_blocks_ = 0;
   int check_blocks_ = 0;
-  uint64_t access_commands_ = 0;
   uint64_t first_access_cycle_ = 0;
   uint64_t last_access_cycle_ = 0;
   int ecc_inject_bits_ = 0;

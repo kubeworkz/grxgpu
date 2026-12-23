@@ -517,16 +517,20 @@ physical LPDDR5 bus or silicon measurement.
 The bounded path is enforced by the `dram:rtl-bw-lpddr5-x16` case in
 `ci/testcases/dram.yaml`, which runs `ci/dram_rtlsim_bw_case.py` with 1 cluster
 and 4 cores. The script parses `DRAM_BW`, checks the block-byte and rate
-arithmetic, and asserts a minimum active-window bandwidth of 1.9 GB/s (14.8%
-of the 12.8 GB/s peak). The measured 2.125 GB/s clears that floor.
+arithmetic against the 400 MHz clock and the `DRAM_PHY` write/read totals,
+requires data and inline-ECC check blocks, and asserts minimum bandwidths of
+1.9 GB/s active-window (14.8% of the 12.8 GB/s peak) and 0.9 GB/s whole-run
+(7.0% of peak, covering idle and drain cycles). The measured 2.125 GB/s
+active-window and 1.006 GB/s whole-run clear those floors.
 
 ```bash
 VX_XLEN=32 python3 -m pytest ci -k "rtl-bw-lpddr5-x16" -q --strict-markers -s
 ```
 
-Result: `DRAM-RTLSIM-BW-CASE: active_window_gbps=2.125 min_gbps=1.900
-bytes=9216 data_blocks=72 check_blocks=72 cycles=1735 bytes_per_cycle=5.312`
-and `1 passed, 685 deselected`.
+Result: `active_window_gbps=2.125 min_gbps=1.900 run_gbps=1.006
+min_run_gbps=0.900 bytes=9216 data_blocks=72 check_blocks=72 cycles=1735
+run_cycles=3666 bytes_per_cycle=5.312 clock_mhz=400` and
+`1 passed, 685 deselected`.
 
 M2 stays single-channel; no HBM3e, H100/H200, multi-stack, multi-channel or
 shared LLC changes were made. `git diff --check` passed.

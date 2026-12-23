@@ -58,8 +58,8 @@ tests:
   via: script
   # Bounded 1 cluster x 4 cores. The DRAM window base matches the runtime
   # allocation base so the copy buffers and kernel arguments use the DRAM
-  # controller. The floor is measured active-window PHY bandwidth, not a peak
-  # specification claim.
+  # controller. The floors are measured active-window and whole-run PHY
+  # bandwidth, not a peak specification claim.
   configs: >-
     -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
     -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
@@ -78,7 +78,7 @@ tests:
     python3 ci/dram_rtlsim_bw_case.py
     --std LPDDR5 --org LPDDR5_16Gb_x16 --timing LPDDR5_6400
     --channel-width 16 --density 16384 --channels 1
-    --min-gbps 1.9 --args=-n64
+    --clock-mhz 400 --min-gbps 1.9 --min-run-gbps 0.9 --args=-n64
   touches:
   - VX_config.toml
   - ci/gen_config.py
