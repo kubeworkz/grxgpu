@@ -77,7 +77,7 @@ run-dram:
 run-dram-attach:
 	$(MAKE) -C dram_attach run
 
-# Elaborate Vortex with the DRAM attachment enabled to check top-level wiring.
+# Run a memory request through the DRAM-enabled Vortex top and a behavioral PHY.
 run-dram-top:
 	$(MAKE) -C dram_top run
 
