@@ -1,0 +1,249 @@
+// Copyright © 2019-2023
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+`include "VX_define.vh"
+
+// Attaches the DRAM controller to the top-level memory port. Requests inside
+// the DRAM window go to the single controller instance; requests outside the
+// window pass through to the external memory port unchanged, so the test-SRAM
+// path keeps its address, data, byte enables and tags. The controller bank
+// count comes from the selected part's bank-group and per-group bank geometry.
+module VX_dram_attach import VX_gpu_pkg::*; #(
+    parameter NUM_PORTS      = 1,
+    parameter DATA_SIZE      = 64,
+    parameter TAG_WIDTH      = VX_MEM_TAG_WIDTH,
+    parameter COL_BITS       = VX_DRAM_COL_BITS,
+    parameter BANK_BITS      = VX_DRAM_BANK_BITS,
+    parameter ROW_BITS       = VX_DRAM_ROW_BITS,
+    parameter ADDR_WIDTH     = COL_BITS + BANK_BITS + ROW_BITS,
+    parameter DATA_WIDTH     = DATA_SIZE * 8,
+    parameter ECC_WIDTH      = 64,
+    parameter REQ_DEPTH      = 8,
+    parameter WRITE_DRAIN_THRESHOLD = 4,
+    parameter [31:0] T_RCD   = 32'd3,
+    parameter [31:0] T_RAS   = 32'd6,
+    parameter [31:0] T_RP    = 32'd2,
+    parameter [31:0] T_RFC   = 32'd6,
+    parameter [31:0] T_WR    = 32'd4,
+    parameter [31:0] T_WTR   = 32'd2,
+    parameter [31:0] T_RTW   = 32'd2
+) (
+    input  wire                     clk,
+    input  wire                     reset,
+
+    VX_mem_bus_if.slave  mem_if [NUM_PORTS],
+    VX_mem_bus_if.master ext_if [NUM_PORTS],
+
+    input  wire                     refresh_req,
+
+    output wire                     train_req,
+    input  wire                     train_done,
+
+    output wire                     cmd_valid,
+    input  wire                     cmd_ready,
+    output wire [2:0]               cmd_type,
+    output wire [BANK_BITS-1:0]     cmd_bank,
+    output wire [ROW_BITS-1:0]      cmd_row,
+    output wire [COL_BITS-1:0]      cmd_col,
+
+    output wire                     wr_valid,
+    input  wire                     wr_ready,
+    output wire [DATA_WIDTH-1:0]    wr_data,
+    output wire [DATA_WIDTH/8-1:0]  wr_be,
+
+    input  wire                     rd_valid,
+    output wire                     rd_ready,
+    input  wire [DATA_WIDTH-1:0]    rd_data,
+
+    output wire                     enabled,
+    output wire [31:0]              ecc_corrected_count,
+    output wire [31:0]              ecc_uncorrected_count
+);
+    localparam BUS_ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DATA_SIZE);
+    localparam PORT_BITS      = (NUM_PORTS > 1) ? $clog2(NUM_PORTS) : 1;
+    localparam CTRL_TAG_WIDTH = TAG_WIDTH + PORT_BITS;
+    localparam WINDOW_BASE_BLK = VX_DRAM_WINDOW_BASE_ADDR >> `CLOG2(DATA_SIZE);
+    localparam WINDOW_BLOCKS   = 1 << ADDR_WIDTH;
+
+    `STATIC_ASSERT(DATA_SIZE == 64, ("DRAM attach requires the 64 B memory bus"))
+    `STATIC_ASSERT((1 << BANK_BITS) == (VX_DRAM_BANK_GROUPS * VX_DRAM_BANKS_PER_GROUP),
+                   ("DRAM bank geometry must match the part"))
+
+    wire                    req_valid [NUM_PORTS];
+    wire                    req_rw [NUM_PORTS];
+    wire [BUS_ADDR_WIDTH-1:0] req_addr [NUM_PORTS];
+    wire [DATA_WIDTH-1:0]   req_data [NUM_PORTS];
+    wire [DATA_SIZE-1:0]    req_byteen [NUM_PORTS];
+    wire [TAG_WIDTH-1:0]    req_tag [NUM_PORTS];
+    wire [NUM_PORTS-1:0]    req_in_window;
+    wire [NUM_PORTS-1:0]    req_dram;
+    wire [NUM_PORTS-1:0]    dram_rsp_ready;
+
+    for (genvar i = 0; i < NUM_PORTS; ++i) begin : g_port
+        assign req_valid[i] = mem_if[i].req_valid;
+        assign req_rw[i] = mem_if[i].req_data.rw;
+        assign req_addr[i] = mem_if[i].req_data.addr;
+        assign req_data[i] = mem_if[i].req_data.data;
+        assign req_byteen[i] = mem_if[i].req_data.byteen;
+        assign req_tag[i] = mem_if[i].req_data.tag;
+
+        assign req_in_window[i] =
+            (req_addr[i] >= BUS_ADDR_WIDTH'(WINDOW_BASE_BLK))
+            && (req_addr[i] < BUS_ADDR_WIDTH'(WINDOW_BASE_BLK + WINDOW_BLOCKS));
+        assign req_dram[i] = req_valid[i] && req_in_window[i];
+
+        // Non-DRAM traffic uses the existing external memory port unchanged.
+        assign ext_if[i].req_valid = req_valid[i] && !req_in_window[i];
+        assign ext_if[i].req_data  = mem_if[i].req_data;
+
+        assign mem_if[i].req_ready = req_in_window[i]
+            ? (found && (sel == PORT_BITS'(i)) && ctrl_req_ready)
+            : ext_if[i].req_ready;
+
+        wire dram_rsp_i = ctrl_rsp_valid && (rsp_port == PORT_BITS'(i));
+        assign mem_if[i].rsp_valid = dram_rsp_i || ext_if[i].rsp_valid;
+        always @(*) begin
+            if (dram_rsp_i) begin
+                mem_if[i].rsp_data.data = ctrl_rsp_rdata;
+                mem_if[i].rsp_data.tag  = rsp_tag_orig;
+            end else begin
+                mem_if[i].rsp_data = ext_if[i].rsp_data;
+            end
+        end
+        assign ext_if[i].rsp_ready = mem_if[i].rsp_ready && !dram_rsp_i;
+        assign dram_rsp_ready[i] = dram_rsp_i && mem_if[i].rsp_ready;
+    end
+
+    // One controller request per cycle, rotating across memory ports.
+    reg found;
+    reg [PORT_BITS-1:0] sel;
+    reg [PORT_BITS-1:0] rr;
+    integer k;
+
+    always @(*) begin
+        found = 1'b0;
+        sel = '0;
+        for (k = 0; k < NUM_PORTS; k = k + 1) begin
+            if (!found && (PORT_BITS'(k) >= rr) && req_dram[k]) begin
+                sel = PORT_BITS'(k);
+                found = 1'b1;
+            end
+        end
+        for (k = 0; k < NUM_PORTS; k = k + 1) begin
+            if (!found && (PORT_BITS'(k) < rr) && req_dram[k]) begin
+                sel = PORT_BITS'(k);
+                found = 1'b1;
+            end
+        end
+    end
+
+    always @(posedge clk) begin
+        if (reset) begin
+            rr <= '0;
+        end else if (ctrl_req_valid_r && ctrl_req_ready) begin
+            rr <= (sel == PORT_BITS'(NUM_PORTS - 1)) ? '0 : (sel + PORT_BITS'(1));
+        end
+    end
+
+    reg                    ctrl_req_valid_r;
+    reg                    ctrl_req_write_r;
+    reg [ADDR_WIDTH-1:0]   ctrl_req_addr_r;
+    reg [DATA_WIDTH-1:0]   ctrl_req_wdata_r;
+    reg [DATA_SIZE-1:0]    ctrl_req_byteen_r;
+    reg [CTRL_TAG_WIDTH-1:0] ctrl_req_tag_r;
+
+    always @(*) begin
+        ctrl_req_valid_r  = 1'b0;
+        ctrl_req_write_r  = 1'b0;
+        ctrl_req_addr_r   = '0;
+        ctrl_req_wdata_r  = '0;
+        ctrl_req_byteen_r = '0;
+        ctrl_req_tag_r    = '0;
+        if (found) begin
+            ctrl_req_valid_r  = 1'b1;
+            ctrl_req_write_r  = req_rw[sel];
+            ctrl_req_addr_r   = ADDR_WIDTH'(req_addr[sel] - BUS_ADDR_WIDTH'(WINDOW_BASE_BLK));
+            ctrl_req_wdata_r  = req_data[sel];
+            ctrl_req_byteen_r = req_byteen[sel];
+            ctrl_req_tag_r    = CTRL_TAG_WIDTH'({PORT_BITS'(sel), req_tag[sel]});
+        end
+    end
+
+    wire                    ctrl_req_ready;
+    wire                    ctrl_rsp_valid;
+    wire                    ctrl_rsp_ready = |dram_rsp_ready;
+    wire [DATA_WIDTH-1:0]   ctrl_rsp_rdata;
+    wire [CTRL_TAG_WIDTH-1:0] ctrl_rsp_tag;
+    wire [PORT_BITS-1:0]    rsp_port = ctrl_rsp_tag[TAG_WIDTH +: PORT_BITS];
+    wire [TAG_WIDTH-1:0]    rsp_tag_orig = ctrl_rsp_tag[TAG_WIDTH-1:0];
+
+    wire                    ctrl_rsp_ecc_corrected;
+    wire                    ctrl_rsp_ecc_uncorrected;
+
+    VX_dram_ctrl #(
+        .COL_BITS              (COL_BITS),
+        .BANK_BITS             (BANK_BITS),
+        .ROW_BITS              (ROW_BITS),
+        .ADDR_WIDTH            (ADDR_WIDTH),
+        .DATA_WIDTH            (DATA_WIDTH),
+        .ECC_WIDTH             (ECC_WIDTH),
+        .TAG_WIDTH             (CTRL_TAG_WIDTH),
+        .REQ_DEPTH             (REQ_DEPTH),
+        .WRITE_DRAIN_THRESHOLD (WRITE_DRAIN_THRESHOLD),
+        .T_RCD                 (T_RCD),
+        .T_RAS                 (T_RAS),
+        .T_RP                  (T_RP),
+        .T_RFC                 (T_RFC),
+        .T_WR                  (T_WR),
+        .T_WTR                 (T_WTR),
+        .T_RTW                 (T_RTW)
+    ) dram_ctrl (
+        .clk                   (clk),
+        .reset                 (reset),
+        .req_valid             (ctrl_req_valid_r),
+        .req_ready             (ctrl_req_ready),
+        .req_write             (ctrl_req_write_r),
+        .req_addr              (ctrl_req_addr_r),
+        .req_wdata             (ctrl_req_wdata_r),
+        .req_byteen            (ctrl_req_byteen_r),
+        .req_tag               (ctrl_req_tag_r),
+        .rsp_valid             (ctrl_rsp_valid),
+        .rsp_ready             (ctrl_rsp_ready),
+        .rsp_rdata             (ctrl_rsp_rdata),
+        .rsp_tag               (ctrl_rsp_tag),
+        .rsp_ecc_corrected     (ctrl_rsp_ecc_corrected),
+        .rsp_ecc_uncorrected   (ctrl_rsp_ecc_uncorrected),
+        .refresh_req           (refresh_req),
+        .train_req             (train_req),
+        .train_done            (train_done),
+        .cmd_valid             (cmd_valid),
+        .cmd_ready             (cmd_ready),
+        .cmd_type              (cmd_type),
+        .cmd_bank              (cmd_bank),
+        .cmd_row               (cmd_row),
+        .cmd_col               (cmd_col),
+        .wr_valid              (wr_valid),
+        .wr_ready              (wr_ready),
+        .wr_data               (wr_data),
+        .wr_be                 (wr_be),
+        .rd_valid              (rd_valid),
+        .rd_ready              (rd_ready),
+        .rd_data               (rd_data),
+        .enabled               (enabled),
+        .ecc_corrected_count   (ecc_corrected_count),
+        .ecc_uncorrected_count (ecc_uncorrected_count)
+    );
+
+    `UNUSED_VAR (ctrl_rsp_ecc_corrected)
+    `UNUSED_VAR (ctrl_rsp_ecc_uncorrected)
+endmodule

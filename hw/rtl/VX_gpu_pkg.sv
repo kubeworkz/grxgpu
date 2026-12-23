@@ -1641,6 +1641,21 @@ package VX_gpu_pkg;
     localparam VX_MEM_DATA_WIDTH =      (L3_SECTOR_SIZE * 8);
     localparam VX_MEM_TAG_WIDTH =       L3_MEM_TAG_WIDTH;
 
+    // Path B DRAM attachment geometry and window. The bank count comes from
+    // the selected part's bank-group and per-group bank count (LPDDR5 x16:
+    // 4 bank groups x 4 banks), not from the generic platform memory ports.
+    localparam VX_DRAM_BANK_GROUPS            = `VX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS;
+    localparam VX_DRAM_BANKS_PER_GROUP        = `VX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP;
+    localparam VX_DRAM_BANK_BITS              = `CLOG2(VX_DRAM_BANK_GROUPS * VX_DRAM_BANKS_PER_GROUP);
+    localparam VX_DRAM_COL_BITS               = `VX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS;
+    localparam VX_DRAM_ROW_BITS               = `VX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS;
+    localparam VX_DRAM_ADDR_WIDTH             = VX_DRAM_COL_BITS + VX_DRAM_BANK_BITS + VX_DRAM_ROW_BITS;
+    localparam VX_DRAM_BLOCK_SIZE             = 64;
+    localparam [31:0] VX_DRAM_WINDOW_BASE_ADDR = `VX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR;
+    localparam [31:0] VX_DRAM_WINDOW_BLOCKS    = 32'd1 << VX_DRAM_ADDR_WIDTH;
+    localparam [31:0] VX_DRAM_WINDOW_SIZE      = VX_DRAM_WINDOW_BLOCKS * VX_DRAM_BLOCK_SIZE;
+    localparam [31:0] VX_DRAM_WINDOW_END_ADDR  = VX_DRAM_WINDOW_BASE_ADDR + VX_DRAM_WINDOW_SIZE;
+
     ///////////////////////// Miscaellaneous functions ////////////////////////
 
     function automatic logic [SFU_WIDTH-1:0] op_to_sfu_type(

@@ -48,6 +48,28 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
     // ctrl/status
     input  wire                             start,
     output wire                             busy
+`ifdef VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+        ,
+    // DRAM PHY boundary
+    output wire                             dram_phy_train_req,
+    input  wire                             dram_phy_train_done,
+    output wire                             dram_phy_cmd_valid,
+    input  wire                             dram_phy_cmd_ready,
+    output wire [2:0]                       dram_phy_cmd_type,
+    output wire [VX_DRAM_BANK_BITS-1:0]      dram_phy_cmd_bank,
+    output wire [VX_DRAM_ROW_BITS-1:0]       dram_phy_cmd_row,
+    output wire [VX_DRAM_COL_BITS-1:0]       dram_phy_cmd_col,
+    output wire                             dram_phy_wr_valid,
+    input  wire                             dram_phy_wr_ready,
+    output wire [VX_MEM_DATA_WIDTH-1:0]      dram_phy_wr_data,
+    output wire [VX_MEM_BYTEEN_WIDTH-1:0]    dram_phy_wr_be,
+    input  wire                             dram_phy_rd_valid,
+    output wire                             dram_phy_rd_ready,
+    input  wire [VX_MEM_DATA_WIDTH-1:0]      dram_phy_rd_data,
+    output wire                             dram_enabled,
+    output wire [31:0]                      dram_ecc_corrected_count,
+    output wire [31:0]                      dram_ecc_uncorrected_count
+`endif
 );
     // Check clustering configuration
     `STATIC_ASSERT(`IS_POW2(`VX_CFG_NUM_CLUSTERS), ("NUM_CLUSTERS must be a power of 2"));
@@ -162,7 +184,65 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
         .mem_bus_if     (mem_bus_if)
     );
 
+`ifdef VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    VX_mem_bus_if #(
+        .DATA_SIZE (L3_SECTOR_SIZE),
+        .TAG_WIDTH (L3_MEM_TAG_WIDTH)
+    ) ext_mem_bus_if[L3_MEM_PORTS]();
+
+    VX_dram_attach #(
+        .NUM_PORTS (VX_MEM_PORTS),
+        .DATA_SIZE (L3_SECTOR_SIZE),
+        .TAG_WIDTH (VX_MEM_TAG_WIDTH)
+    ) dram_attach (
+        .clk        (clk),
+        .reset      (reset),
+        .mem_if     (mem_bus_if),
+        .ext_if     (ext_mem_bus_if),
+        .refresh_req(1'b0),
+        .train_req  (dram_phy_train_req),
+        .train_done (dram_phy_train_done),
+        .cmd_valid  (dram_phy_cmd_valid),
+        .cmd_ready  (dram_phy_cmd_ready),
+        .cmd_type   (dram_phy_cmd_type),
+        .cmd_bank   (dram_phy_cmd_bank),
+        .cmd_row    (dram_phy_cmd_row),
+        .cmd_col    (dram_phy_cmd_col),
+        .wr_valid   (dram_phy_wr_valid),
+        .wr_ready   (dram_phy_wr_ready),
+        .wr_data    (dram_phy_wr_data),
+        .wr_be      (dram_phy_wr_be),
+        .rd_valid   (dram_phy_rd_valid),
+        .rd_ready   (dram_phy_rd_ready),
+        .rd_data    (dram_phy_rd_data),
+        .enabled    (dram_enabled),
+        .ecc_corrected_count   (dram_ecc_corrected_count),
+        .ecc_uncorrected_count (dram_ecc_uncorrected_count)
+    );
+`endif
+
     for (genvar i = 0; i < L3_MEM_PORTS; ++i) begin : g_mem_bus_if
+`ifdef VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+        wire port_valid = ext_mem_bus_if[i].req_valid;
+        wire port_rw = ext_mem_bus_if[i].req_data.rw;
+        wire [VX_MEM_BYTEEN_WIDTH-1:0] port_byteen = ext_mem_bus_if[i].req_data.byteen;
+        wire [VX_MEM_ADDR_WIDTH-1:0] port_addr = ext_mem_bus_if[i].req_data.addr;
+        wire [VX_MEM_DATA_WIDTH-1:0] port_data = ext_mem_bus_if[i].req_data.data;
+        wire [VX_MEM_TAG_WIDTH-1:0] port_tag = ext_mem_bus_if[i].req_data.tag;
+        assign mem_req_valid[i]  = port_valid;
+        assign mem_req_rw[i]     = port_rw;
+        assign mem_req_byteen[i] = port_byteen;
+        assign mem_req_addr[i]   = port_addr;
+        assign mem_req_data[i]   = port_data;
+        assign mem_req_tag[i]    = port_tag;
+        `UNUSED_VAR (ext_mem_bus_if[i].req_data.attr)
+        assign ext_mem_bus_if[i].req_ready = mem_req_ready[i];
+
+        assign ext_mem_bus_if[i].rsp_valid     = mem_rsp_valid[i];
+        assign ext_mem_bus_if[i].rsp_data.data = mem_rsp_data[i];
+        assign ext_mem_bus_if[i].rsp_data.tag  = mem_rsp_tag[i];
+        assign mem_rsp_ready[i] = ext_mem_bus_if[i].rsp_ready;
+`else
         assign mem_req_valid[i]  = mem_bus_if[i].req_valid;
         assign mem_req_rw[i]     = mem_bus_if[i].req_data.rw;
         assign mem_req_byteen[i] = mem_bus_if[i].req_data.byteen;
@@ -176,6 +256,7 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
         assign mem_bus_if[i].rsp_data.data = mem_rsp_data[i];
         assign mem_bus_if[i].rsp_data.tag  = mem_rsp_tag[i];
         assign mem_rsp_ready[i] = mem_bus_if[i].rsp_ready;
+`endif
     end
 
     wire [`VX_CFG_NUM_CLUSTERS-1:0] per_cluster_busy;

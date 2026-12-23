@@ -107,6 +107,17 @@ VX_CFG_PLATFORM_MEMORY_DATA_SIZE = 64
 VX_CFG_PLATFORM_MEMORY_INTERLEAVE = 1
 VX_CFG_PLATFORM_MEMORY_PEAK_BW = 460000 # 460 GB/s
 VX_CFG_PLATFORM_CLOCK_RATE = 400
+# Path B DRAM attachment. Disabled by default so the T0 test-SRAM path and
+# default platform builds do not instantiate a DRAM port. When enabled, the
+# DRAM window sits below the T0 test-SRAM window (0x8000_0000-0x8003_FFFF).
+# Geometry below is the LPDDR5 16Gb x16 preset: 4 bank groups x 4 banks,
+# 64K rows. The window size follows from the controller geometry.
+VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE = false
+VX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR = 1073741824 # 0x4000_0000
+VX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS = 4
+VX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP = 4
+VX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS = 16
+VX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS = 4
 
 [alu]
 VX_CFG_NUM_ALU_LANES = "expr: $VX_CFG_SIMD_WIDTH"
