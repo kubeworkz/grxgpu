@@ -336,6 +336,19 @@ public:
     submit(false, addr, zero, 0, tag);
   }
 
+  bool offer_request(bool write, uint32_t addr, const Block& wdata,
+                     uint64_t byteen, uint8_t tag) {
+    sim_->req_valid = 1;
+    sim_->req_write = write ? 1 : 0;
+    sim_->req_addr = addr;
+    block_to_port(sim_->req_wdata, wdata);
+    u64_to_port(sim_->req_byteen, byteen);
+    sim_->req_tag = tag;
+    const Sample s = tick();
+    sim_->req_valid = 0;
+    return s.req_ready;
+  }
+
   void pulse_refresh() {
     sim_->refresh_req = 1;
     tick();
@@ -1014,6 +1027,86 @@ void case_partial_write_rmw() {
               static_cast<unsigned long long>(r.cycle));
 }
 
+void case_partial_write_rmw_ecc() {
+  Harness h;
+  h.startup();
+
+  const uint32_t a = make_addr(1, 4, 2);
+  const Block v0 = pattern_block(0xe1);
+  h.submit_write(a, v0, all_bytes_mask(), 1);
+  auto r = h.read_sync(a, 2);
+  check(block_eq(r.data, v0) && !r.corrected && !r.uncorrected,
+        "ECC partial write setup failed");
+
+  // Flip a bit in byte 34 (word 4), which the partial write mask below does
+  // not cover, so the write-back must carry the corrected old byte.
+  h.model().corrupt(1, 4, 2, 4, 23);
+  check(!block_eq(h.model().data_block(1, 4, 2), v0),
+        "ECC partial write corruption did not change stored data");
+
+  uint64_t be = 0;
+  const int bytes[] = {0, 1, 7, 8, 15, 16, 31, 40, 55, 63};
+  for (int i : bytes) {
+    be |= uint64_t(1) << i;
+  }
+  const Block v1 = pattern_block(0xe2);
+  Block expected = v0;
+  for (int i = 0; i < BLOCK_BYTES; ++i) {
+    if ((be >> i) & 1ULL) {
+      expected[i] = v1[i];
+    }
+  }
+
+  const uint64_t rd_before = h.checker().rd_count();
+  const uint64_t wr_before = h.checker().wr_count();
+  const Block check_before = h.model().check_block(1, 4);
+
+  h.submit_write(a, v1, be, 3);
+  h.wait_for_wr_count(wr_before + 2,
+                      "ECC partial write did not issue data/check WR");
+  check(h.checker().rd_count() == rd_before + 2,
+        "ECC partial write did not read data and check blocks");
+  check(block_eq(h.model().data_block(1, 4, 2), expected),
+        "ECC partial write did not write back corrected data");
+  check(!block_eq(h.model().check_block(1, 4), check_before),
+        "ECC partial write did not update the inline check bytes");
+
+  r = h.read_sync(a, 4);
+  check(block_eq(r.data, expected) && !r.corrected && !r.uncorrected,
+        "ECC partial write readback was not corrected and re-encoded");
+  check(h.sim_ecc_corrected_count() == 1 && h.sim_ecc_uncorrected_count() == 0,
+        "ECC partial write corrected error counter wrong");
+  std::printf("partial write RMW with ECC correction: ok (cycle %llu)\n",
+              static_cast<unsigned long long>(r.cycle));
+}
+
+void case_invalid_column_reject() {
+  Harness h;
+  h.startup();
+
+  const uint64_t cmd_base = h.checker().commands().size();
+  for (int col = CHECK_COL; col < NUM_COLS; ++col) {
+    const uint32_t addr = make_addr(1, 2, col);
+    for (int write = 0; write < 2; ++write) {
+      const Block data = pattern_block(static_cast<uint8_t>(0xd0 + col));
+      check(!h.offer_request(write != 0, addr, data, all_bytes_mask(), 1),
+            "controller accepted request with reserved or out-of-range column");
+      check(h.checker().commands().size() == cmd_base,
+            "invalid column request issued a command");
+      check(h.response_count() == 0,
+            "invalid column request produced a response");
+    }
+  }
+
+  const uint32_t valid_addr = make_addr(1, 2, 0);
+  const Block v = pattern_block(0xd1);
+  h.submit_write(valid_addr, v, all_bytes_mask(), 2);
+  const auto r = h.read_sync(valid_addr, 3);
+  check(block_eq(r.data, v), "valid request after invalid column attempts failed");
+  std::printf("invalid column reject: ok (cycle %llu)\n",
+              static_cast<unsigned long long>(r.cycle));
+}
+
 using CaseFn = void (*)();
 
 struct CaseEntry {
@@ -1033,6 +1126,8 @@ const CaseEntry kCases[] = {
     {"ecc_single_bit_correct", case_ecc_single_bit_correct},
     {"ecc_double_bit_detect", case_ecc_double_bit_detect},
     {"partial_write_rmw", case_partial_write_rmw},
+    {"partial_write_rmw_ecc", case_partial_write_rmw_ecc},
+    {"invalid_column_reject", case_invalid_column_reject},
 };
 
 void run_case_by_name(const std::string& name) {
@@ -1194,7 +1289,7 @@ void run_mutation_tests(const std::string& exe) {
         "write_after_read_same_row", "write_buffer_drain",
         "write_backpressure", "refresh_collision",
         "ecc_single_bit_correct", "ecc_double_bit_detect",
-        "partial_write_rmw"}},
+        "partial_write_rmw", "partial_write_rmw_ecc"}},
       {"ignore-wr-ready", "ignore_wr_ready", "",
        {"write_backpressure"}},
       {"hide-training-done", "hide_training_done", "training",

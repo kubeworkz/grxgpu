@@ -134,8 +134,10 @@ number. A capacity figure is not a result.
    init/training, open and closed row transitions, bank conflict,
    write-after-read to the same row, timing rules, write-buffer drain, write
    backpressure, refresh collision, ECC single-bit correct, ECC double-bit
-   detect and partial-write read-modify-write. Each case must fail when the
-   checker is weakened, so the bench is a check, not a demo.
+   detect, partial-write read-modify-write (including correction of an ECC
+   error in the old block) and rejection of reserved or out-of-range data
+   columns. Each case must fail when the checker is weakened, so the bench is a
+   check, not a demo.
 3. **Model parity.** The same kernel on SimX and RTLSim with the controller
    RTL. Exact retired-instruction match and cycle agreement within the case
    tolerance. The controller timing must be in SimX first; a tolerance is never
