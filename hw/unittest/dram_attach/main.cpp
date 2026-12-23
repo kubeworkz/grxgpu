@@ -413,8 +413,8 @@ public:
     fail("controller did not become ready after training and init");
   }
 
-  bool offer_request(int port, bool write, uint32_t addr, const Block& data,
-                     uint64_t byteen, uint8_t tag, uint32_t attr = 0) {
+  void present_request(int port, bool write, uint32_t addr, const Block& data,
+                       uint64_t byteen, uint8_t tag, uint32_t attr = 0) {
     drive_req_valid_[port] = true;
     drive_req_rw_[port] = write;
     drive_req_addr_[port] = addr;
@@ -422,25 +422,31 @@ public:
     drive_req_byteen_[port] = byteen;
     drive_req_tag_[port] = tag;
     drive_req_attr_[port] = attr;
+  }
+
+  void present_read(int port, uint32_t addr, uint8_t tag, uint32_t attr = 0) {
+    Block zero{};
+    present_request(port, false, addr, zero, 0, tag, attr);
+  }
+
+  void clear_request(int port) { drive_req_valid_[port] = false; }
+
+  bool offer_request(int port, bool write, uint32_t addr, const Block& data,
+                     uint64_t byteen, uint8_t tag, uint32_t attr = 0) {
+    present_request(port, write, addr, data, byteen, tag, attr);
     TickResult r = tick();
-    drive_req_valid_[port] = false;
+    clear_request(port);
     return r.req_ready[port];
   }
 
   void submit(int port, bool write, uint32_t addr, const Block& data,
               uint64_t byteen, uint8_t tag, uint32_t attr = 0) {
-    drive_req_valid_[port] = true;
-    drive_req_rw_[port] = write;
-    drive_req_addr_[port] = addr;
-    drive_req_data_[port] = data;
-    drive_req_byteen_[port] = byteen;
-    drive_req_tag_[port] = tag;
-    drive_req_attr_[port] = attr;
+    present_request(port, write, addr, data, byteen, tag, attr);
     bool accepted = false;
     for (int i = 0; i < 2000 && !accepted; ++i) {
       accepted = tick().req_ready[port];
     }
-    drive_req_valid_[port] = false;
+    clear_request(port);
     if (!accepted) {
       fail("upstream request was not accepted");
     }
@@ -826,6 +832,66 @@ void case_response_tag_routing() {
               static_cast<unsigned long long>(second.cycle));
 }
 
+void case_simultaneous_requests() {
+  Harness h;
+  h.startup();
+
+  struct ReadSpec {
+    uint32_t addr;
+    uint8_t tag;
+  };
+  const ReadSpec port0[3] = {
+      {bank_addr(0, 0, 0), 0xd0},
+      {bank_addr(1, 1, 1), 0xd1},
+      {bank_addr(2, 2, 2), 0xd2},
+  };
+  const ReadSpec port1[3] = {
+      {bank_addr(3, 0, 3), 0xe0},
+      {bank_addr(4, 1, 4), 0xe1},
+      {bank_addr(5, 2, 5), 0xe2},
+  };
+  int issued[2] = {0, 0};
+
+  h.present_read(0, port0[0].addr, port0[0].tag);
+  h.present_read(1, port1[0].addr, port1[0].tag);
+  for (int cycle = 0; cycle < 6; ++cycle) {
+    const TickResult r = h.tick();
+    const bool accept0 = r.req_ready[0];
+    const bool accept1 = r.req_ready[1];
+    check(!(accept0 && accept1),
+          "both DRAM ports were accepted in the same cycle");
+    check(accept0 || accept1,
+          "no DRAM port was accepted during the simultaneous request");
+    const int accepted = accept0 ? 0 : 1;
+    check(accepted == (cycle & 1),
+          "round-robin arbitration did not alternate ports");
+    check(issued[accepted] < 3,
+          "round-robin arbitration accepted an extra request");
+    ++issued[accepted];
+    if (issued[accepted] < 3) {
+      const ReadSpec& next = (accepted == 0 ? port0 : port1)[issued[accepted]];
+      h.present_read(accepted, next.addr, next.tag);
+    } else {
+      h.clear_request(accepted);
+    }
+  }
+  check(issued[0] == 3 && issued[1] == 3,
+        "simultaneous requests did not complete on both ports");
+
+  for (int p = 0; p < 2; ++p) {
+    const ReadSpec* spec = (p == 0) ? port0 : port1;
+    for (int i = 0; i < 3; ++i) {
+      const MemRsp rsp = h.wait_response(
+          p, spec[i].tag, 0, "simultaneous request response timeout");
+      check(rsp.port == p && rsp.tag == spec[i].tag,
+            "simultaneous request response or tag routing failed");
+    }
+  }
+  check(h.responses().size() == 6,
+        "simultaneous requests produced unexpected responses");
+  std::printf("simultaneous two-port requests: ok\n");
+}
+
 void case_bank_geometry() {
   Harness h;
   h.startup();
@@ -901,6 +967,7 @@ int main() {
   case_dram_window_decode();
   case_non_window_pass_through();
   case_response_tag_routing();
+  case_simultaneous_requests();
   case_bank_geometry();
   case_address_boundaries();
   std::printf("PASSED!\n");
