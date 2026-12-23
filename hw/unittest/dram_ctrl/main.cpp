@@ -115,6 +115,7 @@ enum class Fault {
   EARLY_REF_AFTER_PRE,
   BAD_PARTIAL_BE,
   BAD_CHECK_COL,
+  BAD_CHECK_LANE,
 };
 
 struct BenchConfig {
@@ -201,6 +202,11 @@ public:
                  && s.cmd_type == CMD_WR && s.wr_valid && s.wr_ready
                  && s.cmd_col == CHECK_COL) {
         s.cmd_col = 0;
+        fault_done_ = true;
+      } else if (fault_ == Fault::BAD_CHECK_LANE && !fault_done_
+                 && s.cmd_type == CMD_WR && s.wr_valid && s.wr_ready
+                 && s.cmd_col == CHECK_COL) {
+        s.wr_be = (s.wr_be << 8) | (s.wr_be >> 56);
         fault_done_ = true;
       }
     }
@@ -1202,6 +1208,9 @@ Fault parse_fault(const std::string& name) {
   if (name == "bad_check_col") {
     return Fault::BAD_CHECK_COL;
   }
+  if (name == "bad_check_lane") {
+    return Fault::BAD_CHECK_LANE;
+  }
   std::fprintf(stderr, "FAILED: unknown fault '%s'\n", name.c_str());
   std::abort();
 }
@@ -1239,6 +1248,8 @@ void add_rule(uint32_t& mask, const std::string& name) {
     mask |= RULE_WR_BE;
   } else if (name == "check_col") {
     mask |= RULE_CHECK_COL;
+  } else if (name == "check_lane") {
+    mask |= RULE_CHECK_LANE;
   } else {
     std::fprintf(stderr, "FAILED: unknown checker rule '%s'\n", name.c_str());
     std::abort();
@@ -1333,6 +1344,8 @@ void run_mutation_tests(const std::string& exe) {
       {"bad-partial-be", "bad_partial_be", "wr_be,check_col",
        {"partial_write_rmw"}},
       {"bad-check-col", "bad_check_col", "check_col",
+       {"partial_write_rmw"}},
+      {"bad-check-lane", "bad_check_lane", "check_lane",
        {"partial_write_rmw"}},
   };
 

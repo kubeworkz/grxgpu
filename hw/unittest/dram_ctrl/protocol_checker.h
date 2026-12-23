@@ -20,6 +20,7 @@ enum CheckRule : uint32_t {
   RULE_REF_TRP     = 1u << 12,
   RULE_WR_BE       = 1u << 13,
   RULE_CHECK_COL   = 1u << 14,
+  RULE_CHECK_LANE  = 1u << 15,
 };
 
 struct CmdLogEntry {
@@ -67,6 +68,9 @@ private:
   int64_t last_wr_time_ = 0;
   bool last_ref_valid_ = false;
   int64_t last_ref_time_ = 0;
+
+  bool last_data_wr_valid_ = false;
+  uint8_t last_data_wr_col_ = 0;
 
   bool init_ref_seen_ = false;
   uint64_t act_count_ = 0;

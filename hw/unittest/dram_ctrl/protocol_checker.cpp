@@ -156,6 +156,22 @@ void ProtocolChecker::check_cycle(const Sample& s) {
         fail(s, "partial WR must target the check column");
       }
     }
+    if (!weakened(RULE_CHECK_LANE) && s.cmd_col == CHECK_COL) {
+      const uint64_t expected_be =
+          uint64_t(0xff) << (last_data_wr_col_ * 8);
+      if (!last_data_wr_valid_) {
+        fail(s, "check-column WR without a preceding data write");
+      }
+      if (s.wr_be != expected_be) {
+        fail(s, "check-column WR lane does not match preceding data column");
+      }
+    }
+    if (s.cmd_col < DATA_COLS) {
+      last_data_wr_valid_ = true;
+      last_data_wr_col_ = s.cmd_col;
+    } else if (s.cmd_col == CHECK_COL) {
+      last_data_wr_valid_ = false;
+    }
     if (last_rd_valid_
         && (now - static_cast<uint64_t>(last_rd_time_)) < static_cast<uint64_t>(T_RTW)
         && !weakened(RULE_TRTW)) {
