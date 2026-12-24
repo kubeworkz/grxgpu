@@ -71,8 +71,10 @@ all: $(DESTDIR)/$(PROJECT)
 MDIR ?= obj_dir
 VL_MK := V$(TOP).mk
 
-$(MDIR)/$(VL_MK): $(SRCS) $(RTL_SRCS)
+$(MDIR)/$(VL_MK): $(SRCS) $(RTL_SRCS) $(RTL_PKGS)
 	$(VERILATOR_PATH)/bin/verilator $(VL_FLAGS) $(SRCS) -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' -MMD --Mdir $(MDIR) -o ../$(DESTDIR)/$(PROJECT)
+	@# Verilator keeps the mtime of unchanged generated files; stamp the target.
+	@touch $@
 
 # Generate the Verilator model without compiling it, so the expensive
 # verilation can run as its own step and later builds reuse obj_dir.
