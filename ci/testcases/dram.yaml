@@ -216,6 +216,81 @@ tests:
   - tests/regression/copybuf
   - ci/dram_rtlsim_bw_case.py
   - ci/testcases/dram.yaml
+- id: rtl-ecc-lpddr5-x16-2ch-isolate
+  via: script
+  # Bounded 1x4 two-channel ECC isolation check. A single-bit error is injected
+  # only on channel 0; channel 0 must report the corrected fault and channel 1
+  # must stay clean with zero counters, sticky flags and syndrome.
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536
+  run: >-
+    VX_RTLSIM_DRAM_ECC_INJECT=1 VX_RTLSIM_DRAM_ECC_INJECT_CH=0
+    python3 ci/dram_rtlsim_bw_case.py
+    --std LPDDR5 --org LPDDR5_16Gb_x16 --timing LPDDR5_6400
+    --channel-width 16 --density 16384 --channels 2
+    --clock-mhz 400 --min-gbps 3.4 --min-run-gbps 1.6
+    --min-channel-share-pct 30 --ecc-channel 0 --min-ecc-corrected 1
+    --args=-n128
+  touches:
+  - VX_config.toml
+  - ci/gen_config.py
+  - sim/rtlsim
+  - hw/rtl/Vortex.sv
+  - hw/rtl/VX_gpu_pkg.sv
+  - hw/rtl/mem
+  - tests/regression/copybuf
+  - ci/dram_rtlsim_bw_case.py
+  - ci/testcases/dram.yaml
+- id: rtl-ecc-lpddr5-x16-2ch-mixed
+  via: script
+  # Bounded 1x4 two-channel mixed ECC check. Both channels inject one data-bit
+  # error at different words; each channel reports its own corrected counter,
+  # sticky flag and syndrome without merging channel status.
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536
+  run: >-
+    VX_RTLSIM_DRAM_ECC_INJECT=1 python3 ci/dram_rtlsim_bw_case.py
+    --std LPDDR5 --org LPDDR5_16Gb_x16 --timing LPDDR5_6400
+    --channel-width 16 --density 16384 --channels 2
+    --clock-mhz 400 --min-gbps 3.4 --min-run-gbps 1.6
+    --min-channel-share-pct 30 --min-ecc-corrected 2
+    --require-ecc-all-channels --args=-n128
+  touches:
+  - VX_config.toml
+  - ci/gen_config.py
+  - sim/rtlsim
+  - hw/rtl/Vortex.sv
+  - hw/rtl/VX_gpu_pkg.sv
+  - hw/rtl/mem
+  - tests/regression/copybuf
+  - ci/dram_rtlsim_bw_case.py
+  - ci/testcases/dram.yaml
 - id: rtl-bw-lpddr5-x16-4ch
   via: script
   # Bounded 1x4 four-channel LPDDR5 gate. Reports aggregate and per-channel

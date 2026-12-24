@@ -202,7 +202,7 @@ profile or RTL work starts before gate H0.
 | Gate | Work | Gate to pass before the next |
 |---|---|---|
 | H0 | Supplier and physical gate | Named advanced node/PDK, HBM3e PHY hard IP quote, silicon interposer and package path, power-delivery and signal-integrity plan, and a reviewed JEDEC or vendor timing profile and channel map |
-| H1 | Model profiles and ECC policy | HBM3e profiles added and marked approximate until a reviewed profile exists; HBM on-die/stack ECC forwarding, counters, injection and fault behavior defined and approved |
+| H1 | Model profiles and ECC policy | HBM3e profiles added and marked approximate until a reviewed profile exists; HBM on-die/stack ECC forwarding, counters, injection and fault behavior defined and approved. Policy is recorded in [DRAM ECC reporting](../designs/dram_ecc_reporting.md); HBM3e profiles and RTL remain gated |
 | H2 | Multi-stack fabric and optional shared LLC | Address decode for stack, channel, pseudo-channel, bank group, bank, row and column; per-channel tags and fair arbitration; selected stack profile runs a stream kernel with measured GB/s; shared-LLC test passes if in scope, sized from measurement; existing SRAM and LPDDR5 paths still pass; SimX/RTLSim parity holds |
 | H3 | Full-scale verification and prototype | Run the selected 5-stack or 6-stack-like profile where the part confirms its channel map; working sets larger than the selected LLC; single-bit, double-bit and refresh collision injection; U55C board HBM used as the prototype stand-in and labelled prototype |
 | H4 | Physical HBM path | Outside this proposal: HBM PHY hard IP, silicon interposer, package design, training, power delivery and signal-integrity signoff; no in-tree result closes it |
@@ -266,8 +266,11 @@ LLC.
    HBM3e profile. An approximate HBM3e profile can guide architecture work only
    after gate H0, and it is not timing signoff.
 2. **ECC policy (product-gated for HBM).** HBM3/HBM3e adds on-die ECC and
-   stack-level reliability. Decide what the controller checks, what it forwards
-   and how faults appear to software before coding the HBM ECC path.
+   stack-level reliability. The policy is decided in
+   [DRAM ECC reporting](../designs/dram_ecc_reporting.md): on-die ECC is
+   opaque and not forwarded; each channel/pseudo-channel keeps independent
+   controller SECDED counters and flags; software sees per-channel status with
+   no merged hardware status. The HBM ECC path stays gated until H0/H1.
 3. **LLC area (product-gated).** A 50 MB cache is a product-node area decision.
    It is not a configuration target for the first milestone and not a promise
    for the 28 nm T0 baseline.

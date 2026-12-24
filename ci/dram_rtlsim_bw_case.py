@@ -28,7 +28,8 @@ DRAM_BW_CH_RE = re.compile(
     r"run_cycles=(\d+) run_GBps=([0-9.]+) phy_writes=(\d+) "
     r"phy_reads=(\d+) phy_refs=(\d+) timer_refs=(\d+) "
     r"refs_in_window=(\d+) enabled=(\d+) ecc_corrected=(\d+) "
-    r"ecc_uncorrected=(\d+)$", re.M)
+    r"ecc_uncorrected=(\d+) ecc_sticky=(\d+) "
+    r"ecc_uncorr_sticky=(\d+) ecc_syndrome=0x([0-9a-fA-F]+)$", re.M)
 
 
 def fail(message):
@@ -52,6 +53,9 @@ def main():
     parser.add_argument("--min-interleaved-refs", type=int, default=0)
     parser.add_argument("--min-channel-share-pct", type=float, default=0.0)
     parser.add_argument("--min-ecc-corrected", type=int, default=0)
+    parser.add_argument("--min-ecc-uncorrected", type=int, default=0)
+    parser.add_argument("--ecc-channel", type=int, default=-1)
+    parser.add_argument("--require-ecc-all-channels", action="store_true")
     parser.add_argument("--args", default="-n64")
     parser.add_argument("--blackbox-args",
                         default="--clusters=1 --cores=4")
@@ -98,31 +102,70 @@ def main():
             "!= requested {} {} {} width {} density {} channels {}".format(
                 *(selected + requested)))
 
-    phy = DRAM_PHY_RE.search(out)
-    if not phy:
+    phy_lines = DRAM_PHY_RE.findall(out)
+    if not phy_lines:
         return fail("no DRAM_PHY line in output")
-    phy_fields = {}
-    for token in phy.group(1).split():
-        if "=" in token:
-            key, value = token.split("=", 1)
-            phy_fields[key] = value
-    required_phy = ("enabled", "phy_writes", "phy_reads", "phy_refs",
-                    "timer_refs", "refs_in_window", "ecc_corrected",
-                    "ecc_uncorrected", "ecc_sticky")
-    missing = [key for key in required_phy if key not in phy_fields]
-    if missing:
-        return fail("DRAM_PHY line misses fields: " + ", ".join(missing))
-    phy_enabled = int(phy_fields["enabled"])
-    phy_writes = int(phy_fields["phy_writes"])
-    phy_reads = int(phy_fields["phy_reads"])
-    phy_refs = int(phy_fields["phy_refs"])
-    timer_refs = int(phy_fields["timer_refs"])
-    refs_in_window = int(phy_fields["refs_in_window"])
-    ecc_corrected = int(phy_fields["ecc_corrected"])
-    ecc_uncorrected = int(phy_fields["ecc_uncorrected"])
-    ecc_sticky = int(phy_fields["ecc_sticky"])
-    if phy_enabled != 1:
-        return fail("DRAM PHY was not enabled")
+    if len(phy_lines) != args.channels:
+        return fail("expected {} DRAM_PHY lines, got {}".format(
+            args.channels, len(phy_lines)))
+    required_phy = ("channel", "enabled", "phy_writes", "phy_reads",
+                    "phy_refs", "timer_refs", "refs_in_window",
+                    "ecc_corrected", "ecc_uncorrected", "ecc_sticky",
+                    "ecc_uncorr_sticky", "ecc_syndrome")
+    phy_by_ch = {}
+    for phy_line in phy_lines:
+        phy_fields = {}
+        for token in phy_line.split():
+            if "=" in token:
+                key, value = token.split("=", 1)
+                phy_fields[key] = value
+        missing = [key for key in required_phy if key not in phy_fields]
+        if missing:
+            return fail("DRAM_PHY line misses fields: " + ", ".join(missing))
+        ch = int(phy_fields["channel"])
+        if ch < 0 or ch >= args.channels or ch in phy_by_ch:
+            return fail("invalid or duplicate DRAM_PHY channel {}".format(ch))
+        if int(phy_fields["enabled"]) != 1:
+            return fail("DRAM PHY channel {} was not enabled".format(ch))
+        record = {
+            "phy_writes": int(phy_fields["phy_writes"]),
+            "phy_reads": int(phy_fields["phy_reads"]),
+            "phy_refs": int(phy_fields["phy_refs"]),
+            "timer_refs": int(phy_fields["timer_refs"]),
+            "refs_in_window": int(phy_fields["refs_in_window"]),
+            "ecc_corrected": int(phy_fields["ecc_corrected"]),
+            "ecc_uncorrected": int(phy_fields["ecc_uncorrected"]),
+            "ecc_sticky": int(phy_fields["ecc_sticky"]),
+            "ecc_uncorr_sticky": int(phy_fields["ecc_uncorr_sticky"]),
+            "ecc_syndrome": int(phy_fields["ecc_syndrome"], 16),
+        }
+        phy_by_ch[ch] = record
+    if len(phy_by_ch) != args.channels:
+        return fail("missing DRAM_PHY channel records")
+    for ch, record in phy_by_ch.items():
+        corr = record["ecc_corrected"]
+        uncorr = record["ecc_uncorrected"]
+        sticky = record["ecc_sticky"]
+        uncorr_sticky = record["ecc_uncorr_sticky"]
+        syndrome = record["ecc_syndrome"]
+        if corr > 0 or uncorr > 0:
+            if sticky != 1 or syndrome == 0:
+                return fail("DRAM channel {} ECC fault status incomplete: "
+                            "sticky={} syndrome=0x{:02x}".format(
+                                ch, sticky, syndrome))
+        elif sticky != 0 or uncorr_sticky != 0 or syndrome != 0:
+            return fail("DRAM channel {} reported ECC fault with zero "
+                        "error count".format(ch))
+        if (uncorr > 0) != (uncorr_sticky != 0):
+            return fail("DRAM channel {} uncorrected status does not match "
+                        "uncorrected count {}".format(ch, uncorr))
+    phy_writes = sum(r["phy_writes"] for r in phy_by_ch.values())
+    phy_reads = sum(r["phy_reads"] for r in phy_by_ch.values())
+    phy_refs = sum(r["phy_refs"] for r in phy_by_ch.values())
+    timer_refs = sum(r["timer_refs"] for r in phy_by_ch.values())
+    refs_in_window = sum(r["refs_in_window"] for r in phy_by_ch.values())
+    ecc_corrected = sum(r["ecc_corrected"] for r in phy_by_ch.values())
+    ecc_uncorrected = sum(r["ecc_uncorrected"] for r in phy_by_ch.values())
     if phy_writes <= 0 or phy_reads <= 0:
         return fail("expected both writes and reads, got writes={} reads={}"
                     .format(phy_writes, phy_reads))
@@ -136,10 +179,48 @@ def main():
     if ecc_corrected < args.min_ecc_corrected:
         return fail("ECC corrections {} below minimum {}".format(
             ecc_corrected, args.min_ecc_corrected))
-    if args.min_ecc_corrected > 0 and (ecc_uncorrected != 0 or ecc_sticky != 1):
-        return fail("unexpected ECC status with single-bit injection: "
-                    "uncorrected={} sticky={}".format(ecc_uncorrected,
-                                                      ecc_sticky))
+    if ecc_uncorrected < args.min_ecc_uncorrected:
+        return fail("ECC uncorrected {} below minimum {}".format(
+            ecc_uncorrected, args.min_ecc_uncorrected))
+    if args.ecc_channel >= 0:
+        if args.ecc_channel >= args.channels:
+            return fail("invalid --ecc-channel {}".format(args.ecc_channel))
+        target = phy_by_ch[args.ecc_channel]
+        if target["ecc_corrected"] < args.min_ecc_corrected:
+            return fail("ECC corrections on channel {} {} below minimum {}"
+                        .format(args.ecc_channel, target["ecc_corrected"],
+                                args.min_ecc_corrected))
+        if target["ecc_uncorrected"] < args.min_ecc_uncorrected:
+            return fail("ECC uncorrected on channel {} {} below minimum {}"
+                        .format(args.ecc_channel,
+                                target["ecc_uncorrected"],
+                                args.min_ecc_uncorrected))
+        if args.min_ecc_corrected > 0 and args.min_ecc_uncorrected == 0:
+            if target["ecc_uncorrected"] != 0 or target["ecc_uncorr_sticky"] != 0:
+                return fail("unexpected uncorrected ECC status on channel {}"
+                            .format(args.ecc_channel))
+        if args.min_ecc_uncorrected > 0 and args.min_ecc_corrected == 0:
+            if target["ecc_corrected"] != 0:
+                return fail("unexpected corrected ECC status on channel {}"
+                            .format(args.ecc_channel))
+        for ch, record in phy_by_ch.items():
+            if ch == args.ecc_channel:
+                continue
+            if (record["ecc_corrected"] != 0
+                    or record["ecc_uncorrected"] != 0
+                    or record["ecc_sticky"] != 0
+                    or record["ecc_uncorr_sticky"] != 0
+                    or record["ecc_syndrome"] != 0):
+                return fail("ECC status leaked into clean channel {}"
+                            .format(ch))
+    elif args.min_ecc_corrected > 0 and args.min_ecc_uncorrected == 0:
+        if ecc_uncorrected != 0:
+            return fail("unexpected ECC uncorrected status with single-bit "
+                        "injection: {}".format(ecc_uncorrected))
+    if args.require_ecc_all_channels:
+        for ch, record in phy_by_ch.items():
+            if record["ecc_corrected"] == 0 and record["ecc_uncorrected"] == 0:
+                return fail("DRAM channel {} saw no ECC error".format(ch))
 
     bw = DRAM_BW_RE.search(out)
     if not bw:
@@ -220,7 +301,8 @@ def main():
             (ch, ch_bytes, ch_data, ch_check, ch_cycles, ch_gbps,
              ch_run_cycles, ch_run_gbps, ch_writes, ch_reads, ch_refs,
              ch_timer_refs, ch_refs_window, ch_enabled, ch_ecc_corr,
-             ch_ecc_uncorr) = rec
+             ch_ecc_uncorr, ch_ecc_sticky, ch_ecc_uncorr_sticky,
+             ch_ecc_syndrome) = rec
             ch = int(ch)
             ch_bytes = int(ch_bytes)
             ch_data = int(ch_data)
@@ -233,6 +315,11 @@ def main():
             ch_timer_refs = int(ch_timer_refs)
             ch_refs_window = int(ch_refs_window)
             ch_enabled = int(ch_enabled)
+            ch_ecc_corr = int(ch_ecc_corr)
+            ch_ecc_uncorr = int(ch_ecc_uncorr)
+            ch_ecc_sticky = int(ch_ecc_sticky)
+            ch_ecc_uncorr_sticky = int(ch_ecc_uncorr_sticky)
+            ch_ecc_syndrome = int(ch_ecc_syndrome, 16)
             if ch >= args.channels or ch in seen:
                 return fail("invalid or duplicate DRAM_BW_CH channel {}".format(ch))
             seen.add(ch)
@@ -254,6 +341,14 @@ def main():
                 return fail("DRAM channel {} writes+reads {} != blocks {}"
                             .format(ch, ch_writes + ch_reads,
                                     ch_data + ch_check))
+            phy_ch = phy_by_ch[ch]
+            if (ch_ecc_corr != phy_ch["ecc_corrected"]
+                    or ch_ecc_uncorr != phy_ch["ecc_uncorrected"]
+                    or ch_ecc_sticky != phy_ch["ecc_sticky"]
+                    or ch_ecc_uncorr_sticky != phy_ch["ecc_uncorr_sticky"]
+                    or ch_ecc_syndrome != phy_ch["ecc_syndrome"]):
+                return fail("DRAM channel {} ECC status differs between "
+                            "DRAM_PHY and DRAM_BW_CH".format(ch))
             if ch_cycles <= 0 or ch_cycles > run_cycles or ch_cycles > cycles:
                 return fail("DRAM channel {} active cycles {} outside run {}"
                             .format(ch, ch_cycles, run_cycles))

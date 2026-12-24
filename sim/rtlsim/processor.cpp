@@ -217,8 +217,8 @@ public:
 
   DramPhyModel() {
     // Test-only fault injection: flip N data bits on the first data-column
-    // read. "single" (or 1) exercises ECC correction; "double" (or 2)
-    // exercises ECC uncorrectable detection.
+    // read of each selected channel. "single" (or 1) exercises ECC correction;
+    // "double" (or 2) exercises ECC uncorrectable detection.
     if (const char* inject = std::getenv("VX_RTLSIM_DRAM_ECC_INJECT")) {
       if (std::strcmp(inject, "single") == 0) {
         ecc_inject_bits_ = 1;
@@ -227,8 +227,42 @@ public:
       } else {
         const int n = std::atoi(inject);
         if (n > 0) {
-          ecc_inject_bits_ = n;
+          ecc_inject_bits_ = (n > 64) ? 64 : n;
         }
+      }
+    }
+    // Optional channel filter: a comma-separated list of channel indexes, or
+    // "all". Default is all channels, matching the single-channel behavior.
+    if (const char* channels = std::getenv("VX_RTLSIM_DRAM_ECC_INJECT_CH")) {
+      if (std::strcmp(channels, "all") != 0 && std::strcmp(channels, "*") != 0) {
+        ecc_inject_all_channels_ = false;
+        const char* p = channels;
+        while (*p != '\0') {
+          while (*p == ',' || *p == ' ') {
+            ++p;
+          }
+          if (*p == '\0') {
+            break;
+          }
+          char* end = nullptr;
+          const long value = std::strtol(p, &end, 10);
+          if (end != p && value >= 0) {
+            ecc_inject_channels_.push_back(static_cast<int>(value));
+          }
+          p = (end != p) ? end : p + 1;
+        }
+      }
+    }
+    if (const char* word = std::getenv("VX_RTLSIM_DRAM_ECC_INJECT_WORD")) {
+      const int n = std::atoi(word);
+      if (n >= 0 && n < 8) {
+        ecc_inject_word_override_ = n;
+      }
+    }
+    if (const char* lane = std::getenv("VX_RTLSIM_DRAM_ECC_INJECT_LANE")) {
+      const int n = std::atoi(lane);
+      if (n >= 0 && n < 64) {
+        ecc_inject_lane_ = n;
       }
     }
   }
@@ -348,9 +382,18 @@ public:
       } else {
         read_ram(addr, read_block_);
       }
-      if (ecc_inject_bits_ > 0 && s.cmd_col < DATA_COLS) {
-        for (int bit = 0; bit < ecc_inject_bits_ && bit < 16; ++bit) {
-          read_block_[bit >> 3] ^= static_cast<uint8_t>(1u << (bit & 7));
+      if (ecc_inject_bits_ > 0 && s.cmd_col < DATA_COLS && should_inject()) {
+        // Default to a channel-dependent word so a multi-channel mixed case
+        // injects errors at different 64-bit words and therefore syndromes.
+        const int word = (ecc_inject_word_override_ >= 0)
+            ? ecc_inject_word_override_ : (channel_ & 7);
+        for (int bit = 0; bit < ecc_inject_bits_; ++bit) {
+          const int lane = ecc_inject_lane_ + bit;
+          if (lane >= 64) {
+            break;
+          }
+          const int byte_index = word * 8 + (lane >> 3);
+          read_block_[byte_index] ^= static_cast<uint8_t>(1u << (lane & 7));
         }
         ecc_inject_bits_ = 0;
       }
@@ -434,6 +477,18 @@ private:
     }
   }
 
+  bool should_inject() const {
+    if (ecc_inject_all_channels_) {
+      return true;
+    }
+    for (int c : ecc_inject_channels_) {
+      if (c == channel_) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   RAM* ram_ = nullptr;
   int channel_ = 0;
   int channel_bits_ = 0;
@@ -454,6 +509,10 @@ private:
   uint64_t first_access_cycle_ = 0;
   uint64_t last_access_cycle_ = 0;
   int ecc_inject_bits_ = 0;
+  bool ecc_inject_all_channels_ = true;
+  std::vector<int> ecc_inject_channels_;
+  int ecc_inject_word_override_ = -1;
+  int ecc_inject_lane_ = 0;
 };
 
 #endif
@@ -630,19 +689,29 @@ public:
     uint64_t bw_bytes = 0;
     uint64_t bw_data_blocks = 0;
     uint64_t bw_check_blocks = 0;
-    uint32_t ecc_corrected_total = 0;
-    uint32_t ecc_uncorrected_total = 0;
-    uint32_t ecc_sticky_total = 0;
-    uint32_t ecc_uncorr_total = 0;
-    uint32_t ecc_syndrome_total = 0;
+    uint64_t phy_writes_ch[VX_DRAM_CHANNELS] = {};
+    uint64_t phy_reads_ch[VX_DRAM_CHANNELS] = {};
+    uint64_t phy_refs_ch[VX_DRAM_CHANNELS] = {};
+    uint64_t timer_refs_ch[VX_DRAM_CHANNELS] = {};
+    uint64_t refs_in_window_ch[VX_DRAM_CHANNELS] = {};
+    uint32_t ecc_corrected_ch[VX_DRAM_CHANNELS] = {};
+    uint32_t ecc_uncorrected_ch[VX_DRAM_CHANNELS] = {};
+    uint32_t ecc_sticky_ch[VX_DRAM_CHANNELS] = {};
+    uint32_t ecc_uncorr_ch[VX_DRAM_CHANNELS] = {};
+    uint32_t ecc_syndrome_ch[VX_DRAM_CHANNELS] = {};
     uint64_t first_access = 0;
     uint64_t last_access = 0;
     bool has_access = false;
     for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
-      phy_writes_total += static_cast<uint64_t>(phy_[c].write_commands());
-      phy_reads_total += static_cast<uint64_t>(phy_[c].read_commands());
-      phy_refs_total += static_cast<uint64_t>(phy_[c].ref_commands());
-      refs_in_window_total += static_cast<uint64_t>(phy_[c].refs_in_active_window());
+      phy_writes_ch[c] = static_cast<uint64_t>(phy_[c].write_commands());
+      phy_reads_ch[c] = static_cast<uint64_t>(phy_[c].read_commands());
+      phy_refs_ch[c] = static_cast<uint64_t>(phy_[c].ref_commands());
+      timer_refs_ch[c] = dram_channel_timer_refs_[c];
+      refs_in_window_ch[c] = static_cast<uint64_t>(phy_[c].refs_in_active_window());
+      phy_writes_total += phy_writes_ch[c];
+      phy_reads_total += phy_reads_ch[c];
+      phy_refs_total += phy_refs_ch[c];
+      refs_in_window_total += refs_in_window_ch[c];
       bw_bytes += phy_[c].access_bytes();
       bw_data_blocks += static_cast<uint64_t>(phy_[c].data_blocks());
       bw_check_blocks += static_cast<uint64_t>(phy_[c].check_blocks());
@@ -655,26 +724,30 @@ public:
         }
         has_access = true;
       }
-      ecc_corrected_total += dram_port_get_u32(device_->dram_ecc_corrected_count, c);
-      ecc_uncorrected_total += dram_port_get_u32(device_->dram_ecc_uncorrected_count, c);
-      ecc_sticky_total |= (static_cast<unsigned>(device_->dram_ecc_fault_sticky >> c) & 1u);
-      ecc_uncorr_total |= (static_cast<unsigned>(device_->dram_ecc_fault_uncorrected >> c) & 1u);
-      ecc_syndrome_total |= static_cast<unsigned>((device_->dram_ecc_last_syndrome >> (c * 8)) & 0xffu);
+      ecc_corrected_ch[c] = dram_port_get_u32(device_->dram_ecc_corrected_count, c);
+      ecc_uncorrected_ch[c] = dram_port_get_u32(device_->dram_ecc_uncorrected_count, c);
+      ecc_sticky_ch[c] = static_cast<uint32_t>((device_->dram_ecc_fault_sticky >> c) & 1u);
+      ecc_uncorr_ch[c] = static_cast<uint32_t>((device_->dram_ecc_fault_uncorrected >> c) & 1u);
+      ecc_syndrome_ch[c] = static_cast<uint32_t>((device_->dram_ecc_last_syndrome >> (c * 8)) & 0xffu);
     }
-    std::cout << "DRAM_PHY: enabled=" << (dram_saw_enabled_ ? 1 : 0)
-              << " cycles=" << dram_cycles_
-              << " phy_writes=" << phy_writes_total
-              << " phy_reads=" << phy_reads_total
-              << " phy_refs=" << phy_refs_total
-              << " timer_refs=" << dram_timer_refs_
-              << " refs_in_window=" << refs_in_window_total
-              << " ecc_corrected=" << ecc_corrected_total
-              << " ecc_uncorrected=" << ecc_uncorrected_total
-              << " ecc_sticky=" << ecc_sticky_total
-              << " ecc_uncorr_sticky=" << ecc_uncorr_total
-              << " ecc_syndrome=0x" << std::hex << std::setw(2) << std::setfill('0')
-              << ecc_syndrome_total
-              << std::dec << std::setfill(' ') << std::endl;
+    // Report each channel on its own line; never merge or OR ECC status.
+    for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
+      std::cout << "DRAM_PHY: channel=" << c
+                << " enabled=" << (dram_channel_saw_enabled_[c] ? 1 : 0)
+                << " cycles=" << dram_cycles_
+                << " phy_writes=" << phy_writes_ch[c]
+                << " phy_reads=" << phy_reads_ch[c]
+                << " phy_refs=" << phy_refs_ch[c]
+                << " timer_refs=" << timer_refs_ch[c]
+                << " refs_in_window=" << refs_in_window_ch[c]
+                << " ecc_corrected=" << ecc_corrected_ch[c]
+                << " ecc_uncorrected=" << ecc_uncorrected_ch[c]
+                << " ecc_sticky=" << ecc_sticky_ch[c]
+                << " ecc_uncorr_sticky=" << ecc_uncorr_ch[c]
+                << " ecc_syndrome=0x" << std::hex << std::setw(2) << std::setfill('0')
+                << ecc_syndrome_ch[c]
+                << std::dec << std::setfill(' ') << std::endl;
+    }
     const uint64_t bw_cycles = has_access ? (last_access - first_access + 1) : 0;
     const double bw_bpc = bw_cycles
         ? static_cast<double>(bw_bytes) / static_cast<double>(bw_cycles) : 0.0;
@@ -703,10 +776,6 @@ public:
       const double ch_run_gbps = dram_cycles_
           ? (static_cast<double>(ch_bytes) / static_cast<double>(dram_cycles_)
              * VX_CFG_PLATFORM_CLOCK_RATE / 1000.0) : 0.0;
-      const uint32_t ch_ecc_corrected =
-          dram_port_get_u32(device_->dram_ecc_corrected_count, c);
-      const uint32_t ch_ecc_uncorrected =
-          dram_port_get_u32(device_->dram_ecc_uncorrected_count, c);
       std::cout << "DRAM_BW_CH: channel=" << c
                 << " bytes=" << ch_bytes
                 << " data_blocks=" << phy_[c].data_blocks()
@@ -718,11 +787,16 @@ public:
                 << " phy_writes=" << phy_[c].write_commands()
                 << " phy_reads=" << phy_[c].read_commands()
                 << " phy_refs=" << phy_[c].ref_commands()
-                << " timer_refs=" << dram_channel_timer_refs_[c]
+                << " timer_refs=" << timer_refs_ch[c]
                 << " refs_in_window=" << phy_[c].refs_in_active_window()
-                << " enabled=" << (((device_->dram_enabled >> c) & 1u) ? 1 : 0)
-                << " ecc_corrected=" << ch_ecc_corrected
-                << " ecc_uncorrected=" << ch_ecc_uncorrected
+                << " enabled=" << (dram_channel_saw_enabled_[c] ? 1 : 0)
+                << " ecc_corrected=" << ecc_corrected_ch[c]
+                << " ecc_uncorrected=" << ecc_uncorrected_ch[c]
+                << " ecc_sticky=" << ecc_sticky_ch[c]
+                << " ecc_uncorr_sticky=" << ecc_uncorr_ch[c]
+                << " ecc_syndrome=0x" << std::hex << std::setw(2) << std::setfill('0')
+                << ecc_syndrome_ch[c]
+                << std::dec << std::setfill(' ')
                 << std::defaultfloat << std::endl;
     }
   #endif
@@ -966,6 +1040,7 @@ private:
     for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
       phy_[c].reset();
       dram_channel_timer_refs_[c] = 0;
+      dram_channel_saw_enabled_[c] = false;
     }
     dram_saw_enabled_ = false;
     dram_timer_refs_ = 0;
@@ -1026,6 +1101,7 @@ private:
     for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
       if (samples[c].enabled) {
         dram_saw_enabled_ = true;
+        dram_channel_saw_enabled_[c] = true;
       }
       if (samples[c].cmd_valid && phy_[c].cmd_ready()) {
         any_cmd = true;
@@ -1086,6 +1162,7 @@ private:
   #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
   std::array<DramPhyModel, VX_DRAM_CHANNELS> phy_;
   std::array<uint64_t, VX_DRAM_CHANNELS> dram_channel_timer_refs_{};
+  std::array<bool, VX_DRAM_CHANNELS> dram_channel_saw_enabled_{};
   bool dram_saw_enabled_ = false;
   uint64_t dram_timer_refs_ = 0;
   int dram_idle_cycles_ = 0;

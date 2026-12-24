@@ -75,6 +75,10 @@ tests:
     via: script
     run: "make -C hw/unittest run-dram-attach"
     touches: [VX_config.toml, ci/gen_config.py, hw/rtl/VX_gpu_pkg.sv, hw/rtl/mem/VX_dram_attach.sv, hw/rtl/mem/VX_dram_ctrl.sv, hw/rtl/mem/VX_dram_refresh_timer.sv, hw/rtl/mem/VX_dram_phy_wrapper.sv, hw/rtl/libs/VX_ecc_secded.sv, hw/rtl/libs, hw/unittest/Makefile, hw/unittest/common.mk, hw/unittest/dram_attach]
+  - id: hw-dram-attach-2ch
+    via: script
+    run: "make -C hw/unittest run-dram-attach-2ch"
+    touches: [VX_config.toml, ci/gen_config.py, hw/rtl/VX_gpu_pkg.sv, hw/rtl/mem/VX_dram_attach.sv, hw/rtl/mem/VX_dram_ctrl.sv, hw/rtl/mem/VX_dram_refresh_timer.sv, hw/rtl/mem/VX_dram_phy_wrapper.sv, hw/rtl/libs/VX_ecc_secded.sv, hw/rtl/libs, hw/unittest/Makefile, hw/unittest/common.mk, hw/unittest/dram_attach_2ch]
   - id: hw-dram-top
     via: script
     run: "make -C hw/unittest run-dram-top"
