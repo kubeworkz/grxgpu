@@ -372,6 +372,7 @@ tests:
   # 16 row) over a 512 MiB window at VX_MEM_USER_BASE_ADDR. The app reserves
   # blocks covering column, bank, row and the last block of that window on both
   # SimX and RTLSim, so the DRAM translation is verified from end to end.
+  # Measured: 824 instructions, SimX 7515 vs RTLSim 7350 cycles (2.24%).
   app: dram_map
   shape: {clusters: 1, cores: 4}
   # Exact instruction counts and cycle parity (default 5% tolerance) must match.
@@ -405,6 +406,7 @@ tests:
   via: blackbox
   # Sixteen blocks in widely separated rows with conflicting banks exercise
   # row switches and bank timing beyond the dense-map placement.
+  # Measured: 1464 instructions, SimX 14420 vs RTLSim 14253 cycles (1.17%).
   app: dram_map
   args: --mode=sparse
   shape: {clusters: 1, cores: 4}
@@ -438,6 +440,7 @@ tests:
   via: blackbox
   # Each block writes only its first 16 B, exercising the controller's
   # partial-write read-modify-write sequence and ECC check-column merge.
+  # Measured: 302 instructions, SimX 2436 vs RTLSim 2409 cycles (1.12%).
   app: dram_map
   args: --mode=partial
   shape: {clusters: 1, cores: 4}
