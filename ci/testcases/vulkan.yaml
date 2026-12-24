@@ -48,6 +48,14 @@ tests:
 - {id: gfx-multidraw, via: make-run, drivers: [simx, rtlsim], dir: tests/vulkan/multidraw, target: "run-{driver}",
    touches: [hw/rtl/raster/, hw/rtl/om/, sim/simx/raster/, sim/simx/om/]}
 
+# Translucent wide line: the cap/body overlap band must blend once on both the
+# hardware-raster path and the software-raster path (NO_RASTER disables the
+# raster extension and runs the raster stage in SIMT software).
+- {id: gfx-line-blend-hw, via: make-run, drivers: [simx, rtlsim], dir: tests/vulkan/line_blend, target: "run-{driver}",
+   touches: [hw/rtl/raster/, hw/rtl/om/, sim/simx/raster/, sim/simx/om/, tests/vulkan/line_blend]}
+- {id: gfx-line-blend-sw, via: make-run, drivers: [simx, rtlsim], dir: tests/vulkan/line_blend, target: "run-{driver}", vars: {NO_RASTER: 1},
+   touches: [sim/simx/raster/, tests/vulkan/line_blend]}
+
 # Hybrid gfx + RT — a rasterized fragment shader issuing inline ray queries
 # (RASTER/OM raster pipeline + RTU traversal in the same frame).
 - {id: gfx-rt-rtquery-id, via: make-run, drivers: [simx], dir: tests/vulkan/rtquery_id, target: "run-{driver}",
