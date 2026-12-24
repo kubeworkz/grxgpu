@@ -1896,8 +1896,10 @@ public:
   void reset() {
     if (config_.bypass)
       return;
-    // calculate cache initialization cycles
-    init_cycles_ = params_.sets_per_bank;
+    // Cache initialization completes during hardware reset (VX_cache_flush
+    // STATE_INIT). RTL does not repeat it on each kernel launch, and host-side
+    // reset setup ticks are outside MCYCLE, so do not charge it per launch.
+    init_cycles_ = 0;
     flush_walk_active_ = false;
     flush_locked_ = false;
     flush_arm_delay_ = 0;

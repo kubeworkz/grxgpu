@@ -255,10 +255,11 @@ tests:
   check: model_parity
   via: blackbox
   # Two-channel LPDDR5 copybuf run: exact retired instructions and cycles
-  # within the default 5% tolerance on both drivers. The copy is large enough
-  # that DRAM timing dominates the fixed startup offset.
+  # within the default 5% tolerance on both drivers. SimX models the RTL
+  # DRAM training/init that completes during host DCR setup before launch, so
+  # the n128 gap is 3 cycles (0.27%, 1135 vs 1132) and within tolerance.
   app: copybuf
-  args: -n512
+  args: -n128
   shape: {clusters: 1, cores: 4}
   configs: >-
     -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
@@ -286,14 +287,57 @@ tests:
   - hw/rtl/mem
   - tests/regression/copybuf
   - ci/testcases/dram.yaml
+- id: model-parity-multikernel-2ch
+  check: model_parity
+  via: blackbox
+  # Three back-to-back kernel launches from one module on the two-channel
+  # LPDDR5 config. Both legs are pinned exactly so a change to the multi-launch
+  # memory drain, which would let SimX end a kernel with requests still queued,
+  # moves the SimX cycle count and fails here. Measured gap is 4.55%
+  # (40148 vs 42062), within the 5% default.
+  app: multikernel
+  args: -n256
+  shape: {clusters: 1, cores: 4}
+  instrs: 21184
+  cycles: 40148
+  rtl_cycles: 42062
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536
+  touches:
+  - VX_config.toml
+  - ci/gen_config.py
+  - sim/common
+  - sim/simx/processor.cpp
+  - sim/simx/mem
+  - sim/rtlsim
+  - hw/rtl/Vortex.sv
+  - hw/rtl/VX_gpu_pkg.sv
+  - hw/rtl/mem
+  - tests/regression/multikernel
+  - ci/testcases/dram.yaml
 - id: model-parity-copy-4ch
   check: model_parity
   via: blackbox
   # Four-channel LPDDR5 copybuf run: exact retired instructions and cycles
-  # within the default 5% tolerance on both drivers. The copy is large enough
-  # that DRAM timing dominates the fixed startup offset.
+  # within the default 5% tolerance on both drivers. SimX models the RTL
+  # DRAM training/init that completes during host DCR setup before launch, so
+  # the n128 gap is 22 cycles (2.5%, 921 vs 899) and within tolerance. The
+  # remaining difference is memory request ordering, not DRAM startup.
   app: copybuf
-  args: -n512
+  args: -n128
   shape: {clusters: 1, cores: 4}
   configs: >-
     -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4

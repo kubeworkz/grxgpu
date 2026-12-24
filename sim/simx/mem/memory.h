@@ -61,6 +61,9 @@ public:
 
 	const PerfStats& perf_stats() const;
 
+	// True while any request is still queued in the memory crossbar/DRAM controller.
+	bool busy() const;
+
 protected:
 	void on_reset();
 	void on_tick();

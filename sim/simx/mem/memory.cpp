@@ -39,6 +39,7 @@ private:
 
 	Memory*   simobject_;
 	Config    config_;
+	int       pending_ctrl_reqs_ = 0;
 	std::vector<std::pair<uint32_t, MemRsp>> pending_amo_rsps_;
 	MemCrossBar::Ptr mem_xbar_;
 	DramSim   dram_sim_;
@@ -52,6 +53,7 @@ private:
 		MemReq request;
 		uint32_t bank_id;
 		std::shared_ptr<mem_block_t> rsp_data;  // captured at request time for reads
+		bool is_ctrl = false;  // issued to dram_ctrl_, not dram_sim_
 	};
 
 public:
@@ -91,14 +93,33 @@ public:
 		return perf_stats_;
 	}
 
+	bool busy() const {
+		if (pending_ctrl_reqs_ != 0) {
+			return true;
+		}
+		for (uint32_t i = 0; i < config_.num_banks; ++i) {
+			if (!mem_xbar_->ReqOut.at(i).empty()) {
+				return true;
+			}
+		}
+		return !pending_amo_rsps_.empty();
+	}
+
 	void reset() {
 		dram_sim_.reset();
-		dram_ctrl_.reset();
+		// The DRAM controller is reset only with the device, not on every
+		// kernel launch. In RTL it trains and finishes init while host DCR
+		// writes configure the launch, and its row/refresh state persists
+		// across launches. Resetting it here would replay training and the
+		// full T_RFC wait at the start of every kernel.
 	}
 
 	static bool on_dram_complete(void* arg) {
 		auto rsp_args = reinterpret_cast<const DramCallbackArgs*>(arg);
 		if (rsp_args->request.is_write()) {
+			if (rsp_args->is_ctrl) {
+				--rsp_args->memsim->pending_ctrl_reqs_;
+			}
 			delete rsp_args;
 			return true;
 		}
@@ -106,6 +127,9 @@ public:
 		mem_rsp.data = rsp_args->rsp_data;
 		if (rsp_args->memsim->mem_xbar_->RspIn.at(rsp_args->bank_id).try_send(mem_rsp)) {
 			DT(3, rsp_args->memsim->simobject_->name() << " mem-rsp" << rsp_args->bank_id << ": " << mem_rsp);
+			if (rsp_args->is_ctrl) {
+				--rsp_args->memsim->pending_ctrl_reqs_;
+			}
 			delete rsp_args;
 			return true;
 		}
@@ -172,6 +196,7 @@ public:
 				auto& mem_req = mem_xbar_->ReqOut.at(ch).peek();
 				if (this->is_ctrl_request(mem_req) && dram_ctrl_.can_accept(mem_req.addr)) {
 					auto req_args = this->prepare_dram_args(mem_req, ch);
+					req_args->is_ctrl = true;
 					ctrl_req_storage[ch].addr = DramCtrlModel::local_addr(mem_req.addr);
 					ctrl_req_storage[ch].is_write = mem_req.is_write();
 					ctrl_req_storage[ch].partial = (mem_req.byteen != ~uint64_t(0));
@@ -179,6 +204,7 @@ public:
 					ctrl_req_storage[ch].arg = req_args;
 					ctrl_reqs[ch] = &ctrl_req_storage[ch];
 					mem_xbar_->ReqOut.at(ch).pop();
+					++pending_ctrl_reqs_;
 				}
 			}
 			dram_ctrl_.tick(ctrl_reqs);
@@ -308,4 +334,8 @@ void Memory::set_pre_send_hook(PreSendHook hook) {
 
 const Memory::PerfStats &Memory::perf_stats() const {
 	return impl_->perf_stats();
+}
+
+bool Memory::busy() const {
+	return impl_->busy();
 }

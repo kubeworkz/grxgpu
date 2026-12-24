@@ -247,7 +247,7 @@ int ProcessorImpl::run() {
     // undelivered packet. Cache pipelines wrap a SimChannel inside TFifo,
     // so cache-pipe state (and any in-flight cache→memory writethrough)
     // shows up in the same counter — no per-module busy reporting needed.
-    done = !any_running && (SimChannelBase::inflight_count() == 0);
+    done = !any_running && (SimChannelBase::inflight_count() == 0) && !memsim_->busy();
     perf_mem_latency_ += perf_mem_pending_reads_;
   } while (!done);
 
@@ -325,13 +325,18 @@ int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {
   bool is_kmu_dcr = (addr >= VX_DCR_KMU_STATE_BEGIN && addr < VX_DCR_KMU_STATE_END);
   if (is_kmu_dcr) {
     kmu_->dcr_write(addr, value);
-    return 0;
+  } else {
+    for (auto& cluster : clusters_) {
+      int ret = cluster->dcr_write(addr, value);
+      if (ret != 0)
+        return ret;
+    }
   }
-  for (auto& cluster : clusters_) {
-    int ret = cluster->dcr_write(addr, value);
-    if (ret != 0)
-      return ret;
-  }
+  // Match the RTL shim DCR transaction: two device clocks per write. This
+  // lets background device state (notably DRAM training/init) advance while
+  // the runtime programs a launch, before the kernel starts.
+  SimPlatform::instance().tick();
+  SimPlatform::instance().tick();
   return 0;
 }
 
@@ -361,7 +366,7 @@ bool ProcessorImpl::any_running() const {
   for (auto& cluster : clusters_) {
     if (cluster->running()) return true;
   }
-  return (SimChannelBase::inflight_count() != 0);
+  return (SimChannelBase::inflight_count() != 0) || memsim_->busy();
 }
 
 ProcessorImpl::PerfStats ProcessorImpl::perf_stats() const {
