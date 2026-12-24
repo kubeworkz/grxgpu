@@ -20,6 +20,7 @@
 #include <iostream>
 #include <stdlib.h>
 #include <dram_sim.h>
+#include "dram_ctrl_model.h"
 
 #include "mem_block_pool.h"
 #include "constants.h"
@@ -41,6 +42,8 @@ private:
 	std::vector<std::pair<uint32_t, MemRsp>> pending_amo_rsps_;
 	MemCrossBar::Ptr mem_xbar_;
 	DramSim   dram_sim_;
+	DramCtrlModel dram_ctrl_;
+	bool      dram_ctrl_enabled_;
 	RAM*      ram_;
 	Memory::PreSendHook pre_send_hook_;
 	mutable PerfStats perf_stats_;
@@ -56,6 +59,7 @@ public:
 		: simobject_(simobject)
 		, config_(config)
 		, dram_sim_(config.num_banks, config.block_size, config.clock_ratio)
+		, dram_ctrl_enabled_(VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED != 0 && config.num_banks == 1)
 		, ram_(nullptr)
 	{
 		char sname[100];
@@ -80,9 +84,93 @@ public:
 
 	void reset() {
 		dram_sim_.reset();
+		dram_ctrl_.reset();
+	}
+
+	static bool on_dram_complete(void* arg) {
+		auto rsp_args = reinterpret_cast<const DramCallbackArgs*>(arg);
+		if (rsp_args->request.is_write()) {
+			delete rsp_args;
+			return true;
+		}
+		MemRsp mem_rsp{rsp_args->request.tag, rsp_args->request.hart_id, rsp_args->request.uuid};
+		mem_rsp.data = rsp_args->rsp_data;
+		if (rsp_args->memsim->mem_xbar_->RspIn.at(rsp_args->bank_id).try_send(mem_rsp)) {
+			DT(3, rsp_args->memsim->simobject_->name() << " mem-rsp" << rsp_args->bank_id << ": " << mem_rsp);
+			delete rsp_args;
+			return true;
+		}
+		return false;
+	}
+
+	bool is_ctrl_request(const MemReq& mem_req) const {
+		if (!dram_ctrl_enabled_ || !DramCtrlModel::contains(mem_req.addr)) {
+			return false;
+		}
+#if VX_CFG_EXT_A_ENABLED
+		if (memop_is_amo_rmw(mem_req.op)) {
+			return false;
+		}
+#endif
+		return true;
+	}
+
+	DramCallbackArgs* prepare_dram_args(const MemReq& mem_req, uint32_t bank_id) {
+		std::shared_ptr<mem_block_t> rsp_data;
+		if (ram_) {
+			uint64_t line_addr = mem_req.addr & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
+			// Cache fills/writebacks are simulator-internal traffic and
+			// don't carry the kernel's intent (e.g. a write-back cache
+			// reads a write-only buffer to fill the line on write-miss,
+			// since memory buses lack per-region read/write permissions).
+			// Suppress ACL for the duration; ACL still guards upload/download.
+			ram_->enable_acl(false);
+			if (mem_req.is_write()) {
+				// Apply byte-enabled write to RAM at request arrival.
+				// IO_COUT-range bytes are tapped to the print buffer and
+				// not stored in RAM.
+				if (mem_req.data) {
+					for (uint32_t b = 0; b < VX_CFG_MEM_BLOCK_SIZE; ++b) {
+						if (mem_req.byteen & (1ull << b)) {
+							uint8_t value = (*mem_req.data)[b];
+							ram_->write(&value, line_addr + b, 1);
+						}
+					}
+				}
+			} else {
+				// Capture the line at request time; response carries it back.
+				rsp_data = make_mem_block();
+				ram_->read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
+			}
+			ram_->enable_acl(true);
+		}
+
+		if (pre_send_hook_) {
+			pre_send_hook_(mem_req);
+		}
+
+		return new DramCallbackArgs{this, mem_req, bank_id, rsp_data};
 	}
 
 	void tick() {
+		DramCtrlModel::Request ctrl_req_storage{};
+		const DramCtrlModel::Request* ctrl_req = nullptr;
+		if (dram_ctrl_enabled_) {
+			if (!mem_xbar_->ReqOut.at(0).empty()) {
+				auto& mem_req = mem_xbar_->ReqOut.at(0).peek();
+				if (this->is_ctrl_request(mem_req) && dram_ctrl_.can_accept(mem_req.addr)) {
+					auto req_args = this->prepare_dram_args(mem_req, 0);
+					ctrl_req_storage.addr = mem_req.addr;
+					ctrl_req_storage.is_write = mem_req.is_write();
+					ctrl_req_storage.partial = (mem_req.byteen != ~uint64_t(0));
+					ctrl_req_storage.cb = &Memory::Impl::on_dram_complete;
+					ctrl_req_storage.arg = req_args;
+					ctrl_req = &ctrl_req_storage;
+					mem_xbar_->ReqOut.at(0).pop();
+				}
+			}
+			dram_ctrl_.tick(ctrl_req);
+		}
 		dram_sim_.tick();
 		// retry AMO responses that hit a full response channel earlier
 		for (auto it = pending_amo_rsps_.begin(); it != pending_amo_rsps_.end(); ) {
@@ -113,60 +201,14 @@ public:
 				continue;
 			}
 #endif
-			std::shared_ptr<mem_block_t> rsp_data;
-			if (ram_) {
-				uint64_t line_addr = mem_req.addr & ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
-				// Cache fills/writebacks are simulator-internal traffic and
-				// don't carry the kernel's intent (e.g. a write-back cache
-				// reads a write-only buffer to fill the line on write-miss,
-				// since memory buses lack per-region read/write permissions).
-				// Suppress ACL for the duration; ACL still guards upload/download.
-				ram_->enable_acl(false);
-				if (mem_req.is_write()) {
-					// Apply byte-enabled write to RAM at request arrival.
-					// IO_COUT-range bytes are tapped to the print buffer and
-					// not stored in RAM.
-					if (mem_req.data) {
-						for (uint32_t b = 0; b < VX_CFG_MEM_BLOCK_SIZE; ++b) {
-							if (mem_req.byteen & (1ull << b)) {
-								uint8_t value = (*mem_req.data)[b];
-								ram_->write(&value, line_addr + b, 1);
-							}
-						}
-					}
-				} else {
-					// Capture the line at request time; response carries it back.
-					rsp_data = make_mem_block();
-					ram_->read(rsp_data->data(), line_addr, VX_CFG_MEM_BLOCK_SIZE);
-				}
-				ram_->enable_acl(true);
+			if (this->is_ctrl_request(mem_req)) {
+				continue;
 			}
-
-			if (pre_send_hook_) {
-				pre_send_hook_(mem_req);
-			}
-
-			// enqueue the request to the memory system
-			auto req_args = new DramCallbackArgs{this, mem_req, i, rsp_data};
+			auto req_args = this->prepare_dram_args(mem_req, i);
 			dram_sim_.send_request(
 				mem_req.addr,
 				mem_req.is_write(),
-				[](void* arg)->bool {
-					auto rsp_args = reinterpret_cast<const DramCallbackArgs*>(arg);
-					if (rsp_args->request.is_write()) {
-						delete rsp_args;
-						return true;
-					} else {
-								MemRsp mem_rsp{rsp_args->request.tag, rsp_args->request.hart_id, rsp_args->request.uuid};
-						mem_rsp.data = rsp_args->rsp_data;
-						if (rsp_args->memsim->mem_xbar_->RspIn.at(rsp_args->bank_id).try_send(mem_rsp)) {
-							DT(3, rsp_args->memsim->simobject_->name() << " mem-rsp" << rsp_args->bank_id << ": " << mem_rsp);
-							delete rsp_args;
-							return true;
-						}
-					}
-					return false; // stall
-				},
+				&Memory::Impl::on_dram_complete,
 				req_args
 			);
 

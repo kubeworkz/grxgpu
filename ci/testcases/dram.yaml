@@ -134,10 +134,73 @@ tests:
   # SimX and RTLSim, so the DRAM translation is verified from end to end.
   app: dram_map
   shape: {clusters: 1, cores: 4}
-  # Exact instruction counts must match. Cycles are still tracked as a known
-  # issue: SimX's DramSim does not yet model the RTL DRAM controller's
-  # scheduling, refresh or inline-ECC check traffic (measured 1982 vs 7333).
-  known_issue: "cycle parity gap: SimX lacks RTL DRAM controller scheduling, refresh and inline-ECC check traffic"
+  # Exact instruction counts and cycle parity (default 5% tolerance) must match.
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536
+  touches:
+  - VX_config.toml
+  - ci/gen_config.py
+  - sim/common
+  - sim/simx/mem
+  - sim/rtlsim
+  - hw/rtl/Vortex.sv
+  - hw/rtl/VX_gpu_pkg.sv
+  - hw/rtl/mem
+  - tests/regression/dram_map
+  - ci/testcases/dram.yaml
+- id: model-parity-sparse-map
+  check: model_parity
+  via: blackbox
+  # Sixteen blocks in widely separated rows with conflicting banks exercise
+  # row switches and bank timing beyond the dense-map placement.
+  app: dram_map
+  args: --mode=sparse
+  shape: {clusters: 1, cores: 4}
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536
+  touches:
+  - VX_config.toml
+  - ci/gen_config.py
+  - sim/common
+  - sim/simx/mem
+  - sim/rtlsim
+  - hw/rtl/Vortex.sv
+  - hw/rtl/VX_gpu_pkg.sv
+  - hw/rtl/mem
+  - tests/regression/dram_map
+  - ci/testcases/dram.yaml
+- id: model-parity-partial-map
+  check: model_parity
+  via: blackbox
+  # Each block writes only its first 16 B, exercising the controller's
+  # partial-write read-modify-write sequence and ECC check-column merge.
+  app: dram_map
+  args: --mode=partial
+  shape: {clusters: 1, cores: 4}
   configs: >-
     -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
     -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
