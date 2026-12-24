@@ -125,3 +125,41 @@ tests:
   - tests/regression/copybuf
   - ci/dram_rtlsim_bw_case.py
   - ci/testcases/dram.yaml
+- id: model-parity-dense-map
+  check: model_parity
+  via: blackbox
+  # The dense single-channel LPDDR5 map is 23 bits (3 column + 4 bank +
+  # 16 row) over a 512 MiB window at VX_MEM_USER_BASE_ADDR. The app reserves
+  # blocks covering column, bank, row and the last block of that window on both
+  # SimX and RTLSim, so the DRAM translation is verified from end to end.
+  app: dram_map
+  shape: {clusters: 1, cores: 4}
+  # Exact instruction counts must match. Cycles are still tracked as a known
+  # issue: SimX's DramSim does not yet model the RTL DRAM controller's
+  # scheduling, refresh or inline-ECC check traffic (measured 1982 vs 7333).
+  known_issue: "cycle parity gap: SimX lacks RTL DRAM controller scheduling, refresh and inline-ECC check traffic"
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536
+  touches:
+  - VX_config.toml
+  - ci/gen_config.py
+  - sim/common
+  - sim/simx/mem
+  - sim/rtlsim
+  - hw/rtl/Vortex.sv
+  - hw/rtl/VX_gpu_pkg.sv
+  - hw/rtl/mem
+  - tests/regression/dram_map
+  - ci/testcases/dram.yaml

@@ -5,7 +5,7 @@ include $(ROOT_DIR)/config.mk
 TESTS := \
     basic demo dogfood dropout dotproduct dotproduct2 mstress io_addr \
     arith printf diverge sort fence                                   \
-    vecadd vecadd_v1 copybuf fpufma sgemm sgemmx sgemm_v1 conv3 relu sgemv \
+    vecadd vecadd_v1 copybuf dram_map fpufma sgemm sgemmx sgemm_v1 conv3 relu sgemv \
     sgemm2 sgemm2_v1 madmax stencil3d raycast bfs jacobi pathfinder   \
     softmax                                                           \
     sgemm_tcu sgemm_tcu_mx sgemm_tcu_sp_mx sgemm_tcu_wg sgemm_tcu_wg_mx sgemm_tcu_sp sgemm_tcu_wg_sp  \
