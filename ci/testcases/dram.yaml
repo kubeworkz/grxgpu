@@ -88,3 +88,40 @@ tests:
   - tests/regression/copybuf
   - ci/dram_rtlsim_bw_case.py
   - ci/testcases/dram.yaml
+- id: rtl-stream-lpddr5-x16
+  via: script
+  # Larger bounded 1x4 stream workload on one LPDDR5 x16 channel. It checks
+  # active-window utilization and requires writes, reads, timer refresh inside
+  # the active command window, and inline-ECC check traffic with a corrected
+  # single-bit error. The floors are measured RTLSim behavioral-PHY rates, not
+  # a peak specification claim.
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536
+  run: >-
+    VX_RTLSIM_DRAM_ECC_INJECT=1 python3 ci/dram_rtlsim_bw_case.py
+    --std LPDDR5 --org LPDDR5_16Gb_x16 --timing LPDDR5_6400
+    --channel-width 16 --density 16384 --channels 1
+    --clock-mhz 400 --peak-gbps 12.8 --min-gbps 1.8 --min-run-gbps 1.4
+    --min-util-pct 14.0 --min-interleaved-refs 1 --min-ecc-corrected 1
+    --args=-n128
+  touches:
+  - VX_config.toml
+  - ci/gen_config.py
+  - sim/rtlsim
+  - hw/rtl/Vortex.sv
+  - hw/rtl/mem
+  - tests/regression/copybuf
+  - ci/dram_rtlsim_bw_case.py
+  - ci/testcases/dram.yaml

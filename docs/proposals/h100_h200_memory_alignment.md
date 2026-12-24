@@ -83,6 +83,26 @@ inline-ECC check blocks). The SimX model stream baseline (`-n65536`) is
 bounded behavioral-PHY floor, not a physical LPDDR5 bus measurement. It leaves
 large headroom before widening the channel count.
 
+**Larger stream gate (2026-12-24).** The new `dram:rtl-stream-lpddr5-x16` case
+runs `copybuf -n128` on the same bounded 1x4 shape after fixing the dense
+data-column address map (3 column bits, 512 MiB window). With timer refresh
+and an injected corrected ECC error inside the active window, it measures:
+
+| Metric | `-n64` old gate | `-n128` larger gate |
+|---|---:|---:|
+| Active command window | 2.125 GB/s, 16.6% of peak | 1.946 GB/s, 15.2% of peak |
+| Active-window floor | 1.900 GB/s | 1.800 GB/s and 14.0% utilization |
+| Whole run, including idle and drain | 1.006 GB/s, 7.9% of peak | 1.613 GB/s, 12.6% of peak |
+| Whole-run floor | 0.900 GB/s | 1.400 GB/s |
+| Timer refs in active window | 0 | 1 |
+| ECC corrected / uncorrected | 0 / 0 | 1 / 0 |
+
+The larger workload doubles the moved blocks and raises whole-run utilization
+from 7.9% to 12.6% while carrying reads, writes, one interleaved refresh and
+inline-ECC check traffic. The old `rtl-bw-lpddr5-x16` case and its 1.9 / 0.9
+GB/s floors stay unchanged. Evidence:
+[memory-m2-large-stream-rtl-2026-12-24](../evidence/memory-m2-large-stream-rtl-2026-12-24/run-record.md).
+
 ---
 
 ## 3. Gaps to close

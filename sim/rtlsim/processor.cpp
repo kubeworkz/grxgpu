@@ -198,6 +198,7 @@ public:
   static constexpr int COL_BITS = VX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS;
   static constexpr int BANK_BITS = dram_clog2(BANK_GROUPS * BANKS_PER_GROUP);
   static constexpr int DATA_COLS = 8;
+  static constexpr int DATA_COL_BITS = 3;
   static constexpr int CHECK_COL = 8;
   static constexpr int NUM_BANKS = 1 << BANK_BITS;
   static constexpr uint64_t BLOCK_BYTES = 64;
@@ -232,6 +233,8 @@ public:
     write_commands_ = 0;
     read_commands_ = 0;
     ref_commands_ = 0;
+    refs_in_active_window_ = 0;
+    pending_ref_in_window_ = false;
     data_blocks_ = 0;
     check_blocks_ = 0;
     first_access_cycle_ = 0;
@@ -247,6 +250,7 @@ public:
   int write_commands() const { return write_commands_; }
   int read_commands() const { return read_commands_; }
   int ref_commands() const { return ref_commands_; }
+  int refs_in_active_window() const { return refs_in_active_window_; }
   int data_blocks() const { return data_blocks_; }
   int check_blocks() const { return check_blocks_; }
   uint64_t access_bytes() const {
@@ -299,15 +303,17 @@ public:
         std::cerr << "DRAM_PHY: write command without write data handshake" << std::endl;
         std::exit(1);
       }
-      DramBlock block;
-      const uint64_t addr = address_of(s.cmd_bank, s.cmd_row, s.cmd_col);
-      read_ram(addr, block);
-      for (int i = 0; i < static_cast<int>(block.size()); ++i) {
-        if ((s.wr_be >> i) & 1ull) {
-          block[i] = s.wr_data[i];
+      if (s.cmd_col < DATA_COLS) {
+        DramBlock block;
+        const uint64_t addr = address_of(s.cmd_bank, s.cmd_row, s.cmd_col);
+        read_ram(addr, block);
+        for (int i = 0; i < static_cast<int>(block.size()); ++i) {
+          if ((s.wr_be >> i) & 1ull) {
+            block[i] = s.wr_data[i];
+          }
         }
+        write_ram(addr, block);
       }
-      write_ram(addr, block);
       ++write_commands_;
       record_access(cycle, s.cmd_col == CHECK_COL);
       break;
@@ -337,6 +343,9 @@ public:
     }
     case DRAM_CMD_REF:
       ++ref_commands_;
+      if (data_blocks_ + check_blocks_ > 0) {
+        pending_ref_in_window_ = true;
+      }
       break;
     case DRAM_CMD_ACT:
     case DRAM_CMD_PRE:
@@ -351,6 +360,10 @@ public:
 
 private:
   void record_access(uint64_t cycle, bool check_column) {
+    if (pending_ref_in_window_) {
+      ++refs_in_active_window_;
+      pending_ref_in_window_ = false;
+    }
     if (data_blocks_ + check_blocks_ == 0) {
       first_access_cycle_ = cycle;
     }
@@ -363,9 +376,10 @@ private:
   }
 
   uint64_t address_of(int bank, int row, int col) const {
-    const uint64_t block = (static_cast<uint64_t>(row) << (BANK_BITS + COL_BITS))
-                           | (static_cast<uint64_t>(bank) << COL_BITS)
-                           | static_cast<uint64_t>(col);
+    const uint64_t block =
+        (static_cast<uint64_t>(row) << (BANK_BITS + DATA_COL_BITS))
+        | (static_cast<uint64_t>(bank) << DATA_COL_BITS)
+        | static_cast<uint64_t>(col);
     return BLOCK_BASE + block * 64u;
   }
 
@@ -410,6 +424,8 @@ private:
   int write_commands_ = 0;
   int read_commands_ = 0;
   int ref_commands_ = 0;
+  int refs_in_active_window_ = 0;
+  bool pending_ref_in_window_ = false;
   int data_blocks_ = 0;
   int check_blocks_ = 0;
   uint64_t first_access_cycle_ = 0;
@@ -583,6 +599,7 @@ public:
               << " phy_reads=" << phy_.read_commands()
               << " phy_refs=" << phy_.ref_commands()
               << " timer_refs=" << dram_timer_refs_
+              << " refs_in_window=" << phy_.refs_in_active_window()
               << " ecc_corrected=" << static_cast<unsigned>(device_->dram_ecc_corrected_count)
               << " ecc_uncorrected=" << static_cast<unsigned>(device_->dram_ecc_uncorrected_count)
               << " ecc_sticky=" << (device_->dram_ecc_fault_sticky ? 1 : 0)

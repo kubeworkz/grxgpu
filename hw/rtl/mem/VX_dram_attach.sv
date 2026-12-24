@@ -26,7 +26,7 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
     parameter BANK_BITS      = VX_DRAM_BANK_BITS,
     parameter BANKS_PER_GROUP_BITS = $clog2(VX_DRAM_BANKS_PER_GROUP),
     parameter ROW_BITS       = VX_DRAM_ROW_BITS,
-    parameter ADDR_WIDTH     = COL_BITS + BANK_BITS + ROW_BITS,
+    parameter ADDR_WIDTH     = VX_DRAM_ADDR_WIDTH,
     parameter DATA_WIDTH     = DATA_SIZE * 8,
     parameter ECC_WIDTH      = 64,
     parameter REQ_DEPTH      = 8,
@@ -96,12 +96,19 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
     localparam BUS_ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DATA_SIZE);
     localparam PORT_BITS      = (NUM_PORTS > 1) ? $clog2(NUM_PORTS) : 1;
     localparam CTRL_TAG_WIDTH = TAG_WIDTH + PORT_BITS;
+    localparam DATA_COLS      = VX_DRAM_DATA_COLS;
+    localparam DATA_COL_BITS  = VX_DRAM_DATA_COL_BITS;
+    localparam PHYS_ADDR_WIDTH = COL_BITS + BANK_BITS + ROW_BITS;
     localparam WINDOW_BASE_BLK = VX_DRAM_WINDOW_BASE_ADDR >> `CLOG2(DATA_SIZE);
     localparam WINDOW_BLOCKS   = 1 << ADDR_WIDTH;
 
     `STATIC_ASSERT(DATA_SIZE == 64, ("DRAM attach requires the 64 B memory bus"))
     `STATIC_ASSERT((1 << BANK_BITS) == (VX_DRAM_BANK_GROUPS * VX_DRAM_BANKS_PER_GROUP),
                    ("DRAM bank geometry must match the part"))
+    `STATIC_ASSERT((1 << DATA_COL_BITS) == DATA_COLS,
+                   ("DRAM data column count must be a power of two"))
+    `STATIC_ASSERT(COL_BITS > DATA_COL_BITS,
+                   ("DRAM physical columns must hold the check column"))
 
     wire                    req_valid [NUM_PORTS];
     wire                    req_rw [NUM_PORTS];
@@ -181,7 +188,7 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
 
     reg                    ctrl_req_valid_r;
     reg                    ctrl_req_write_r;
-    reg [ADDR_WIDTH-1:0]   ctrl_req_addr_r;
+    reg [PHYS_ADDR_WIDTH-1:0] ctrl_req_addr_r;
     reg [DATA_WIDTH-1:0]   ctrl_req_wdata_r;
     reg [DATA_SIZE-1:0]    ctrl_req_byteen_r;
     reg [CTRL_TAG_WIDTH-1:0] ctrl_req_tag_r;
@@ -189,17 +196,29 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
     always @(*) begin
         ctrl_req_valid_r  = 1'b0;
         ctrl_req_write_r  = 1'b0;
-        ctrl_req_addr_r   = '0;
         ctrl_req_wdata_r  = '0;
         ctrl_req_byteen_r = '0;
         ctrl_req_tag_r    = '0;
         if (found) begin
             ctrl_req_valid_r  = 1'b1;
             ctrl_req_write_r  = req_rw[sel];
-            ctrl_req_addr_r   = ADDR_WIDTH'(req_addr[sel] - BUS_ADDR_WIDTH'(WINDOW_BASE_BLK));
             ctrl_req_wdata_r  = req_data[sel];
             ctrl_req_byteen_r = req_byteen[sel];
             ctrl_req_tag_r    = CTRL_TAG_WIDTH'({PORT_BITS'(sel), req_tag[sel]});
+        end
+    end
+
+    wire [ADDR_WIDTH-1:0] lin_req_addr = ADDR_WIDTH'(req_addr[sel]
+                                         - BUS_ADDR_WIDTH'(WINDOW_BASE_BLK));
+
+    always @(*) begin
+        ctrl_req_addr_r = '0;
+        if (found) begin
+            ctrl_req_addr_r[COL_BITS-1:0] = COL_BITS'(lin_req_addr[DATA_COL_BITS-1:0]);
+            ctrl_req_addr_r[COL_BITS +: BANK_BITS] =
+                lin_req_addr[DATA_COL_BITS +: BANK_BITS];
+            ctrl_req_addr_r[COL_BITS + BANK_BITS +: ROW_BITS] =
+                lin_req_addr[DATA_COL_BITS + BANK_BITS +: ROW_BITS];
         end
     end
 
@@ -219,7 +238,7 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
         .BANK_BITS             (BANK_BITS),
         .BANKS_PER_GROUP_BITS  (BANKS_PER_GROUP_BITS),
         .ROW_BITS              (ROW_BITS),
-        .ADDR_WIDTH            (ADDR_WIDTH),
+        .ADDR_WIDTH            (PHYS_ADDR_WIDTH),
         .DATA_WIDTH            (DATA_WIDTH),
         .ECC_WIDTH             (ECC_WIDTH),
         .TAG_WIDTH             (CTRL_TAG_WIDTH),

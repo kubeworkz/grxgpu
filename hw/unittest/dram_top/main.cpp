@@ -59,6 +59,7 @@ constexpr int BANK_GROUPS = VX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS;
 constexpr int BANKS_PER_GROUP = VX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP;
 constexpr int ROW_BITS = VX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS;
 constexpr int COL_BITS = VX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS;
+constexpr int DATA_COL_BITS = 3;
 
 constexpr int clog2(uint32_t value) {
     int bits = 0;
@@ -70,7 +71,7 @@ constexpr int clog2(uint32_t value) {
 
 constexpr int BANK_BITS = clog2(BANK_GROUPS * BANKS_PER_GROUP);
 constexpr int NUM_BANKS = 1 << BANK_BITS;
-constexpr int ADDR_WIDTH = COL_BITS + BANK_BITS + ROW_BITS;
+constexpr int ADDR_WIDTH = DATA_COL_BITS + BANK_BITS + ROW_BITS;
 constexpr uint32_t WINDOW_BLOCKS = uint32_t(1) << ADDR_WIDTH;
 constexpr uint64_t LPDDR5_T_REFI = 3124;
 

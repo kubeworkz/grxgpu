@@ -16,9 +16,7 @@ import sys
 DRAM_RE = re.compile(
     r"^DRAM: std=(\S+) org=(\S+) timing=(\S+) channel_width=(\d+) "
     r"density=(\d+)Mb tx=\d+B channels=(\d+)$", re.M)
-DRAM_PHY_RE = re.compile(
-    r"^DRAM_PHY: enabled=(\d+) cycles=\d+ phy_writes=(\d+) phy_reads=(\d+) ",
-    re.M)
+DRAM_PHY_RE = re.compile(r"^DRAM_PHY: (.+)$", re.M)
 DRAM_BW_RE = re.compile(
     r"^DRAM_BW: source=rtlsim bytes=(\d+) data_blocks=(\d+) "
     r"check_blocks=(\d+) cycles=(\d+) bytes_per_cycle=([0-9.]+) "
@@ -42,6 +40,10 @@ def main():
     parser.add_argument("--clock-mhz", type=int, default=400)
     parser.add_argument("--min-gbps", type=float, default=1.9)
     parser.add_argument("--min-run-gbps", type=float, default=0.9)
+    parser.add_argument("--peak-gbps", type=float, default=12.8)
+    parser.add_argument("--min-util-pct", type=float, default=0.0)
+    parser.add_argument("--min-interleaved-refs", type=int, default=0)
+    parser.add_argument("--min-ecc-corrected", type=int, default=0)
     parser.add_argument("--args", default="-n64")
     parser.add_argument("--blackbox-args",
                         default="--clusters=1 --cores=4")
@@ -91,9 +93,45 @@ def main():
     phy = DRAM_PHY_RE.search(out)
     if not phy:
         return fail("no DRAM_PHY line in output")
-    phy_enabled, phy_writes, phy_reads = (int(v) for v in phy.groups())
+    phy_fields = {}
+    for token in phy.group(1).split():
+        if "=" in token:
+            key, value = token.split("=", 1)
+            phy_fields[key] = value
+    required_phy = ("enabled", "phy_writes", "phy_reads", "phy_refs",
+                    "timer_refs", "refs_in_window", "ecc_corrected",
+                    "ecc_uncorrected", "ecc_sticky")
+    missing = [key for key in required_phy if key not in phy_fields]
+    if missing:
+        return fail("DRAM_PHY line misses fields: " + ", ".join(missing))
+    phy_enabled = int(phy_fields["enabled"])
+    phy_writes = int(phy_fields["phy_writes"])
+    phy_reads = int(phy_fields["phy_reads"])
+    phy_refs = int(phy_fields["phy_refs"])
+    timer_refs = int(phy_fields["timer_refs"])
+    refs_in_window = int(phy_fields["refs_in_window"])
+    ecc_corrected = int(phy_fields["ecc_corrected"])
+    ecc_uncorrected = int(phy_fields["ecc_uncorrected"])
+    ecc_sticky = int(phy_fields["ecc_sticky"])
     if phy_enabled != 1:
         return fail("DRAM PHY was not enabled")
+    if phy_writes <= 0 or phy_reads <= 0:
+        return fail("expected both writes and reads, got writes={} reads={}"
+                    .format(phy_writes, phy_reads))
+    if phy_refs <= 0 or timer_refs <= 0:
+        return fail("expected timer-driven refresh, got phy_refs={} "
+                    "timer_refs={}".format(phy_refs, timer_refs))
+    if refs_in_window < args.min_interleaved_refs:
+        return fail("refresh commands inside the active command window {} "
+                    "below minimum {}".format(refs_in_window,
+                                              args.min_interleaved_refs))
+    if ecc_corrected < args.min_ecc_corrected:
+        return fail("ECC corrections {} below minimum {}".format(
+            ecc_corrected, args.min_ecc_corrected))
+    if args.min_ecc_corrected > 0 and (ecc_uncorrected != 0 or ecc_sticky != 1):
+        return fail("unexpected ECC status with single-bit injection: "
+                    "uncorrected={} sticky={}".format(ecc_uncorrected,
+                                                      ecc_sticky))
 
     bw = DRAM_BW_RE.search(out)
     if not bw:
@@ -146,6 +184,7 @@ def main():
         return fail("run_GBps {} != bytes/run_cycles * clock {:.3f}".format(
             run_gbps, expected_run_gbps))
 
+    util_pct = gbps / args.peak_gbps * 100.0 if args.peak_gbps > 0 else 0.0
     if gbps < args.min_gbps:
         return fail("active-window bandwidth {:.3f} GB/s is below minimum "
                     "{:.3f} GB/s (bytes={}, cycles={})".format(
@@ -154,14 +193,23 @@ def main():
         return fail("whole-run bandwidth {:.3f} GB/s is below minimum "
                     "{:.3f} GB/s (bytes={}, run_cycles={})".format(
                         run_gbps, args.min_run_gbps, bytes_moved, run_cycles))
+    if util_pct < args.min_util_pct:
+        return fail("active-window utilization {:.1f}% is below minimum "
+                    "{:.1f}% of {:.1f} GB/s peak".format(
+                        util_pct, args.min_util_pct, args.peak_gbps))
 
     print("DRAM-RTLSIM-BW-CASE: active_window_gbps={:.3f} min_gbps={:.3f} "
+          "util_pct={:.1f} min_util_pct={:.1f} peak_gbps={:.1f} "
           "run_gbps={:.3f} min_run_gbps={:.3f} "
           "bytes={} data_blocks={} check_blocks={} cycles={} "
-          "run_cycles={} bytes_per_cycle={:.3f} clock_mhz={}".format(
-              gbps, args.min_gbps, run_gbps, args.min_run_gbps, bytes_moved,
+          "run_cycles={} bytes_per_cycle={:.3f} clock_mhz={} "
+          "phy_writes={} phy_reads={} timer_refs={} refs_in_window={} "
+          "ecc_corrected={} ecc_uncorrected={}".format(
+              gbps, args.min_gbps, util_pct, args.min_util_pct,
+              args.peak_gbps, run_gbps, args.min_run_gbps, bytes_moved,
               data_blocks, check_blocks, cycles, run_cycles, bytes_per_cycle,
-              clock_mhz))
+              clock_mhz, phy_writes, phy_reads, timer_refs, refs_in_window,
+              ecc_corrected, ecc_uncorrected))
     return 0
 
 

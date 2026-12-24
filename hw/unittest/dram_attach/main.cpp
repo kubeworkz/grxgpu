@@ -33,6 +33,7 @@ using Block = std::array<uint8_t, 64>;
 
 constexpr int BLOCK_BYTES = 64;
 constexpr uint32_t DATA_COLS = 8;
+constexpr int DATA_COL_BITS = 3;
 constexpr int BANK_GROUPS = VX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS;
 constexpr int BANKS_PER_GROUP = VX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP;
 constexpr int ROW_BITS = VX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS;
@@ -50,7 +51,7 @@ constexpr int clog2(uint32_t value) {
 
 constexpr int BANK_BITS = clog2(BANK_GROUPS * BANKS_PER_GROUP);
 constexpr int NUM_BANKS = 1 << BANK_BITS;
-constexpr int ADDR_WIDTH = COL_BITS + BANK_BITS + ROW_BITS;
+constexpr int ADDR_WIDTH = DATA_COL_BITS + BANK_BITS + ROW_BITS;
 constexpr uint32_t WINDOW_BLOCKS = uint32_t(1) << ADDR_WIDTH;
 constexpr uint32_t WINDOW_SIZE = WINDOW_BLOCKS * BLOCK_BYTES;
 constexpr uint32_t WINDOW_BASE_BLK = WINDOW_BASE >> 6;
@@ -618,9 +619,10 @@ private:
 };
 
 uint32_t bank_addr(uint32_t bank, uint32_t row, uint32_t col) {
+  check(col < DATA_COLS, "bank_addr column is outside the data columns");
   return WINDOW_BASE_BLK
-         + ((row << (COL_BITS + BANK_BITS))
-            | (bank << COL_BITS)
+         + ((row << (DATA_COL_BITS + BANK_BITS))
+            | (bank << DATA_COL_BITS)
             | col);
 }
 
@@ -651,28 +653,6 @@ void check_dram_access(Harness& h, uint32_t bank, uint32_t row, uint32_t col,
   }
   check(saw_wr && saw_rd,
         "request did not decode to the expected bank, row, and column");
-}
-
-void check_invalid_column(Harness& h, uint32_t bank, uint32_t row,
-                          uint32_t col, const char* what) {
-  const uint32_t addr = bank_addr(bank, row, col);
-  const Block v = pattern_block(static_cast<uint8_t>(bank + row + col));
-  const size_t ext_before = h.ext_reqs().size();
-  const size_t cmd_before = h.model().commands().size();
-  const size_t rsp_before = h.responses().size();
-  for (int i = 0; i < 8; ++i) {
-    const bool write = (i & 1) == 0;
-    const Block zero{};
-    check(!h.offer_request(0, write, addr, write ? v : zero,
-                            write ? ALL_BE : 0, 0),
-          what);
-  }
-  check(h.ext_reqs().size() == ext_before,
-        "invalid column request leaked to the external memory port");
-  check(h.model().commands().size() == cmd_before,
-        "invalid column request issued a DRAM command");
-  check(h.responses().size() == rsp_before,
-        "invalid column request produced a response");
 }
 
 void case_dram_window_decode() {
@@ -977,7 +957,6 @@ void case_address_boundaries() {
   h.startup();
 
   const uint32_t row_max = (1u << ROW_BITS) - 1;
-  const uint32_t col_max = (1u << COL_BITS) - 1;
 
   // Just inside the lower edge (base + 1 block) and the first row boundary.
   check_dram_access(h, 0, 0, 1, 0x90, 0x41,
@@ -991,18 +970,25 @@ void case_address_boundaries() {
   check_dram_access(h, NUM_BANKS - 1, row_max, DATA_COLS - 1, 0x94, 0x45,
                     "last valid block in the window failed");
 
-  // Columns at and above the controller's valid column count must be
-  // rejected in the window and must not reach the external memory port.
-  check_invalid_column(h, 0, 0, DATA_COLS,
-                       "first invalid column request was accepted");
-  check_invalid_column(h, 0, 0, col_max,
-                       "last physical column request was accepted");
-  check_invalid_column(h, NUM_BANKS - 1, row_max, col_max,
-                       "last block in the DRAM window was accepted");
+  // Blocks are dense over the data columns: the block after bank 0 column 7
+  // is bank 1 column 0, with no reserved-column hole.
+  check(bank_addr(1, 0, 0) == bank_addr(0, 0, DATA_COLS - 1) + 1,
+        "DRAM data-column boundary has an address hole");
+  check_dram_access(h, 1, 0, 0, 0x95, 0x46,
+                    "first block after the data-column boundary failed");
+  check_dram_access(h, 1, 1, DATA_COLS - 1, 0x96, 0x47,
+                    "last data column of the next bank failed");
 
-  // A valid request after an invalid one must still complete.
-  check_dram_access(h, 1, 1, DATA_COLS - 1, 0x95, 0x46,
-                    "valid access after invalid column failed");
+  // The first block after the window must use the external memory port.
+  const Block above_v = pattern_block(0x97);
+  h.submit_write(0, WINDOW_BASE_BLK + WINDOW_BLOCKS, above_v,
+                 ALL_BE, 0x48, 0x5c);
+  const ExtReq& after = last_ext_req(h);
+  check(after.port == 0 && after.rw
+        && after.addr == WINDOW_BASE_BLK + WINDOW_BLOCKS
+        && block_eq(after.data, above_v) && after.byteen == ALL_BE
+        && after.tag == 0x48 && after.attr == 0x5c,
+        "address above the DRAM window was not forwarded unchanged");
 
   std::printf("address boundaries: ok\n");
 }
