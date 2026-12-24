@@ -113,6 +113,9 @@ VX_CFG_PLATFORM_CLOCK_RATE = 400
 # Geometry below is the LPDDR5 16Gb x16 preset: 4 bank groups x 4 banks,
 # 64K rows. The window size follows from the controller geometry.
 VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE = false
+# DRAM channel count for the path-B DRAM attachment. Allowed values are 1, 2
+# and 4. With DRAM enabled, NUM_BANKS must match DRAM_CHANNELS.
+VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS = 1
 # Single-channel DRAM part selection. Defaults preserve the model's existing
 # HBM2 part; the geometry below is the LPDDR5 preset.
 VX_CFG_PLATFORM_MEMORY_DRAM_STANDARD = "HBM2"

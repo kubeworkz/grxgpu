@@ -51,27 +51,27 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
 `ifdef VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
         ,
     // DRAM PHY boundary
-    output wire                             dram_phy_train_req,
-    input  wire                             dram_phy_train_done,
-    output wire                             dram_phy_cmd_valid,
-    input  wire                             dram_phy_cmd_ready,
-    output wire [2:0]                       dram_phy_cmd_type,
-    output wire [VX_DRAM_BANK_BITS-1:0]      dram_phy_cmd_bank,
-    output wire [VX_DRAM_ROW_BITS-1:0]       dram_phy_cmd_row,
-    output wire [VX_DRAM_COL_BITS-1:0]       dram_phy_cmd_col,
-    output wire                             dram_phy_wr_valid,
-    input  wire                             dram_phy_wr_ready,
-    output wire [VX_MEM_DATA_WIDTH-1:0]      dram_phy_wr_data,
-    output wire [VX_MEM_BYTEEN_WIDTH-1:0]    dram_phy_wr_be,
-    input  wire                             dram_phy_rd_valid,
-    output wire                             dram_phy_rd_ready,
-    input  wire [VX_MEM_DATA_WIDTH-1:0]      dram_phy_rd_data,
-    output wire                             dram_enabled,
-    output wire [31:0]                      dram_ecc_corrected_count,
-    output wire [31:0]                      dram_ecc_uncorrected_count,
-    output wire                             dram_ecc_fault_sticky,
-    output wire                             dram_ecc_fault_uncorrected,
-    output wire [7:0]                       dram_ecc_last_syndrome
+    output wire [VX_DRAM_CHANNELS-1:0]                    dram_phy_train_req,
+    input  wire [VX_DRAM_CHANNELS-1:0]                    dram_phy_train_done,
+    output wire [VX_DRAM_CHANNELS-1:0]                    dram_phy_cmd_valid,
+    input  wire [VX_DRAM_CHANNELS-1:0]                    dram_phy_cmd_ready,
+    output wire [VX_DRAM_CHANNELS*3-1:0]                  dram_phy_cmd_type,
+    output wire [VX_DRAM_CHANNELS*VX_DRAM_BANK_BITS-1:0]  dram_phy_cmd_bank,
+    output wire [VX_DRAM_CHANNELS*VX_DRAM_ROW_BITS-1:0]   dram_phy_cmd_row,
+    output wire [VX_DRAM_CHANNELS*VX_DRAM_COL_BITS-1:0]   dram_phy_cmd_col,
+    output wire [VX_DRAM_CHANNELS-1:0]                    dram_phy_wr_valid,
+    input  wire [VX_DRAM_CHANNELS-1:0]                    dram_phy_wr_ready,
+    output wire [VX_DRAM_CHANNELS*VX_MEM_DATA_WIDTH-1:0]  dram_phy_wr_data,
+    output wire [VX_DRAM_CHANNELS*VX_MEM_BYTEEN_WIDTH-1:0] dram_phy_wr_be,
+    input  wire [VX_DRAM_CHANNELS-1:0]                    dram_phy_rd_valid,
+    output wire [VX_DRAM_CHANNELS-1:0]                    dram_phy_rd_ready,
+    input  wire [VX_DRAM_CHANNELS*VX_MEM_DATA_WIDTH-1:0]  dram_phy_rd_data,
+    output wire [VX_DRAM_CHANNELS-1:0]                    dram_enabled,
+    output wire [VX_DRAM_CHANNELS*32-1:0]                 dram_ecc_corrected_count,
+    output wire [VX_DRAM_CHANNELS*32-1:0]                 dram_ecc_uncorrected_count,
+    output wire [VX_DRAM_CHANNELS-1:0]                    dram_ecc_fault_sticky,
+    output wire [VX_DRAM_CHANNELS-1:0]                    dram_ecc_fault_uncorrected,
+    output wire [VX_DRAM_CHANNELS*8-1:0]                  dram_ecc_last_syndrome
 `endif
 );
     // Check clustering configuration
@@ -193,20 +193,23 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
         .TAG_WIDTH (L3_MEM_TAG_WIDTH)
     ) ext_mem_bus_if[L3_MEM_PORTS]();
 
-    wire dram_timer_refresh_req;
+    wire [VX_DRAM_CHANNELS-1:0] dram_timer_refresh_req;
 
-    VX_dram_refresh_timer #(
-        .ENABLE (VX_DRAM_REFRESH_TIMER_ENABLE),
-        .T_REFI (VX_DRAM_T_REFI)
-    ) dram_refresh_timer (
-        .clk         (clk),
-        .reset       (reset),
-        .ready       (dram_enabled),
-        .refresh_req (dram_timer_refresh_req)
-    );
+    for (genvar ch = 0; ch < VX_DRAM_CHANNELS; ++ch) begin : g_dram_timer
+        VX_dram_refresh_timer #(
+            .ENABLE (VX_DRAM_REFRESH_TIMER_ENABLE),
+            .T_REFI (VX_DRAM_T_REFI)
+        ) dram_refresh_timer (
+            .clk         (clk),
+            .reset       (reset),
+            .ready       (dram_enabled[ch]),
+            .refresh_req (dram_timer_refresh_req[ch])
+        );
+    end
 
     VX_dram_attach #(
         .NUM_PORTS (VX_MEM_PORTS),
+        .NUM_CHANNELS (VX_DRAM_CHANNELS),
         .DATA_SIZE (L3_SECTOR_SIZE),
         .TAG_WIDTH (VX_MEM_TAG_WIDTH),
         .ECC_WIDTH (64),
@@ -219,11 +222,11 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
         .refresh_req(dram_timer_refresh_req),
         .refresh_pending(),
         .refresh_active(),
-        .ecc_inject_valid(1'b0),
-        .ecc_inject_word(3'd0),
-        .ecc_inject_lane(7'd0),
-        .ecc_inject_double(1'b0),
-        .ecc_fault_clear(1'b0),
+        .ecc_inject_valid('0),
+        .ecc_inject_word('0),
+        .ecc_inject_lane('0),
+        .ecc_inject_double('0),
+        .ecc_fault_clear('0),
         .train_req  (dram_phy_train_req),
         .train_done (dram_phy_train_done),
         .cmd_valid  (dram_phy_cmd_valid),

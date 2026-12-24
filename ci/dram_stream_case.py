@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Single-channel DRAM stream model case.
+"""DRAM stream model case.
 
-Runs copybuf on SimX with the DRAM part selected by VX_config, checks that the
-selected part matches the expected configuration, and reports the modelled
-stream rate: moved bytes divided by SimX cycles, scaled by the platform clock.
-The result is a simulation-model figure, not a silicon measurement.
+Runs copybuf on SimX with the DRAM part and channel count selected by
+VX_config, checks that the selected part matches the expected configuration,
+and reports the modelled stream rate: moved bytes divided by SimX cycles,
+scaled by the platform clock. The result is a simulation-model figure, not a
+silicon measurement.
 """
 
 import argparse
@@ -15,7 +16,7 @@ import sys
 
 DRAM_RE = re.compile(
     r"^DRAM: std=(\S+) org=(\S+) timing=(\S+) channel_width=(\d+) "
-    r"density=(\d+)Mb tx=\d+B channels=(\d+)$", re.M)
+    r"density=(\d+)Mb tx=\d+B channels=(\d+)(?: interleave_bits=\d+)?$", re.M)
 MOVED_RE = re.compile(r"moved=(\d+)B")
 PERF_RE = re.compile(r"^PERF: instrs=\d+, cycles=(\d+), IPC=", re.M)
 

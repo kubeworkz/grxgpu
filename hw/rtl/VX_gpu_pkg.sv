@@ -1649,15 +1649,18 @@ package VX_gpu_pkg;
     localparam VX_DRAM_BANK_BITS              = `CLOG2(VX_DRAM_BANK_GROUPS * VX_DRAM_BANKS_PER_GROUP);
     localparam VX_DRAM_COL_BITS               = `VX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS;
     localparam VX_DRAM_ROW_BITS               = `VX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS;
+    localparam VX_DRAM_CHANNELS               = `VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS;
+    localparam VX_DRAM_CHANNEL_BITS           = `CLOG2(VX_DRAM_CHANNELS);
     // A row stores 8 data blocks plus one reserved ECC check block. The
     // window address is dense over the data columns, so it uses the data
     // column bits rather than the physical column bits.
     localparam VX_DRAM_DATA_COLS              = 8;
     localparam VX_DRAM_DATA_COL_BITS          = `CLOG2(VX_DRAM_DATA_COLS);
     localparam VX_DRAM_ADDR_WIDTH             = VX_DRAM_DATA_COL_BITS + VX_DRAM_BANK_BITS + VX_DRAM_ROW_BITS;
+    localparam VX_DRAM_WINDOW_ADDR_WIDTH      = VX_DRAM_ADDR_WIDTH + VX_DRAM_CHANNEL_BITS;
     localparam VX_DRAM_BLOCK_SIZE             = 64;
     localparam [31:0] VX_DRAM_WINDOW_BASE_ADDR = `VX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR;
-    localparam [31:0] VX_DRAM_WINDOW_BLOCKS    = 32'd1 << VX_DRAM_ADDR_WIDTH;
+    localparam [31:0] VX_DRAM_WINDOW_BLOCKS    = 32'd1 << VX_DRAM_WINDOW_ADDR_WIDTH;
     localparam [31:0] VX_DRAM_WINDOW_SIZE      = VX_DRAM_WINDOW_BLOCKS * VX_DRAM_BLOCK_SIZE;
     localparam [31:0] VX_DRAM_WINDOW_END_ADDR  = VX_DRAM_WINDOW_BASE_ADDR + VX_DRAM_WINDOW_SIZE;
     localparam [31:0] VX_DRAM_T_RCD             = `VX_DRAM_T_RCD;

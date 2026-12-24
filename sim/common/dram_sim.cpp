@@ -44,13 +44,14 @@ struct DramStandard {
 	const char* config_yaml;
 	uint32_t channel_width; // bits per channel
 	uint32_t density;       // Mb
+	uint32_t tx_bytes;      // bytes per DRAM transaction
 };
 
 const DramStandard kDramStandards[] = {
-	{"HBM2",   "HBM2_8Gb",        "HBM2_2000Mbps", kHbm2ConfigYaml,   128, 8192},
-	{"HBM3",   "HBM3_8Gb_8hi",    "HBM3_6400Mbps", kHbm3ConfigYaml,    64, 8192},
-	{"LPDDR5", "LPDDR5_16Gb_x16", "LPDDR5_6400",   kLpddr5ConfigYaml,  16, 16384},
-	{"DDR4",   "DDR4_8Gb_x16",    "DDR4_1600J",    kDdr4ConfigYaml,    64, 8192},
+	{"HBM2",   "HBM2_8Gb",        "HBM2_2000Mbps", kHbm2ConfigYaml,   128, 8192, 32},
+	{"HBM3",   "HBM3_8Gb_8hi",    "HBM3_6400Mbps", kHbm3ConfigYaml,    64, 8192, 32},
+	{"LPDDR5", "LPDDR5_16Gb_x16", "LPDDR5_6400",   kLpddr5ConfigYaml,  16, 16384, 32},
+	{"DDR4",   "DDR4_8Gb_x16",    "DDR4_1600J",    kDdr4ConfigYaml,    64, 8192, 64},
 };
 
 const DramStandard* find_standard(const char* name) {
@@ -184,6 +185,18 @@ public:
 		if (num_channels == 0) {
 			fail("DramSim: channel count must be at least 1");
 		}
+#if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+		const uint32_t dram_channels = VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS;
+		if (dram_channels != 1 && dram_channels != 2 && dram_channels != 4) {
+			fail(std::string("DramSim: unsupported VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS='")
+				+ std::to_string(dram_channels) + "' (supported: 1, 2, 4)");
+		}
+		if (num_channels != dram_channels) {
+			fail(std::string("DramSim: channel count ") + std::to_string(num_channels)
+				+ " must equal VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS="
+				+ std::to_string(dram_channels));
+		}
+#endif
 		const char* std_name = config_standard_name();
 		const DramStandard* standard = find_standard(std_name);
 		if (!standard) {
@@ -229,9 +242,29 @@ public:
 				+ ecc_mode + "' (supported: OFF, SECDED)");
 		}
 
+		if (standard->tx_bytes == 0 || channel_size < standard->tx_bytes
+			|| channel_size % standard->tx_bytes != 0) {
+			fail(std::string("DramSim: channel_size=") + std::to_string(channel_size)
+				+ " is not a multiple of the " + std_name + " transaction size "
+				+ std::to_string(standard->tx_bytes));
+		}
+		const uint32_t tx_ratio = channel_size / standard->tx_bytes;
+		if ((tx_ratio & (tx_ratio - 1)) != 0) {
+			fail(std::string("DramSim: channel_size/transaction ratio ") + std::to_string(tx_ratio)
+				+ " must be a power of two for block-interleaved channels");
+		}
+		uint32_t interleave_bits = 0;
+		for (uint32_t n = tx_ratio; n > 1; n >>= 1) {
+			++interleave_bits;
+		}
 		Ramulator::ConfigNode dram_config = Ramulator::Config::parse_config_string(standard->config_yaml);
 		Ramulator::ConfigNode::Map root_map = dram_config.map();
 		Ramulator::ConfigNode::Map ms_map = root_map["memory_system"].map();
+		// Keep channel selection on block-index bits, matching VX_dram_attach
+		// and the RTL behavioral PHY rather than splitting a block across channels.
+		Ramulator::ConfigNode::Map mapper_map = ms_map["channel_mapper"].map();
+		mapper_map["interleave_bits"] = Ramulator::ConfigNode(static_cast<int>(interleave_bits));
+		ms_map["channel_mapper"] = Ramulator::ConfigNode(std::move(mapper_map));
 		Ramulator::ConfigNode ctrls_node = ms_map["controllers"];
 		Ramulator::ConfigNode::Map ctrl_map = ctrls_node.seq()[0].map();
 		Ramulator::ConfigNode::Map dram_map = ctrl_map["dram"].map();
@@ -267,6 +300,10 @@ public:
 			fail(std::string("DramSim: ") + std_name + " with channel_width="
 				+ std::to_string(channel_width) + " gives a " + std::to_string(tx_bytes)
 				+ " B transaction; DramSim needs a block size that is a multiple of it.");
+		}
+		if (static_cast<uint32_t>(tx_bytes) != standard->tx_bytes) {
+			fail(std::string("DramSim: ") + std_name + " preset transaction size is "
+				+ std::to_string(tx_bytes) + " B, expected " + std::to_string(standard->tx_bytes) + " B");
 		}
 		dram_tx_bytes_ = static_cast<uint32_t>(tx_bytes);
 		std::cout << "DRAM: std=" << std_name << " org=" << org_preset << " timing=" << timing_preset

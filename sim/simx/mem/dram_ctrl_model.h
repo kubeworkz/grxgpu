@@ -32,7 +32,7 @@ constexpr int dram_ctrl_clog2(int value) {
 // Timing-only model of hw/rtl/mem/VX_dram_ctrl.sv. It mirrors the RTL
 // request queue, FR-FCFS scheduler, bank/bank-group timing, refresh timer,
 // refresh drain/precharge sequence and inline-ECC check-column commands.
-class DramCtrlModel {
+class DramCtrlChannel {
 public:
   typedef bool (*ResponseCallback)(void* arg);
 
@@ -130,7 +130,7 @@ private:
   }
 
 public:
-  DramCtrlModel() { reset(); }
+  DramCtrlChannel() { reset(); }
 
   static bool contains(uint64_t addr) {
     return addr >= WINDOW_BASE && addr < WINDOW_END;
@@ -826,6 +826,67 @@ private:
   bool phy_read_pending_ = false;
   int phy_read_delay_ = 0;
   bool phy_rd_valid_ = false;
+};
+
+// Multi-channel wrapper around one timing model per DRAM channel. The low
+// block-address bits select the channel and are stripped before the channel
+// model sees its local 512 MiB block address, matching VX_dram_attach.
+class DramCtrlModel {
+public:
+  typedef DramCtrlChannel::Request Request;
+  typedef DramCtrlChannel::ResponseCallback ResponseCallback;
+
+  static constexpr int NUM_CHANNELS = VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS;
+  static constexpr int DATA_COLS = 8;
+  static constexpr int DATA_COL_BITS = 3;
+  static constexpr int BANK_BITS = dram_ctrl_clog2(
+      VX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS
+      * VX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP);
+  static constexpr int ROW_BITS = VX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS;
+  static constexpr int ADDR_WIDTH = DATA_COL_BITS + BANK_BITS + ROW_BITS;
+  static constexpr int CHANNEL_BITS = dram_ctrl_clog2(NUM_CHANNELS);
+  static constexpr uint64_t BLOCK_BYTES = 64;
+  static constexpr uint64_t WINDOW_BASE = VX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR;
+  static constexpr uint64_t WINDOW_END =
+      WINDOW_BASE + (uint64_t(1) << (ADDR_WIDTH + CHANNEL_BITS)) * BLOCK_BYTES;
+
+  DramCtrlModel() { reset(); }
+
+  static bool contains(uint64_t addr) {
+    return addr >= WINDOW_BASE && addr < WINDOW_END;
+  }
+
+  static uint32_t channel_of(uint64_t addr) {
+    const uint64_t block = (addr - WINDOW_BASE) / BLOCK_BYTES;
+    return static_cast<uint32_t>(block & (NUM_CHANNELS - 1));
+  }
+
+  static uint64_t local_addr(uint64_t addr) {
+    const uint64_t block = (addr - WINDOW_BASE) / BLOCK_BYTES;
+    return WINDOW_BASE + ((block >> CHANNEL_BITS) * BLOCK_BYTES);
+  }
+
+  bool can_accept(uint64_t addr) const {
+    if (!contains(addr)) {
+      return false;
+    }
+    return channels_[channel_of(addr)].can_accept(local_addr(addr));
+  }
+
+  void reset() {
+    for (auto& channel : channels_) {
+      channel.reset();
+    }
+  }
+
+  void tick(const Request* const* incoming) {
+    for (int i = 0; i < NUM_CHANNELS; ++i) {
+      channels_[i].tick(incoming ? incoming[i] : nullptr);
+    }
+  }
+
+private:
+  std::array<DramCtrlChannel, NUM_CHANNELS> channels_;
 };
 
 } // namespace vortex

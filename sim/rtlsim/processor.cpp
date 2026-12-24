@@ -108,7 +108,7 @@ struct DramPhySample {
 };
 
 template <typename Port>
-DramBlock dram_port_to_block(const Port& port) {
+DramBlock dram_port_to_block_at(const Port& port, int word_offset) {
   DramBlock b{};
   if constexpr (std::is_integral_v<Port>) {
     const uint64_t v = static_cast<uint64_t>(port);
@@ -117,7 +117,7 @@ DramBlock dram_port_to_block(const Port& port) {
     }
   } else {
     for (int i = 0; i < 16; ++i) {
-      const uint32_t w = static_cast<uint32_t>(port[i]);
+      const uint32_t w = static_cast<uint32_t>(port[word_offset + i]);
       b[4 * i + 0] = static_cast<uint8_t>(w & 0xffu);
       b[4 * i + 1] = static_cast<uint8_t>((w >> 8) & 0xffu);
       b[4 * i + 2] = static_cast<uint8_t>((w >> 16) & 0xffu);
@@ -128,8 +128,9 @@ DramBlock dram_port_to_block(const Port& port) {
 }
 
 template <typename Port>
-void dram_block_to_port(Port& port, const DramBlock& b) {
+void dram_block_to_port_at(Port& port, int word_offset, const DramBlock& b) {
   if constexpr (std::is_integral_v<Port>) {
+    (void)word_offset;
     uint64_t v = 0;
     for (int i = 0; i < 8; ++i) {
       v |= static_cast<uint64_t>(b[i]) << (8 * i);
@@ -137,7 +138,7 @@ void dram_block_to_port(Port& port, const DramBlock& b) {
     port = static_cast<Port>(v);
   } else {
     for (int i = 0; i < 16; ++i) {
-      port[i] = static_cast<uint32_t>(b[4 * i + 0])
+      port[word_offset + i] = static_cast<uint32_t>(b[4 * i + 0])
                 | (static_cast<uint32_t>(b[4 * i + 1]) << 8)
                 | (static_cast<uint32_t>(b[4 * i + 2]) << 16)
                 | (static_cast<uint32_t>(b[4 * i + 3]) << 24);
@@ -146,12 +147,22 @@ void dram_block_to_port(Port& port, const DramBlock& b) {
 }
 
 template <typename Port>
-uint64_t dram_port_to_u64(const Port& port) {
+uint64_t dram_port_to_u64_at(const Port& port, int word_offset) {
   if constexpr (std::is_integral_v<Port>) {
+    (void)word_offset;
     return static_cast<uint64_t>(port);
   } else {
-    return static_cast<uint64_t>(static_cast<uint32_t>(port[0]))
-           | (static_cast<uint64_t>(static_cast<uint32_t>(port[1])) << 32);
+    return static_cast<uint64_t>(static_cast<uint32_t>(port[word_offset]))
+           | (static_cast<uint64_t>(static_cast<uint32_t>(port[word_offset + 1])) << 32);
+  }
+}
+
+template <typename Port>
+uint32_t dram_port_get_u32(const Port& port, int index) {
+  if constexpr (std::is_integral_v<Port>) {
+    return static_cast<uint32_t>(static_cast<uint64_t>(port) >> (32 * index));
+  } else {
+    return static_cast<uint32_t>(port[index]);
   }
 }
 
@@ -222,6 +233,11 @@ public:
     }
   }
 
+  void configure(int channel, int num_channels) {
+    channel_ = channel;
+    channel_bits_ = dram_clog2(num_channels);
+  }
+
   void set_ram(RAM* ram) { ram_ = ram; }
 
   void reset() {
@@ -260,6 +276,9 @@ public:
     return (data_blocks_ + check_blocks_)
         ? (last_access_cycle_ - first_access_cycle_ + 1) : 0;
   }
+  bool has_access() const { return (data_blocks_ + check_blocks_) != 0; }
+  uint64_t first_access_cycle() const { return first_access_cycle_; }
+  uint64_t last_access_cycle() const { return last_access_cycle_; }
 
   void step(const DramPhySample& s, uint64_t cycle) {
     if (s.train_req) {
@@ -376,10 +395,12 @@ private:
   }
 
   uint64_t address_of(int bank, int row, int col) const {
-    const uint64_t block =
+    const uint64_t local_block =
         (static_cast<uint64_t>(row) << (BANK_BITS + DATA_COL_BITS))
         | (static_cast<uint64_t>(bank) << DATA_COL_BITS)
         | static_cast<uint64_t>(col);
+    const uint64_t block = (local_block << channel_bits_)
+        | static_cast<uint64_t>(channel_);
     return BLOCK_BASE + block * 64u;
   }
 
@@ -414,6 +435,8 @@ private:
   }
 
   RAM* ram_ = nullptr;
+  int channel_ = 0;
+  int channel_bits_ = 0;
   int train_count_ = 0;
   bool train_done_ = false;
   bool read_pending_ = false;
@@ -460,6 +483,11 @@ bool sim_trace_enabled() {
 class Processor::Impl {
 public:
   Impl() : dram_sim_(VX_CFG_PLATFORM_MEMORY_NUM_BANKS, VX_CFG_PLATFORM_MEMORY_DATA_SIZE, MEM_CLOCK_RATIO) {
+  #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+    for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
+      phy_[c].configure(c, VX_DRAM_CHANNELS);
+    }
+  #endif
     // force random values for uninitialized signals
     Verilated::randReset(VERILATOR_RESET_VALUE);
     Verilated::randSeed(50);
@@ -522,7 +550,9 @@ public:
   void attach_ram(RAM* ram) {
     ram_ = ram;
   #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
-    phy_.set_ram(ram);
+    for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
+      phy_[c].set_ram(ram);
+    }
   #endif
   }
 
@@ -585,7 +615,7 @@ public:
         + (require_timer_ref ? (2u * VX_DRAM_T_REFI + 1024u) : 0u);
     for (uint32_t i = 0; i < wait_limit && dram_saw_enabled_
          && (dram_idle_cycles_ < DRAM_DRAIN_IDLE_CYCLES
-             || (require_timer_ref && dram_timer_refs_ == 0)); ++i) {
+             || (require_timer_ref && !this->dram_channels_refreshed())); ++i) {
       this->tick();
     }
   #endif
@@ -593,22 +623,59 @@ public:
     this->cout_flush();
 
   #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+    uint64_t phy_writes_total = 0;
+    uint64_t phy_reads_total = 0;
+    uint64_t phy_refs_total = 0;
+    uint64_t refs_in_window_total = 0;
+    uint64_t bw_bytes = 0;
+    uint64_t bw_data_blocks = 0;
+    uint64_t bw_check_blocks = 0;
+    uint32_t ecc_corrected_total = 0;
+    uint32_t ecc_uncorrected_total = 0;
+    uint32_t ecc_sticky_total = 0;
+    uint32_t ecc_uncorr_total = 0;
+    uint32_t ecc_syndrome_total = 0;
+    uint64_t first_access = 0;
+    uint64_t last_access = 0;
+    bool has_access = false;
+    for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
+      phy_writes_total += static_cast<uint64_t>(phy_[c].write_commands());
+      phy_reads_total += static_cast<uint64_t>(phy_[c].read_commands());
+      phy_refs_total += static_cast<uint64_t>(phy_[c].ref_commands());
+      refs_in_window_total += static_cast<uint64_t>(phy_[c].refs_in_active_window());
+      bw_bytes += phy_[c].access_bytes();
+      bw_data_blocks += static_cast<uint64_t>(phy_[c].data_blocks());
+      bw_check_blocks += static_cast<uint64_t>(phy_[c].check_blocks());
+      if (phy_[c].has_access()) {
+        if (!has_access || phy_[c].first_access_cycle() < first_access) {
+          first_access = phy_[c].first_access_cycle();
+        }
+        if (!has_access || phy_[c].last_access_cycle() > last_access) {
+          last_access = phy_[c].last_access_cycle();
+        }
+        has_access = true;
+      }
+      ecc_corrected_total += dram_port_get_u32(device_->dram_ecc_corrected_count, c);
+      ecc_uncorrected_total += dram_port_get_u32(device_->dram_ecc_uncorrected_count, c);
+      ecc_sticky_total |= (static_cast<unsigned>(device_->dram_ecc_fault_sticky >> c) & 1u);
+      ecc_uncorr_total |= (static_cast<unsigned>(device_->dram_ecc_fault_uncorrected >> c) & 1u);
+      ecc_syndrome_total |= static_cast<unsigned>((device_->dram_ecc_last_syndrome >> (c * 8)) & 0xffu);
+    }
     std::cout << "DRAM_PHY: enabled=" << (dram_saw_enabled_ ? 1 : 0)
               << " cycles=" << dram_cycles_
-              << " phy_writes=" << phy_.write_commands()
-              << " phy_reads=" << phy_.read_commands()
-              << " phy_refs=" << phy_.ref_commands()
+              << " phy_writes=" << phy_writes_total
+              << " phy_reads=" << phy_reads_total
+              << " phy_refs=" << phy_refs_total
               << " timer_refs=" << dram_timer_refs_
-              << " refs_in_window=" << phy_.refs_in_active_window()
-              << " ecc_corrected=" << static_cast<unsigned>(device_->dram_ecc_corrected_count)
-              << " ecc_uncorrected=" << static_cast<unsigned>(device_->dram_ecc_uncorrected_count)
-              << " ecc_sticky=" << (device_->dram_ecc_fault_sticky ? 1 : 0)
-              << " ecc_uncorr_sticky=" << (device_->dram_ecc_fault_uncorrected ? 1 : 0)
+              << " refs_in_window=" << refs_in_window_total
+              << " ecc_corrected=" << ecc_corrected_total
+              << " ecc_uncorrected=" << ecc_uncorrected_total
+              << " ecc_sticky=" << ecc_sticky_total
+              << " ecc_uncorr_sticky=" << ecc_uncorr_total
               << " ecc_syndrome=0x" << std::hex << std::setw(2) << std::setfill('0')
-              << static_cast<unsigned>(device_->dram_ecc_last_syndrome)
+              << ecc_syndrome_total
               << std::dec << std::setfill(' ') << std::endl;
-    const uint64_t bw_bytes = phy_.access_bytes();
-    const uint64_t bw_cycles = phy_.active_cycles();
+    const uint64_t bw_cycles = has_access ? (last_access - first_access + 1) : 0;
     const double bw_bpc = bw_cycles
         ? static_cast<double>(bw_bytes) / static_cast<double>(bw_cycles) : 0.0;
     const double bw_gbps = bw_bpc * VX_CFG_PLATFORM_CLOCK_RATE / 1000.0;
@@ -616,8 +683,8 @@ public:
         ? static_cast<double>(bw_bytes) / static_cast<double>(dram_cycles_) : 0.0;
     const double bw_run_gbps = bw_run_bpc * VX_CFG_PLATFORM_CLOCK_RATE / 1000.0;
     std::cout << "DRAM_BW: source=rtlsim bytes=" << bw_bytes
-              << " data_blocks=" << phy_.data_blocks()
-              << " check_blocks=" << phy_.check_blocks()
+              << " data_blocks=" << bw_data_blocks
+              << " check_blocks=" << bw_check_blocks
               << " cycles=" << bw_cycles
               << " bytes_per_cycle=" << std::fixed << std::setprecision(3) << bw_bpc
               << " GBps=" << bw_gbps
@@ -626,6 +693,39 @@ public:
               << " run_GBps=" << bw_run_gbps
               << " (behavioral PHY, active command window)"
               << std::defaultfloat << std::endl;
+  #if VX_DRAM_CHANNELS > 1
+    for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
+      const uint64_t ch_bytes = phy_[c].access_bytes();
+      const uint64_t ch_cycles = phy_[c].active_cycles();
+      const double ch_gbps = ch_cycles
+          ? (static_cast<double>(ch_bytes) / static_cast<double>(ch_cycles)
+             * VX_CFG_PLATFORM_CLOCK_RATE / 1000.0) : 0.0;
+      const double ch_run_gbps = dram_cycles_
+          ? (static_cast<double>(ch_bytes) / static_cast<double>(dram_cycles_)
+             * VX_CFG_PLATFORM_CLOCK_RATE / 1000.0) : 0.0;
+      const uint32_t ch_ecc_corrected =
+          dram_port_get_u32(device_->dram_ecc_corrected_count, c);
+      const uint32_t ch_ecc_uncorrected =
+          dram_port_get_u32(device_->dram_ecc_uncorrected_count, c);
+      std::cout << "DRAM_BW_CH: channel=" << c
+                << " bytes=" << ch_bytes
+                << " data_blocks=" << phy_[c].data_blocks()
+                << " check_blocks=" << phy_[c].check_blocks()
+                << " cycles=" << ch_cycles
+                << " GBps=" << std::fixed << std::setprecision(3) << ch_gbps
+                << " run_cycles=" << dram_cycles_
+                << " run_GBps=" << ch_run_gbps
+                << " phy_writes=" << phy_[c].write_commands()
+                << " phy_reads=" << phy_[c].read_commands()
+                << " phy_refs=" << phy_[c].ref_commands()
+                << " timer_refs=" << dram_channel_timer_refs_[c]
+                << " refs_in_window=" << phy_[c].refs_in_active_window()
+                << " enabled=" << (((device_->dram_enabled >> c) & 1u) ? 1 : 0)
+                << " ecc_corrected=" << ch_ecc_corrected
+                << " ecc_uncorrected=" << ch_ecc_uncorrected
+                << std::defaultfloat << std::endl;
+    }
+  #endif
   #endif
   }
 
@@ -712,7 +812,10 @@ private:
     this->mem_bus_eval(0);
 
   #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
-    const DramPhySample dram_sample = this->sample_dram_outputs();
+    std::array<DramPhySample, VX_DRAM_CHANNELS> dram_samples;
+    for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
+      dram_samples[c] = this->sample_dram_outputs(c);
+    }
   #endif
 
     device_->clk = 1;
@@ -721,7 +824,7 @@ private:
     this->mem_bus_eval(1);
 
   #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
-    this->dram_phy_eval(dram_sample);
+    this->dram_phy_eval(dram_samples);
   #endif
 
     dram_sim_.tick();
@@ -850,8 +953,20 @@ private:
   }
 
   #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+  bool dram_channels_refreshed() const {
+    for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
+      if (dram_channel_timer_refs_[c] == 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   void dram_phy_reset() {
-    phy_.reset();
+    for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
+      phy_[c].reset();
+      dram_channel_timer_refs_[c] = 0;
+    }
     dram_saw_enabled_ = false;
     dram_timer_refs_ = 0;
     dram_idle_cycles_ = 0;
@@ -860,44 +975,75 @@ private:
   }
 
   void apply_dram_inputs() {
-    device_->dram_phy_train_done = phy_.train_done() ? 1 : 0;
-    device_->dram_phy_cmd_ready = 1;
-    device_->dram_phy_wr_ready = 1;
-    device_->dram_phy_rd_valid = phy_.rd_valid() ? 1 : 0;
-    dram_block_to_port(device_->dram_phy_rd_data, phy_.rd_data());
+    uint32_t train_done_bits = 0;
+    uint32_t rd_valid_bits = 0;
+    for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
+      if (phy_[c].train_done()) {
+        train_done_bits |= (1u << c);
+      }
+      if (phy_[c].rd_valid()) {
+        rd_valid_bits |= (1u << c);
+      }
+      dram_block_to_port_at(device_->dram_phy_rd_data, c * 16, phy_[c].rd_data());
+    }
+    device_->dram_phy_train_done = train_done_bits;
+    device_->dram_phy_cmd_ready = (1u << VX_DRAM_CHANNELS) - 1u;
+    device_->dram_phy_wr_ready = (1u << VX_DRAM_CHANNELS) - 1u;
+    device_->dram_phy_rd_valid = rd_valid_bits;
   }
 
-  DramPhySample sample_dram_outputs() {
+  DramPhySample sample_dram_outputs(int c) {
+    constexpr int kBankBits = dram_clog2(
+        VX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS
+        * VX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP);
+    constexpr int kColBits = VX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS;
+    constexpr int kRowBits = VX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS;
     DramPhySample sample;
-    sample.train_req = device_->dram_phy_train_req != 0;
-    sample.cmd_valid = device_->dram_phy_cmd_valid != 0;
-    sample.cmd_type = static_cast<uint8_t>(device_->dram_phy_cmd_type);
-    sample.cmd_bank = static_cast<uint8_t>(device_->dram_phy_cmd_bank);
-    sample.cmd_row = static_cast<uint16_t>(device_->dram_phy_cmd_row);
-    sample.cmd_col = static_cast<uint8_t>(device_->dram_phy_cmd_col);
-    sample.wr_valid = device_->dram_phy_wr_valid != 0;
-    sample.wr_data = dram_port_to_block(device_->dram_phy_wr_data);
-    sample.wr_be = dram_port_to_u64(device_->dram_phy_wr_be);
-    sample.rd_ready = device_->dram_phy_rd_ready != 0;
-    sample.enabled = device_->dram_enabled != 0;
+    sample.train_req = ((device_->dram_phy_train_req >> c) & 1u) != 0;
+    sample.cmd_valid = ((device_->dram_phy_cmd_valid >> c) & 1u) != 0;
+    sample.cmd_type = static_cast<uint8_t>(
+        (device_->dram_phy_cmd_type >> (c * 3)) & 0x7u);
+    sample.cmd_bank = static_cast<uint8_t>(
+        (device_->dram_phy_cmd_bank >> (c * kBankBits))
+        & ((1u << kBankBits) - 1u));
+    sample.cmd_row = static_cast<uint16_t>(
+        (device_->dram_phy_cmd_row >> (c * kRowBits))
+        & ((1ull << kRowBits) - 1ull));
+    sample.cmd_col = static_cast<uint8_t>(
+        (device_->dram_phy_cmd_col >> (c * kColBits))
+        & ((1u << kColBits) - 1u));
+    sample.wr_valid = ((device_->dram_phy_wr_valid >> c) & 1u) != 0;
+    sample.wr_data = dram_port_to_block_at(device_->dram_phy_wr_data, c * 16);
+    sample.wr_be = dram_port_to_u64_at(device_->dram_phy_wr_be, c * 2);
+    sample.rd_ready = ((device_->dram_phy_rd_ready >> c) & 1u) != 0;
+    sample.enabled = ((device_->dram_enabled >> c) & 1u) != 0;
     return sample;
   }
 
-  void dram_phy_eval(const DramPhySample& sample) {
+  void dram_phy_eval(const std::array<DramPhySample, VX_DRAM_CHANNELS>& samples) {
     ++dram_cycles_;
-    if (sample.enabled) {
-      dram_saw_enabled_ = true;
+    bool any_cmd = false;
+    for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
+      if (samples[c].enabled) {
+        dram_saw_enabled_ = true;
+      }
+      if (samples[c].cmd_valid && phy_[c].cmd_ready()) {
+        any_cmd = true;
+      }
+      if (samples[c].enabled && samples[c].cmd_valid && phy_[c].cmd_ready()
+          && samples[c].cmd_type == DRAM_CMD_REF) {
+        ++dram_channel_timer_refs_[c];
+        ++dram_timer_refs_;
+      }
     }
-    if (sample.cmd_valid && phy_.cmd_ready()) {
+    if (any_cmd) {
       dram_idle_cycles_ = 0;
     } else if (dram_idle_cycles_ < 1000000) {
       ++dram_idle_cycles_;
     }
-    if (dram_saw_enabled_ && sample.cmd_valid && phy_.cmd_ready()
-        && sample.cmd_type == DRAM_CMD_REF) {
-      ++dram_timer_refs_;
+    for (int c = 0; c < VX_DRAM_CHANNELS; ++c) {
+      phy_[c].step(samples[c], dram_cycles_);
     }
-    phy_.step(sample, dram_cycles_);
   }
   #endif
 
@@ -938,7 +1084,8 @@ private:
   RAM* ram_;
 
   #if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
-  DramPhyModel phy_;
+  std::array<DramPhyModel, VX_DRAM_CHANNELS> phy_;
+  std::array<uint64_t, VX_DRAM_CHANNELS> dram_channel_timer_refs_{};
   bool dram_saw_enabled_ = false;
   uint64_t dram_timer_refs_ = 0;
   int dram_idle_cycles_ = 0;

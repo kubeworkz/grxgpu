@@ -125,6 +125,202 @@ tests:
   - tests/regression/copybuf
   - ci/dram_rtlsim_bw_case.py
   - ci/testcases/dram.yaml
+- id: stream-lpddr5-x16-2ch
+  via: script
+  # Two LPDDR5 x16 channels selected by VX_config through the DramSim model.
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+  run: >-
+    python3 ci/dram_stream_case.py
+    --std LPDDR5 --org LPDDR5_16Gb_x16 --timing LPDDR5_6400
+    --channel-width 16 --density 16384 --channels 2
+    --clock-mhz 400 --args=-n65536
+  touches:
+  - VX_config.toml
+  - sim/common/dram_sim.cpp
+  - sim/common/dram_configs.h
+  - sim/simx/mem
+  - tests/regression/copybuf
+  - ci/dram_stream_case.py
+  - ci/testcases/dram.yaml
+- id: stream-lpddr5-x16-4ch
+  via: script
+  # Four LPDDR5 x16 channels selected by VX_config through the DramSim model.
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+  run: >-
+    python3 ci/dram_stream_case.py
+    --std LPDDR5 --org LPDDR5_16Gb_x16 --timing LPDDR5_6400
+    --channel-width 16 --density 16384 --channels 4
+    --clock-mhz 400 --args=-n65536
+  touches:
+  - VX_config.toml
+  - sim/common/dram_sim.cpp
+  - sim/common/dram_configs.h
+  - sim/simx/mem
+  - tests/regression/copybuf
+  - ci/dram_stream_case.py
+  - ci/testcases/dram.yaml
+- id: rtl-bw-lpddr5-x16-2ch
+  via: script
+  # Bounded 1x4 two-channel LPDDR5 gate. Reports aggregate and per-channel
+  # behavioral-PHY bandwidth and enforces floors plus channel balance.
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536
+  run: >-
+    python3 ci/dram_rtlsim_bw_case.py
+    --std LPDDR5 --org LPDDR5_16Gb_x16 --timing LPDDR5_6400
+    --channel-width 16 --density 16384 --channels 2
+    --clock-mhz 400 --min-gbps 3.4 --min-run-gbps 1.6
+    --min-channel-share-pct 30 --args=-n128
+  touches:
+  - VX_config.toml
+  - ci/gen_config.py
+  - sim/rtlsim
+  - hw/rtl/Vortex.sv
+  - hw/rtl/VX_gpu_pkg.sv
+  - hw/rtl/mem
+  - tests/regression/copybuf
+  - ci/dram_rtlsim_bw_case.py
+  - ci/testcases/dram.yaml
+- id: rtl-bw-lpddr5-x16-4ch
+  via: script
+  # Bounded 1x4 four-channel LPDDR5 gate. Reports aggregate and per-channel
+  # behavioral-PHY bandwidth and enforces floors plus channel balance.
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536
+  run: >-
+    python3 ci/dram_rtlsim_bw_case.py
+    --std LPDDR5 --org LPDDR5_16Gb_x16 --timing LPDDR5_6400
+    --channel-width 16 --density 16384 --channels 4
+    --clock-mhz 400 --min-gbps 5.4 --min-run-gbps 1.7
+    --min-channel-share-pct 18 --args=-n128
+  touches:
+  - VX_config.toml
+  - ci/gen_config.py
+  - sim/rtlsim
+  - hw/rtl/Vortex.sv
+  - hw/rtl/VX_gpu_pkg.sv
+  - hw/rtl/mem
+  - tests/regression/copybuf
+  - ci/dram_rtlsim_bw_case.py
+  - ci/testcases/dram.yaml
+- id: model-parity-copy-2ch
+  check: model_parity
+  via: blackbox
+  # Two-channel LPDDR5 copybuf run: exact retired instructions and cycles
+  # within the default 5% tolerance on both drivers. The copy is large enough
+  # that DRAM timing dominates the fixed startup offset.
+  app: copybuf
+  args: -n512
+  shape: {clusters: 1, cores: 4}
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS=2
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536
+  touches:
+  - VX_config.toml
+  - ci/gen_config.py
+  - sim/common
+  - sim/simx/mem
+  - sim/rtlsim
+  - hw/rtl/Vortex.sv
+  - hw/rtl/VX_gpu_pkg.sv
+  - hw/rtl/mem
+  - tests/regression/copybuf
+  - ci/testcases/dram.yaml
+- id: model-parity-copy-4ch
+  check: model_parity
+  via: blackbox
+  # Four-channel LPDDR5 copybuf run: exact retired instructions and cycles
+  # within the default 5% tolerance on both drivers. The copy is large enough
+  # that DRAM timing dominates the fixed startup offset.
+  app: copybuf
+  args: -n512
+  shape: {clusters: 1, cores: 4}
+  configs: >-
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_STANDARD_LPDDR5
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ORG_LPDDR5_16Gb_x16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_TIMING_LPDDR5_6400
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_CHANNEL_WIDTH=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_DENSITY=16384
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE_ALL_BANK_TIMER
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANK_GROUPS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BANKS_PER_BANK_GROUP=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_ROW_BITS=16
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_COL_BITS=4
+    -DVX_CFG_PLATFORM_MEMORY_DRAM_BASE_ADDR=65536
+  touches:
+  - VX_config.toml
+  - ci/gen_config.py
+  - sim/common
+  - sim/simx/mem
+  - sim/rtlsim
+  - hw/rtl/Vortex.sv
+  - hw/rtl/VX_gpu_pkg.sv
+  - hw/rtl/mem
+  - tests/regression/copybuf
+  - ci/testcases/dram.yaml
 - id: model-parity-dense-map
   check: model_parity
   via: blackbox

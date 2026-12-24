@@ -241,7 +241,8 @@ def _dram_timing_for(timing: Any) -> Dict[str, int]:
 
 
 def _emit_dram_timing_macros(lines: List[str], d: Dialect, timing: Any,
-                              refresh_profile: Any, ecc_mode: Any) -> None:
+                              refresh_profile: Any, ecc_mode: Any,
+                              channels: Any = 1) -> None:
   profile = _dram_timing_for(timing)
   for name, value in profile.items():
     lines.append(f"{d.define()} VX_DRAM_{name} {value}")
@@ -249,6 +250,7 @@ def _emit_dram_timing_macros(lines: List[str], d: Dialect, timing: Any,
   ecc_on = 1 if str(ecc_mode) == "SECDED" else 0
   lines.append(f"{d.define()} VX_DRAM_REFRESH_TIMER_ENABLE {refresh_on}")
   lines.append(f"{d.define()} VX_DRAM_ECC_ENABLE {ecc_on}")
+  lines.append(f"{d.define()} VX_DRAM_CHANNELS {int(channels)}")
   lines.append("")
 
 
@@ -272,6 +274,10 @@ def _emit_dram_timing_macros_unresolved(lines: List[str], d: Dialect) -> None:
   lines.append(f"{d.define()} VX_DRAM_ECC_ENABLE 0")
   lines.append(f"{d.else_()}")
   lines.append(f"{d.define()} VX_DRAM_ECC_ENABLE 1")
+  lines.append(d.endif())
+  lines.append("")
+  lines.append(f"{d.ifndef()} VX_DRAM_CHANNELS")
+  lines.append(f"{d.define()} VX_DRAM_CHANNELS VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS")
   lines.append(d.endif())
   lines.append("")
 
@@ -1552,6 +1558,7 @@ def emit_resolved_header(cfg: Dict[str, Any], layout: Layout, enums: Dict[str, E
       cfg.get("VX_CFG_PLATFORM_MEMORY_DRAM_TIMING", ""),
       cfg.get("VX_CFG_PLATFORM_MEMORY_DRAM_REFRESH_PROFILE", "OFF"),
       cfg.get("VX_CFG_PLATFORM_MEMORY_DRAM_ECC_MODE", "SECDED"),
+      cfg.get("VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS", 1),
     )
   lines.append(f"{d.endif()}  // {guard}")
   return "\n".join(lines).rstrip() + "\n"
@@ -1649,6 +1656,19 @@ def main(argv: List[str]) -> int:
     for k in enums.keys():
       if k not in cfg:
         cfg[k] = r.resolve(k)
+
+    dram_channels = cfg.get("VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS", 1)
+    if dram_channels not in (1, 2, 4):
+      raise ValueError(
+        f"Invalid VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS={dram_channels}; "
+        "allowed values are 1, 2 and 4")
+    if cfg.get("VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE", False):
+      dram_banks = cfg.get("VX_CFG_PLATFORM_MEMORY_NUM_BANKS")
+      if dram_banks != dram_channels:
+        raise ValueError(
+          "VX_CFG_PLATFORM_MEMORY_NUM_BANKS={} must equal "
+          "VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS={} when DRAM is enabled"
+          .format(dram_banks, dram_channels))
 
     if args.format == "cflags":
       out = emit_cflags(cfg, layout, enums, hex_meta)

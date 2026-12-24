@@ -59,9 +59,18 @@ public:
 		: simobject_(simobject)
 		, config_(config)
 		, dram_sim_(config.num_banks, config.block_size, config.clock_ratio)
-		, dram_ctrl_enabled_(VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED != 0 && config.num_banks == 1)
+		, dram_ctrl_enabled_(VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED != 0
+			&& config.num_banks == VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS)
 		, ram_(nullptr)
 	{
+#if VX_CFG_PLATFORM_MEMORY_DRAM_ENABLED
+		if (config.num_banks != VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS) {
+			std::cerr << "Memory: NUM_BANKS=" << config.num_banks
+			          << " must equal DRAM_CHANNELS="
+			          << VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS << std::endl;
+			std::abort();
+		}
+#endif
 		char sname[100];
 		snprintf(sname, 100, "%s-xbar", simobject->name().c_str());
 		mem_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config.num_ports, config.num_banks,
@@ -153,23 +162,26 @@ public:
 	}
 
 	void tick() {
-		DramCtrlModel::Request ctrl_req_storage{};
-		const DramCtrlModel::Request* ctrl_req = nullptr;
+		DramCtrlModel::Request ctrl_req_storage[VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS]{};
+		const DramCtrlModel::Request* ctrl_reqs[VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS]{};
 		if (dram_ctrl_enabled_) {
-			if (!mem_xbar_->ReqOut.at(0).empty()) {
-				auto& mem_req = mem_xbar_->ReqOut.at(0).peek();
+			for (uint32_t ch = 0; ch < VX_CFG_PLATFORM_MEMORY_DRAM_CHANNELS; ++ch) {
+				if (mem_xbar_->ReqOut.at(ch).empty()) {
+					continue;
+				}
+				auto& mem_req = mem_xbar_->ReqOut.at(ch).peek();
 				if (this->is_ctrl_request(mem_req) && dram_ctrl_.can_accept(mem_req.addr)) {
-					auto req_args = this->prepare_dram_args(mem_req, 0);
-					ctrl_req_storage.addr = mem_req.addr;
-					ctrl_req_storage.is_write = mem_req.is_write();
-					ctrl_req_storage.partial = (mem_req.byteen != ~uint64_t(0));
-					ctrl_req_storage.cb = &Memory::Impl::on_dram_complete;
-					ctrl_req_storage.arg = req_args;
-					ctrl_req = &ctrl_req_storage;
-					mem_xbar_->ReqOut.at(0).pop();
+					auto req_args = this->prepare_dram_args(mem_req, ch);
+					ctrl_req_storage[ch].addr = DramCtrlModel::local_addr(mem_req.addr);
+					ctrl_req_storage[ch].is_write = mem_req.is_write();
+					ctrl_req_storage[ch].partial = (mem_req.byteen != ~uint64_t(0));
+					ctrl_req_storage[ch].cb = &Memory::Impl::on_dram_complete;
+					ctrl_req_storage[ch].arg = req_args;
+					ctrl_reqs[ch] = &ctrl_req_storage[ch];
+					mem_xbar_->ReqOut.at(ch).pop();
 				}
 			}
-			dram_ctrl_.tick(ctrl_req);
+			dram_ctrl_.tick(ctrl_reqs);
 		}
 		dram_sim_.tick();
 		// retry AMO responses that hit a full response channel earlier

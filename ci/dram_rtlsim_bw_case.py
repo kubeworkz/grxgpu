@@ -15,13 +15,20 @@ import sys
 
 DRAM_RE = re.compile(
     r"^DRAM: std=(\S+) org=(\S+) timing=(\S+) channel_width=(\d+) "
-    r"density=(\d+)Mb tx=\d+B channels=(\d+)$", re.M)
+    r"density=(\d+)Mb tx=\d+B channels=(\d+)(?: interleave_bits=\d+)?$", re.M)
 DRAM_PHY_RE = re.compile(r"^DRAM_PHY: (.+)$", re.M)
 DRAM_BW_RE = re.compile(
     r"^DRAM_BW: source=rtlsim bytes=(\d+) data_blocks=(\d+) "
     r"check_blocks=(\d+) cycles=(\d+) bytes_per_cycle=([0-9.]+) "
     r"GBps=([0-9.]+) at (\d+) MHz run_cycles=(\d+) run_GBps=([0-9.]+) "
     r"\(behavioral PHY, active command window\)$", re.M)
+DRAM_BW_CH_RE = re.compile(
+    r"^DRAM_BW_CH: channel=(\d+) bytes=(\d+) data_blocks=(\d+) "
+    r"check_blocks=(\d+) cycles=(\d+) GBps=([0-9.]+) "
+    r"run_cycles=(\d+) run_GBps=([0-9.]+) phy_writes=(\d+) "
+    r"phy_reads=(\d+) phy_refs=(\d+) timer_refs=(\d+) "
+    r"refs_in_window=(\d+) enabled=(\d+) ecc_corrected=(\d+) "
+    r"ecc_uncorrected=(\d+)$", re.M)
 
 
 def fail(message):
@@ -40,9 +47,10 @@ def main():
     parser.add_argument("--clock-mhz", type=int, default=400)
     parser.add_argument("--min-gbps", type=float, default=1.9)
     parser.add_argument("--min-run-gbps", type=float, default=0.9)
-    parser.add_argument("--peak-gbps", type=float, default=12.8)
+    parser.add_argument("--peak-gbps", type=float, default=None)
     parser.add_argument("--min-util-pct", type=float, default=0.0)
     parser.add_argument("--min-interleaved-refs", type=int, default=0)
+    parser.add_argument("--min-channel-share-pct", type=float, default=0.0)
     parser.add_argument("--min-ecc-corrected", type=int, default=0)
     parser.add_argument("--args", default="-n64")
     parser.add_argument("--blackbox-args",
@@ -184,7 +192,9 @@ def main():
         return fail("run_GBps {} != bytes/run_cycles * clock {:.3f}".format(
             run_gbps, expected_run_gbps))
 
-    util_pct = gbps / args.peak_gbps * 100.0 if args.peak_gbps > 0 else 0.0
+    peak_gbps = (args.peak_gbps if args.peak_gbps is not None
+                 else 12.8 * args.channels)
+    util_pct = gbps / peak_gbps * 100.0 if peak_gbps > 0 else 0.0
     if gbps < args.min_gbps:
         return fail("active-window bandwidth {:.3f} GB/s is below minimum "
                     "{:.3f} GB/s (bytes={}, cycles={})".format(
@@ -196,20 +206,103 @@ def main():
     if util_pct < args.min_util_pct:
         return fail("active-window utilization {:.1f}% is below minimum "
                     "{:.1f}% of {:.1f} GB/s peak".format(
-                        util_pct, args.min_util_pct, args.peak_gbps))
+                        util_pct, args.min_util_pct, peak_gbps))
+
+    channel_records = DRAM_BW_CH_RE.findall(out)
+    if args.channels > 1:
+        if len(channel_records) != args.channels:
+            return fail("expected {} DRAM_BW_CH lines, got {}".format(
+                args.channels, len(channel_records)))
+        seen = set()
+        sums = {"bytes": 0, "data": 0, "check": 0, "writes": 0,
+                "reads": 0, "refs": 0, "refs_window": 0}
+        for rec in channel_records:
+            (ch, ch_bytes, ch_data, ch_check, ch_cycles, ch_gbps,
+             ch_run_cycles, ch_run_gbps, ch_writes, ch_reads, ch_refs,
+             ch_timer_refs, ch_refs_window, ch_enabled, ch_ecc_corr,
+             ch_ecc_uncorr) = rec
+            ch = int(ch)
+            ch_bytes = int(ch_bytes)
+            ch_data = int(ch_data)
+            ch_check = int(ch_check)
+            ch_cycles = int(ch_cycles)
+            ch_run_cycles = int(ch_run_cycles)
+            ch_writes = int(ch_writes)
+            ch_reads = int(ch_reads)
+            ch_refs = int(ch_refs)
+            ch_timer_refs = int(ch_timer_refs)
+            ch_refs_window = int(ch_refs_window)
+            ch_enabled = int(ch_enabled)
+            if ch >= args.channels or ch in seen:
+                return fail("invalid or duplicate DRAM_BW_CH channel {}".format(ch))
+            seen.add(ch)
+            if ch_enabled != 1:
+                return fail("DRAM channel {} was not enabled".format(ch))
+            if ch_bytes <= 0 or ch_data <= 0 or ch_check <= 0:
+                return fail("DRAM channel {} has empty data/check traffic"
+                            .format(ch))
+            if ch_writes <= 0 or ch_reads <= 0:
+                return fail("DRAM channel {} expected writes and reads"
+                            .format(ch))
+            if ch_refs <= 0 or ch_timer_refs <= 0:
+                return fail("DRAM channel {} expected timer refresh"
+                            .format(ch))
+            if ch_bytes != (ch_data + ch_check) * 64:
+                return fail("DRAM channel {} byte count {} != blocks * 64"
+                            .format(ch, ch_bytes))
+            if ch_writes + ch_reads != ch_data + ch_check:
+                return fail("DRAM channel {} writes+reads {} != blocks {}"
+                            .format(ch, ch_writes + ch_reads,
+                                    ch_data + ch_check))
+            if ch_cycles <= 0 or ch_cycles > run_cycles or ch_cycles > cycles:
+                return fail("DRAM channel {} active cycles {} outside run {}"
+                            .format(ch, ch_cycles, run_cycles))
+            expected_ch_bpc = ch_bytes / float(ch_cycles)
+            if abs(float(ch_gbps) - expected_ch_bpc * clock_mhz / 1000.0) > 0.002:
+                return fail("DRAM channel {} GBps mismatch".format(ch))
+            if ch_run_cycles != run_cycles:
+                return fail("DRAM channel {} run_cycles {} != {}"
+                            .format(ch, ch_run_cycles, run_cycles))
+            share = ch_bytes * 100.0 / bytes_moved
+            if share < args.min_channel_share_pct:
+                return fail(
+                    "DRAM channel {} carries {:.1f}% of bytes, below minimum "
+                    "{:.1f}%".format(ch, share, args.min_channel_share_pct))
+            sums["bytes"] += ch_bytes
+            sums["data"] += ch_data
+            sums["check"] += ch_check
+            sums["writes"] += ch_writes
+            sums["reads"] += ch_reads
+            sums["refs"] += ch_refs
+            sums["refs_window"] += ch_refs_window
+        if len(seen) != args.channels:
+            return fail("missing DRAM channel records")
+        if sums["bytes"] != bytes_moved:
+            return fail("per-channel bytes sum {} != aggregate {}"
+                        .format(sums["bytes"], bytes_moved))
+        if sums["data"] != data_blocks or sums["check"] != check_blocks:
+            return fail("per-channel block sums do not match aggregate")
+        if sums["writes"] != phy_writes or sums["reads"] != phy_reads:
+            return fail("per-channel PHY write/read sums do not match aggregate")
+        if sums["refs"] != phy_refs:
+            return fail("per-channel PHY ref sum {} != aggregate {}"
+                        .format(sums["refs"], phy_refs))
+        if sums["refs_window"] != refs_in_window:
+            return fail("per-channel refs_in_window sum {} != aggregate {}"
+                        .format(sums["refs_window"], refs_in_window))
 
     print("DRAM-RTLSIM-BW-CASE: active_window_gbps={:.3f} min_gbps={:.3f} "
           "util_pct={:.1f} min_util_pct={:.1f} peak_gbps={:.1f} "
-          "run_gbps={:.3f} min_run_gbps={:.3f} "
+          "run_gbps={:.3f} min_run_gbps={:.3f} channels={} "
           "bytes={} data_blocks={} check_blocks={} cycles={} "
           "run_cycles={} bytes_per_cycle={:.3f} clock_mhz={} "
           "phy_writes={} phy_reads={} timer_refs={} refs_in_window={} "
           "ecc_corrected={} ecc_uncorrected={}".format(
               gbps, args.min_gbps, util_pct, args.min_util_pct,
-              args.peak_gbps, run_gbps, args.min_run_gbps, bytes_moved,
-              data_blocks, check_blocks, cycles, run_cycles, bytes_per_cycle,
-              clock_mhz, phy_writes, phy_reads, timer_refs, refs_in_window,
-              ecc_corrected, ecc_uncorrected))
+              peak_gbps, run_gbps, args.min_run_gbps, args.channels,
+              bytes_moved, data_blocks, check_blocks, cycles, run_cycles,
+              bytes_per_cycle, clock_mhz, phy_writes, phy_reads, timer_refs,
+              refs_in_window, ecc_corrected, ecc_uncorrected))
     return 0
 
 
