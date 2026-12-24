@@ -17,10 +17,12 @@ outside this plan.
 ## 1. Milestone goal
 
 A two-channel build selects `LPDDR5` x16, 16 Gb, 6400 MT/s on two channels
-from `VX_config.toml`. One 1 GiB DRAM window at `0x4000_0000`–`0x8000_0000`
-interleaves 64 B blocks across the two channels. Both channels run independent
-controllers with their own timing, refresh timer, ECC counters and fault state.
-Traffic from every memory port reaches both channels without starvation.
+from `VX_config.toml`. The single-channel decode stays a dense 23-bit, 512 MiB
+window. Two channels do not share that 512 MiB window; L1 needs a new 1 GiB
+two-channel window at `0x4000_0000`–`0x8000_0000` that interleaves 64 B blocks
+across the two channels. Both channels run independent controllers with their
+own timing, refresh timer, ECC counters and fault state. Traffic from every
+memory port reaches both channels without starvation.
 
 At the end of L1:
 
@@ -73,23 +75,53 @@ Validation:
 
 ### 2.2 Window and channel decode
 
-Keep one DRAM window and do not move its base: the T0 test-SRAM window starts
-at `0x8000_0000`, so a second 1 GiB window would collide with it. Two channels
-share the existing 1 GiB window by one-block (64 B) interleave:
+Single-channel decode is dense over the 8 data columns per row. It uses
+`VX_DRAM_DATA_COL_BITS = 3` and
+`VX_DRAM_ADDR_WIDTH = DATA_COL_BITS + BANK_BITS + ROW_BITS = 23` bits for the
+LPDDR5 geometry. The single-channel window is therefore 512 MiB, and the
+physical ECC check column (`CHECK_COL=8`) is outside the logical block range:
 
 ```text
-block_index   = (addr - DRAM_BASE_ADDR) / 64
-channel       = block_index[0]              # channels=2; 0 when channels=1
-channel_addr  = block_index >> $clog2(CHANNELS)
+DATA_COL_BITS      = 3
+CHANNEL_ADDR_BITS  = 3 + 4 + 16 = 23
+single-channel window blocks = 1 << 23 = 512 MiB
 ```
 
-- The window bounds and size stay the same for channels=1 and channels=2.
-- Each channel maps 512 MiB of the window; the rest of each LPDDR5 device
-  capacity is unused in L1. Do not enlarge the window.
-- A block never spans channels. `channel_addr` must fit `ADDR_WIDTH` bits; add
-  a static assertion that `CHANNEL_ADDR_BITS + $clog2(CHANNELS) >= ADDR_WIDTH`
-  or that the window is sized from `ADDR_WIDTH` so the decode is lossless.
-- Requests outside the window still pass to `ext_if` unchanged.
+**Two channels do not share the single-channel 512 MiB window.** Sharing it
+would give each channel only 256 MiB. L1 needs a new two-channel window plan:
+a 1 GiB window at the existing base `0x4000_0000`–`0x8000_0000`, with one
+64 B block interleaved between channels. This keeps the base fixed and ends at
+the T0 test-SRAM window at `0x8000_0000`; it does not collide with it. The
+single-channel window stays at `0x4000_0000`–`0x6000_0000` and is unchanged;
+the upper 512 MiB is unused by `channels=1`.
+
+Parameterize the logical window from the channel count:
+
+```text
+WINDOW_ADDR_BITS = CHANNEL_ADDR_BITS + $clog2(CHANNELS)
+window_blocks    = 1 << WINDOW_ADDR_BITS
+window_size      = CHANNELS * 512 MiB     # 512 MiB for 1ch, 1 GiB for 2ch
+
+block_index      = (addr - DRAM_BASE_ADDR) / 64
+channel          = (CHANNELS == 1) ? 0 : block_index[0]
+channel_addr     = block_index >> $clog2(CHANNELS)
+```
+
+- `channels=1`: `WINDOW_ADDR_BITS=23`, 512 MiB window, `channel=0`, and
+  `channel_addr` is the 23-bit dense block address. The single-channel window,
+  decode and behavior do not move.
+- `channels=2`: `WINDOW_ADDR_BITS=24`, new 1 GiB window, `channel` is
+  `block_index[0]`, and `channel_addr` is 23 bits. Each channel maps a full
+  512 MiB dense address space; channel 0 gets even block indices and channel 1
+  gets odd block indices.
+- Each channel's 23-bit `channel_addr` uses the dense 3-bit data-column
+  translation in `VX_dram_attach`. The ECC check column stays physical column
+  8 and is never a logical block address.
+- Add static assertions that
+  `WINDOW_ADDR_BITS == CHANNEL_ADDR_BITS + $clog2(CHANNELS)` and that
+  `channel_addr` fits `CHANNEL_ADDR_BITS`; the decode must be lossless.
+- Requests outside the selected window still pass to `ext_if` unchanged. For
+  `channels=2`, the window is `0x4000_0000`–`0x8000_0000` (1 GiB).
 - The model's channel mapping must match this block-bit decode. Verify the
   ramulator front-end channel mapping with two channel-local addresses and fix
   any mismatch before the stream gate; do not accept different interleave in
@@ -118,8 +150,9 @@ ports and the same module name for `Vortex.sv`, the attach bench and the shim.
   or unpacked arrays that survive Verilator 5.046; document the chosen shape
   once in the attach header and apply it to `Vortex.sv`, `rtlsim_shim.sv` and
   the benches.
-- Keep the single-channel case bit-identical in behavior: same window, same
-  address map, same PHY pins for channel 0, same counters.
+- Keep the single-channel case bit-identical in behavior: same 23-bit,
+  512 MiB window, same dense address map, same PHY pins for channel 0, same
+  counters. Do not enlarge the single-channel window for L1.
 
 ### 3.2 Per-channel tags and responses
 
@@ -190,9 +223,9 @@ ports and the same module name for `Vortex.sv`, the attach bench and the shim.
   under `VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE`, with channel-indexed command,
   write, read, training and status signals.
 - `sim/rtlsim/processor.cpp`: keep one behavioral `DramPhyModel` per channel.
-  Bind each model to the same RAM with the matching channel address offset so
-  channel 0 and channel 1 map 512 MiB slices of the DRAM window and do not
-  alias.
+  Bind each model to the same RAM with the matching channel map so channel 0
+  and channel 1 each map their 512 MiB dense address space inside the 1 GiB
+  two-channel window and do not alias.
 - `DRAM_PHY` and `DRAM_BW`: report per-channel counts and a summed `DRAM_BW`
   aggregate line. Keep `source=rtlsim`, block/byte accounting and the active
   command window definition unchanged. For two channels, define the active
@@ -217,8 +250,8 @@ Extend `hw/unittest/dram_attach/` with a two-channel build:
 
 1. **Decode boundaries.** Requests to the last block of channel 0 and the first
    block of channel 1 land on the expected channel; a request outside the 1 GiB
-   window still uses `ext_if`; no address in the window maps outside
-   `ADDR_WIDTH` bits.
+   two-channel window still uses `ext_if`; no address in the window maps
+   outside `ADDR_WIDTH` bits.
 2. **Tags and responses.** Two ports issue overlapping reads and writes to both
    channels, return responses out of order, and check port, tag, data and ECC
    status. Include a same-cycle response collision on one port and a stalled
@@ -340,10 +373,10 @@ shape after the SimX timing model mirrors the two-channel RTL behavior:
 
 ## 6. Risks and open questions
 
-1. **Window capacity.** Sharing the 1 GiB window gives 512 MiB per channel.
-   That is below each LPDDR5 device capacity; L2 must decide whether the
-   4-channel target keeps the window or relocates the test-SRAM window. Record
-   the limit in the stream evidence.
+1. **Window capacity.** The new 1 GiB two-channel window gives 512 MiB per
+   channel. That is below each LPDDR5 device capacity; L2 must decide whether
+   the 4-channel target keeps the window or relocates the test-SRAM window.
+   Record the limit in the stream evidence.
 2. **Model channel map.** Ramulator's address-to-channel mapping must match
    the RTL block-bit decode. Check and align it in SimX before trusting stream
    parity; a mismatch is a model bug, not a tolerance issue.
