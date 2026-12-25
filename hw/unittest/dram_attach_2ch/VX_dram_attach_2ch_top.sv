@@ -71,6 +71,7 @@ module VX_dram_attach_2ch_top import VX_gpu_pkg::*; #(
     input  wire [VX_DRAM_CHANNELS*7-1:0]            ecc_inject_lane,
     input  wire [VX_DRAM_CHANNELS-1:0]              ecc_inject_double,
     input  wire [VX_DRAM_CHANNELS-1:0]              ecc_fault_clear,
+    input  wire                                     fault_channel_tag_mismatch,
 
     output wire [VX_DRAM_CHANNELS-1:0]              phy_train_req,
     input  wire [VX_DRAM_CHANNELS-1:0]              phy_train_done,
@@ -165,7 +166,8 @@ module VX_dram_attach_2ch_top import VX_gpu_pkg::*; #(
         .NUM_CHANNELS (2),
         .DATA_SIZE (DATA_SIZE),
         .TAG_WIDTH (TAG_WIDTH),
-        .ECC_INJECT_ENABLE (ECC_INJECT_ENABLE)
+        .ECC_INJECT_ENABLE (ECC_INJECT_ENABLE),
+        .SIM_CHANNEL_TAG_FAULT_ENABLE (1)
     ) dut (
         .clk        (clk),
         .reset      (reset),
@@ -179,6 +181,7 @@ module VX_dram_attach_2ch_top import VX_gpu_pkg::*; #(
         .ecc_inject_lane(ecc_inject_lane),
         .ecc_inject_double(ecc_inject_double),
         .ecc_fault_clear(ecc_fault_clear),
+        .fault_corrupt_channel_tag(fault_channel_tag_mismatch),
         .train_req  (phy_train_req),
         .train_done (phy_train_done),
         .cmd_valid  (phy_cmd_valid),

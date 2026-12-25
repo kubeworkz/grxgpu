@@ -179,6 +179,7 @@ module VX_dram_attach_4ch_top import VX_gpu_pkg::*; #(
         .ecc_inject_lane(ecc_inject_lane),
         .ecc_inject_double(ecc_inject_double),
         .ecc_fault_clear(ecc_fault_clear),
+        .fault_corrupt_channel_tag(1'b0),
         .train_req  (phy_train_req),
         .train_done (phy_train_done),
         .cmd_valid  (phy_cmd_valid),

@@ -51,7 +51,8 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
     parameter [31:0] T_RRD_L = VX_DRAM_T_RRD_L,
     parameter [31:0] T_FAW   = VX_DRAM_T_FAW,
     parameter ECC_ENABLE     = VX_DRAM_ECC_ENABLE,
-    parameter ECC_INJECT_ENABLE = 0
+    parameter ECC_INJECT_ENABLE = 0,
+    parameter SIM_CHANNEL_TAG_FAULT_ENABLE = 0
 ) (
     input  wire                     clk,
     input  wire                     reset,
@@ -68,6 +69,7 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
     input  wire [NUM_CHANNELS*7-1:0]            ecc_inject_lane,
     input  wire [NUM_CHANNELS-1:0]              ecc_inject_double,
     input  wire [NUM_CHANNELS-1:0]              ecc_fault_clear,
+    input  wire                                 fault_corrupt_channel_tag,
 
     output wire [NUM_CHANNELS-1:0]              train_req,
     input  wire [NUM_CHANNELS-1:0]              train_done,
@@ -210,16 +212,29 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
     end
 
     wire [DATA_WIDTH-1:0]     c_rsp_rdata [NUM_CHANNELS];
+    wire [CTRL_TAG_WIDTH-1:0] c_rsp_tag_raw [NUM_CHANNELS];
     wire [CTRL_TAG_WIDTH-1:0] c_rsp_tag [NUM_CHANNELS];
     wire [NUM_CHANNELS-1:0]   c_rsp_valid;
     wire [PORT_BITS-1:0]      c_rsp_port [NUM_CHANNELS];
     wire [CHANNEL_BITS-1:0]   c_rsp_chan [NUM_CHANNELS];
     wire [TAG_WIDTH-1:0]      c_rsp_tag_orig [NUM_CHANNELS];
 
+    for (genvar cc = 0; cc < NUM_CHANNELS; ++cc) begin : g_rsp_tag_fault
+        assign c_rsp_tag[cc] =
+            ((SIM_CHANNEL_TAG_FAULT_ENABLE != 0) && fault_corrupt_channel_tag)
+                ? (c_rsp_tag_raw[cc] ^ (CTRL_TAG_WIDTH'(1) << (TAG_WIDTH + PORT_BITS)))
+                : c_rsp_tag_raw[cc];
+    end
+
     for (genvar cc = 0; cc < NUM_CHANNELS; ++cc) begin : g_response_fields
         assign c_rsp_port[cc] = c_rsp_tag[cc][TAG_WIDTH +: PORT_BITS];
         assign c_rsp_chan[cc] = c_rsp_tag[cc][TAG_WIDTH + PORT_BITS +: CHANNEL_BITS];
         assign c_rsp_tag_orig[cc] = c_rsp_tag[cc][TAG_WIDTH-1:0];
+    end
+
+    for (genvar cc = 0; cc < NUM_CHANNELS; ++cc) begin : g_rsp_tag_check
+        `RUNTIME_ASSERT(!(c_rsp_valid[cc] && (c_rsp_chan[cc] != CHANNEL_BITS'(cc))),
+                       ("DRAM channel %0d response tag channel mismatch", cc))
     end
 
     // Per-port response arbitration across channels. A channel holds its
@@ -374,7 +389,7 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
             .rsp_valid             (c_ctrl_rsp_valid),
             .rsp_ready             (ctrl_rsp_ready_r[cc]),
             .rsp_rdata             (c_rsp_rdata[cc]),
-            .rsp_tag               (c_rsp_tag[cc]),
+            .rsp_tag               (c_rsp_tag_raw[cc]),
             `UNUSED_PIN(rsp_ecc_corrected),
             `UNUSED_PIN(rsp_ecc_uncorrected),
             .refresh_req           (refresh_req[cc]),

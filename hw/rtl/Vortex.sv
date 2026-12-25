@@ -227,6 +227,7 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
         .ecc_inject_lane('0),
         .ecc_inject_double('0),
         .ecc_fault_clear('0),
+        .fault_corrupt_channel_tag(1'b0),
         .train_req  (dram_phy_train_req),
         .train_done (dram_phy_train_done),
         .cmd_valid  (dram_phy_cmd_valid),

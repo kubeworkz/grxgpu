@@ -344,6 +344,7 @@ public:
   uint32_t geom_window_base() { return sim_->geom_window_base; }
   uint32_t geom_window_size() { return sim_->geom_window_size; }
   void set_ext_req_ready(bool ready) { drive_ext_req_ready_ = ready; }
+  void set_fault_channel_tag_mismatch(bool on) { drive_fault_channel_tag_ = on; }
 
   bool offer_request(int port, bool write, uint32_t addr, const Block& data,
                      uint64_t byteen, uint8_t tag) {
@@ -534,6 +535,7 @@ private:
   }
 
   void apply_drive() {
+    sim_->fault_channel_tag_mismatch = drive_fault_channel_tag_ ? 1 : 0;
     sim_->e0_req_ready = drive_ext_req_ready_ ? 1 : 0;
     sim_->e0_rsp_valid = 0;
     block_to_port_at(sim_->e0_rsp_data, 0, Block{});
@@ -589,6 +591,7 @@ private:
   std::vector<MemRsp> responses_;
   std::vector<ExtReq> ext_reqs_;
   bool drive_ext_req_ready_ = true;
+  bool drive_fault_channel_tag_ = false;
 
   bool drive_req_valid_[2] = {};
   bool drive_req_rw_[2] = {};
@@ -772,11 +775,33 @@ void case_per_channel_ecc_isolation() {
               h.ecc_corrected_count(1), h.ecc_last_syndrome(1));
 }
 
+void case_channel_tag_mismatch_fails() {
+  Harness h;
+  h.startup();
+  Verilated::threadContextp()->fatalOnError(false);
+  Verilated::threadContextp()->gotError(false);
+  Verilated::threadContextp()->gotFinish(false);
+  h.set_fault_channel_tag_mismatch(true);
+  h.submit_read(0, WINDOW_BASE_BLK, 0x71);
+  bool raised = false;
+  for (int i = 0; i < 2000 && !raised; ++i) {
+    h.tick();
+    raised = Verilated::threadContextp()->gotError();
+  }
+  h.set_fault_channel_tag_mismatch(false);
+  Verilated::threadContextp()->fatalOnError(true);
+  check(raised, "channel-tag mismatch did not raise a simulation error");
+  Verilated::threadContextp()->gotError(false);
+  Verilated::threadContextp()->gotFinish(false);
+  std::printf("channel-tag mismatch fails simulation: ok\n");
+}
+
 }  // namespace
 
 int main() {
   case_two_channel_decode();
   case_per_channel_ecc_isolation();
+  case_channel_tag_mismatch_fails();
   std::printf("PASSED!\n");
   return 0;
 }
