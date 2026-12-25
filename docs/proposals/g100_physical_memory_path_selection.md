@@ -58,9 +58,11 @@ and supplier confirm them.
 6. **T0-A boundary:** **unchanged.** T0-A remains JTAG plus the 256 KB test
    SRAM on QFN-128 with the memory port unbonded. Bonded memory belongs to
    this later package revision (T0-B or first product revision), not to T0-A.
-7. **HBM3e gate:** no HBM3e product commitment until supplier PHY, silicon
-   interposer, package, thermal and PDK evidence exists. The HBM3e evidence
-   gate is recorded in §6 and keeps Track H at H0/H1/H4.
+7. **HBM3e gate:** HBM3e is not the next product target. Re-open it only after
+   the LPDDR5 multi-channel product has measured, passing memory fabric, LLC
+   behavior, a driver/runtime path and an approved area/power budget, plus
+   supplier PHY, silicon interposer, package, thermal and PDK evidence. Both
+   parts of the gate are recorded in §6 and keep Track H at H-R/H0/H1/H4.
 
 ---
 
@@ -219,11 +221,22 @@ affected SI/PI analysis.
 
 ---
 
-## 6. HBM3e minimum evidence before any product commitment
+## 6. HBM3e re-open gate and minimum evidence before any product commitment
 
-HBM3e is a separate Track H stretch path. This record selects no HBM3e
-supplier, stack, interposer or package and adds no HBM3e profile or RTL. The
-following evidence is required at H0/H1/H4 before any product commitment:
+HBM3e is a separate Track H stretch path, not the next product target. This
+record selects no HBM3e supplier, stack, interposer or package and adds no
+HBM3e profile or RTL. HBM3e stays closed until the LPDDR5 multi-channel product
+has all four Track L prerequisites:
+
+| Prerequisite | Evidence | Owner / gate |
+|---|---|---|
+| Measured, passing memory fabric | Four-channel LPDDR5 target (and two-channel bring-up where applicable) stream/copy results with full configuration; training/init, parity, refresh and ECC gates pass; labeled model, board or silicon | VER + CTRL / Track L L2-L3 |
+| LLC behavior | Shared-LLC behavior measured and recorded, or product decision records that no shared LLC is added; sizing from measurement | SoC + VER + COM / Track L L2-L3 |
+| Driver/runtime path | Driver and runtime load and run a stated workload through the multi-channel DRAM window on the product build path, with status, telemetry and error reporting | Runtime + Driver + VER / Track L L3 |
+| Approved area/power budget | Product decision approves LPDDR5 multi-channel area, power, package and thermal budget for the target configuration | Product + SI/PI + PKG / Track L L2-L3 |
+
+After Track L prerequisites exist, the following supplier and physical evidence
+is required at H0/H1/H4 before any HBM3e product commitment:
 
 | Evidence | Required content | Owner / gate |
 |---|---|---|
@@ -235,9 +248,10 @@ following evidence is required at H0/H1/H4 before any product commitment:
 | Timing/channel profile | Reviewed JEDEC or vendor timing profile, stack/channel/pseudo-channel map and refresh/ECC assumptions | SoC + VER / H0, H1 |
 | ECC behavior | HBM3e on-die/stack ECC policy and software-visible fault behavior per [DRAM ECC Reporting](../designs/dram_ecc_reporting.md) | SoC + VER / H1 |
 
-Until H0 evidence exists, do not build an HBM3e product target, buy HBM3e IP,
-freeze an HBM package or present an HBM3e bandwidth figure as a result. The
-HBM3e ECC policy is decided, but the HBM3e path remains gated.
+Until the four Track L prerequisites and the H0 evidence exist, do not build
+an HBM3e product target, buy HBM3e IP, freeze an HBM package or present an
+HBM3e bandwidth figure as a result. The HBM3e ECC policy is decided, but the
+HBM3e path remains gated.
 
 ---
 
@@ -252,7 +266,7 @@ HBM3e ECC policy is decided, but the HBM3e path remains gated.
 | P-5 | Freeze provisional ball map, 150 signal / 214 power-ground allocation and thermal pad (D-34, D-35) | Revisioned ball map with pin/net names |
 | P-6 | Run pre-layout and post-layout SI/PI review, escape study and rail current estimates (D-36, D-37, D-38) | SI/PI/IR-drop report signed by owner |
 | P-7 | Confirm T0-A QFN-128 boundary remains unchanged (D-40) | Interface contract signoff |
-| P-8 | Keep HBM3e at H0 until the §6 evidence exists | Track H gate record |
+| P-8 | Keep HBM3e closed until the Track L prerequisites and §6 H0 evidence exist; do not build HBM3e as the next product target | Track H H-R/H0 gate record |
 
 No RTL, `VX_config.toml`, simulation case, package file or board file is
 changed by this selection record.

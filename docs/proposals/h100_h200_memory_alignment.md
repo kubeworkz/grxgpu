@@ -10,8 +10,8 @@ approved product target. The first milestone is only a config-driven
 single-channel baseline. The next product target is a **wider multi-channel
 LPDDR5 path** (Track L); **HBM3e is a separate long-term/stretch track**
 (Track H) behind PDK, package, interposer and supplier-PHY gates. HBM3e
-profiles, HBM multi-stack work and 50 MB shared LLC work stay behind their
-track gates in §4.
+profiles, HBM multi-stack work and 50 MB shared LLC work stay behind the
+Track H re-open gate (H-R) and H0/H1 in §4.
 **Related:** [Path B DRAM proposal](dram_path_b.md) owns the first LPDDR5
 channel and its verification; [G100 / Hopper Parity](g100_hopper_parity.md)
 records F5; [memory controller and I/O plan](g100_memory_controller_and_io_driver_plan.md)
@@ -40,9 +40,12 @@ The reference target has five parts:
 5. After the single-channel gate in §4, take the wider LPDDR5 product track:
    two channels first and four channels as the target option. The H100 50 MB
    L2 is a reference point, not an immediate design requirement.
-6. Keep the HBM3e track separate. Add HBM3/HBM3e profiles, multi-stack HBM
-   support and any shared LLC work only after the Track H gates in §4 are
-   approved by a product decision and an area/power budget.
+6. Keep the HBM3e track separate. Re-open HBM3e only after the LPDDR5
+   multi-channel product has a measured, passing memory fabric, recorded LLC
+   behavior, a working driver/runtime path and an approved area/power budget.
+   Add HBM3/HBM3e profiles, multi-stack HBM support and any shared LLC work
+   only after the Track H re-open gate (H-R) and H0/H1 in §4 pass. Until then,
+   do not build HBM3e as the next product target.
 
 A bandwidth number is a result only after a stated workload, configuration and
 driver measure it. Datasheet peak bandwidth is a ceiling, not an achievement.
@@ -197,11 +200,21 @@ starts after gate L0.
 
 ### Track H — HBM3e long-term / stretch track (separate, not next product target)
 
-HBM3e does not block Track L, and Track L does not promise HBM. No Track H
-profile or RTL work starts before gate H0.
+HBM3e does not block Track L, and Track L does not promise HBM. HBM3e stays
+closed until the Track L product has all four re-open prerequisites below.
+No Track H profile, RTL, vendor order or product commitment starts before
+gate H-R and gate H0.
+
+| Re-open prerequisite | Evidence required |
+|---|---|
+| R-L1: Measured, passing memory fabric | Four-channel LPDDR5 target (and two-channel bring-up where applicable) stream/copy cases report measured GB/s with full configuration; training/init, parity, refresh and ECC gates pass; results state model, board or silicon and include no failing memory-fabric gate |
+| R-L2: LLC behavior | Shared-LLC behavior for the LPDDR5 product is measured and recorded, or a product decision records that no shared LLC is added; sizing follows measurement, and no HBM-class LLC target is implied |
+| R-L3: Driver/runtime path | Driver and runtime load and run a stated workload through the multi-channel DRAM window on the product build path, with status, telemetry and error reporting; JTAG-only or model-only results do not count |
+| R-L4: Approved area/power budget | Product decision approves the LPDDR5 multi-channel area, power, package and thermal budget for the target configuration; HBM3e estimates do not substitute for this approval |
 
 | Gate | Work | Gate to pass before the next |
 |---|---|---|
+| H-R | Re-open gate | Track L product evidence R-L1 through R-L4 is complete and recorded | All four prerequisites are met before H0 work starts |
 | H0 | Supplier and physical gate | Named advanced node/PDK, HBM3e PHY hard IP quote, silicon interposer and package path, power-delivery and signal-integrity plan, and a reviewed JEDEC or vendor timing profile and channel map; the required evidence is listed in [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §6 |
 | H1 | Model profiles and ECC policy | HBM3e profiles added and marked approximate until a reviewed profile exists; HBM on-die/stack ECC forwarding, counters, injection and fault behavior defined and approved. Policy is recorded in [DRAM ECC reporting](../designs/dram_ecc_reporting.md); HBM3e profiles and RTL remain gated |
 | H2 | Multi-stack fabric and optional shared LLC | Address decode for stack, channel, pseudo-channel, bank group, bank, row and column; per-channel tags and fair arbitration; selected stack profile runs a stream kernel with measured GB/s; shared-LLC test passes if in scope, sized from measurement; existing SRAM and LPDDR5 paths still pass; SimX/RTLSim parity holds |
@@ -211,11 +224,13 @@ profile or RTL work starts before gate H0.
 ### Product gate
 
 Track L gates start when M1 and M2 pass and one channel reaches the agreed
-stream-efficiency floors in §2.1. Track H gates need their own product
-decision, approved area and power budget, and the supplier and package
-conditions in H0. Until the relevant track gate passes, do not add HBM3e or
-H100/H200 profiles, multi-stack HBM work, multi-channel work or a 50 MB shared
-LLC.
+stream-efficiency floors in §2.1. Track H gates need the Track L product
+re-open gate H-R (measured, passing memory fabric, LLC behavior, driver/runtime
+path and approved area/power budget), their own product decision, and the
+supplier and package conditions in H0. Until the relevant track gate passes,
+do not add HBM3e or H100/H200 profiles, multi-stack HBM work, multi-channel
+work beyond the active Track L gate, or a 50 MB shared LLC. Until H-R and H0
+pass, do not build HBM3e as the next product target.
 
 ---
 
@@ -288,7 +303,8 @@ LLC.
    names them.
 7. **Track separation.** A Track L result does not authorize Track H work, and
    a Track H decision does not freeze Track L. Do not mix the two tracks in one
-   change or one budget.
+   change or one budget. HBM3e re-open requires all four H-R prerequisites
+   (R-L1 to R-L4) plus H0/H1/H4.
 
 ---
 
@@ -301,6 +317,8 @@ LLC.
    multi-channel work.
 3. Start Track L with the 2-channel LPDDR5 x16 bring-up after L0; keep the
    4-channel target option and Track H behind their own budgets and gates.
+4. Keep HBM3e closed until the LPDDR5 multi-channel product meets R-L1 to R-L4
+   and gate H-R.
 
 ---
 

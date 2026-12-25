@@ -650,7 +650,7 @@ suppliers rather than on each other:
 | B1 | F7 operand delivery | Costs no IP, and it is the measured gap | Filed rerun with a stated FLOP/cycle delta. The symmetric-tile and FSM parts can land alone; the RTL port can start at once, but its parity case waits on the SimX request-count fix (§9.3) |
 | B2 | F5 Path B: one DRAM-class channel | Makes the memory path real and makes B1's gain meaningful at scale | Controller bench passes; a stream rate is reported |
 | B3 | F6 PCIe/CXL host and D2D link | Every sellable part needs a host path; the D2D form also serves the PTA chiplet | Two-device model case passes with the fence bench |
-| B4 | F5 Path A: HBM3e | Needs the node, interposer and package that B2 buys time to select | Supplier IP, package and PDK evidence |
+| B4 | F5 Path A: HBM3e | Stretch path; not the next product target | LPDDR5 multi-channel product passes the Track H re-open gate in [H100 / H200 Memory Alignment Plan](h100_h200_memory_alignment.md) §4 and [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §6 (measured passing memory fabric, LLC behavior, driver/runtime path, approved area/power budget), plus supplier IP, package and PDK evidence |
 | B5 | NVLink-class bandwidth | Only after a custom PHY path exists | A per-lane rate comparable to Hopper's |
 
 B1 and B2 are the only system steps that can be completed inside this tree.

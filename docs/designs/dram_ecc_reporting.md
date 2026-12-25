@@ -146,5 +146,8 @@ The software-visible contract is the same per-channel contract as §2:
 
 Track H1 still needs the HBM3e profiles and a reviewed part/channel map. There
 is no HBM3e part tuple, HBM multi-stack fabric, or HBM3e ECC RTL in this
-change. Track L LPDDR5 remains the next product target; this decision does not
+change. Track L LPDDR5 remains the next product target. HBM3e stays closed
+until the LPDDR5 multi-channel product has measured, passing memory fabric,
+LLC behavior, a driver/runtime path and an approved area/power budget, plus
+the Track H H-R/H0 evidence in the [H100 / H200 Memory Alignment Plan](../proposals/h100_h200_memory_alignment.md) §4 and [Physical Memory Path Selection](../proposals/g100_physical_memory_path_selection.md) §6. This decision does not
 authorize HBM3e work.

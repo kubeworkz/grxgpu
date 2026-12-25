@@ -12,6 +12,10 @@ and ECC, fair arbitration, and the stream and parity gates. Four channels
 (gate L2), HBM3e (Track H), shared LLC work and physical PHY selection stay
 outside this plan.
 
+**Gate note:** HBM3e remains closed until the Track L product meets the
+re-open gate in [H100 / H200 Memory Alignment Plan](h100_h200_memory_alignment.md)
+§4. L1 work in this plan does not open Track H.
+
 ---
 
 ## 1. Milestone goal

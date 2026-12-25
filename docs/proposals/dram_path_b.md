@@ -185,7 +185,11 @@ inline check bytes in the same physical address space and applies write byte
 enables.
 
 Step B4 (HBM3e) starts only after B2 has a measured stream rate and a working
-controller.
+controller, and after the LPDDR5 multi-channel product passes the Track H
+re-open gate in [H100 / H200 Memory Alignment Plan](h100_h200_memory_alignment.md) §4 and [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §6
+(measured, passing memory fabric, LLC behavior, driver/runtime path and
+approved area/power budget, plus supplier H0 evidence). Until then, HBM3e is
+not the next product target.
 
 ---
 
