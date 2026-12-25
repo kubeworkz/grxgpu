@@ -5,8 +5,10 @@ purchase is authorized by this document.
 **Date:** 2026-12-15.
 **Update 2026-12-25:** Physical path selection started in
 [G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md):
-provisional LPDDR5 PHY supplier, flip-chip BGA package, pinout and signal-integrity
-plan are recorded there. No order or package freeze is authorized.
+provisional LPDDR5 PHY supplier, flip-chip BGA package (364 active balls: 150
+signal/214 power-ground), two-channel/four-channel population, pinout and
+signal-integrity plan are recorded there. No order or package freeze is
+authorized.
 **Scope:** the device-memory path of G100-T0 and the first product SKU: the
 standard, the controller, the PHY boundary, the address map, the model support
 and the verification gates.
@@ -25,12 +27,14 @@ and the verification gates.
    unbonded (`docs/proposals/g100_t0_interface_contract.md:33-34`). SimX links
    ramulator, but its part is hard-coded: HBM2, 8 Gb, 2 Gbps
    (`sim/common/dram_sim.cpp:90`, `sim/common/dram_sim.cpp:93`).
-2. **Take Path B first.** One LPDDR5 x16 channel on the next bonded package.
-   At 6400 MT/s it peaks at 12.8 GB/s, with 2 GB from one 16 Gb x16 device or
-   4 GB from a 32 Gb x16 device. That is far below H100's 3.35 TB/s and H200's
-   4.8 TB/s. It is not meant to match them. It is the first real memory path,
-   and it is the controller, address map, ECC and software path that HBM3e
-   later reuses.
+2. **Take Path B first.** Path B defines one LPDDR5 x16 channel as the
+   per-channel building block: at 6400 MT/s it peaks at 12.8 GB/s, with 2 GB
+   from a 16 Gb x16 device or 4 GB from a 32 Gb x16 device. The Track L product
+   path targets four channels (51.2 GB/s peak), with two-channel bring-up
+   (25.6 GB/s peak) on the same package. That is far below H100's 3.35 TB/s and
+   H200's 4.8 TB/s. It is not meant to match them. It is the first real memory
+   path, and it is the controller, address map, ECC and software path that
+   HBM3e later reuses.
 3. **The PHY is not ours to write.** A DDR PHY is hard IP from a supplier; the
    proposal names its boundary (a DFI-style command/data interface), its
    training responsibilities and the signals it must bond out. It does not name
@@ -54,7 +58,7 @@ and the verification gates.
 | SimX / RTLSim memory | `DramSim` wraps ramulator; SimX constructs it with `num_banks`, `block_size`, `clock_ratio` (`sim/simx/mem/memory.cpp:54`). `MEM_CLOCK_RATIO` is 1 | Timing for an LPDDR5 part can be modelled once the preset is selectable |
 | Ramulator models | The vendored tree has DDR3, DDR4, DDR5, GDDR6, HBM, HBM2, HBM3 and LPDDR5 models. LPDDR5 has org presets `LPDDR5_8Gb_x16` and `LPDDR5_16Gb_x16` (`third_party/ramulator/python/ramulator/dram/lpddr5.py:267-270`) and timing preset `LPDDR5_6400` (`third_party/ramulator/python/ramulator/dram/lpddr5.py:292`) | No new DRAM model is needed to start |
 | Platform config | `[platform_memory]` has 2 banks, 64-bit data, interleave on, `VX_CFG_PLATFORM_MEMORY_PEAK_BW = 460000 # 460 GB/s`, clock 400 MHz (`VX_config.toml:103-109`) | The 460 GB/s figure is not a model of any real part and is not read by RTL or SimX. Set it from the selected part |
-| Package and clock | QFN-128 planning package, memory unbonded, pin numbers TBD (`docs/proposals/g100_t0_interface_contract.md:111`, `:420`, `:435`); 400 MHz target, 800 MHz stretch; 10 W envelope (production baseline §6) | Pin budget and power are the first-silicon constraints on the standard |
+| Package and clock | T0-A keeps QFN-128 with memory unbonded (`docs/proposals/g100_t0_interface_contract.md:111`, `:420`, `:435`). The bonded-memory revision selects a common 19 x 19 mm, 0.8 mm pitch, 364-active-ball flip-chip BGA (150 signal/214 power-ground), with two-channel bring-up and four-channel target population ([selection record](g100_physical_memory_path_selection.md) §3). 400 MHz target, 800 MHz stretch; 10 W envelope (production baseline §6) | Final ball map, package-owner confirmation and power are the first-silicon constraints on the standard |
 
 ---
 
@@ -65,18 +69,19 @@ generation fits the first silicon").
 
 | Candidate | Signal pins (approx.) | Peak bandwidth | Capacity (one device) | Model today | Verdict |
 |---|---|---|---|---|---|
-| **LPDDR5 x16, 6400 MT/s** | 34 (16 DQ, 4 DQS, 7 CA, 2 CK, 2 WCK, CS, RESET, ZQ) | 12.8 GB/s | 2 GB (16 Gb) or 4 GB (32 Gb) | Ramulator LPDDR5, `LPDDR5_6400` | **Proposed** |
-| DDR4 x16, 3200 MT/s | ~50 (DQ, DQS, DM, 17 address, bank/bank-group, control, CK) | 12.8 GB/s | 1–2 GB (8–16 Gb) | Ramulator DDR4 (check its timing presets before use) | Fallback |
-| LPDDR5 x32 (two devices) | ~56 | 25.6 GB/s | 4–8 GB | Same | Rejected for T0: pin budget |
+| **LPDDR5 x16, 6400 MT/s** | 34 per channel (16 DQ, 4 DQS, 7 CA, 2 CK, 2 WCK, CS, RESET, ZQ) | 12.8 GB/s per channel; 51.2 GB/s four-channel target | 2 GB (16 Gb) or 4 GB (32 Gb) per channel | Ramulator LPDDR5, `LPDDR5_6400` | **Proposed** |
+| DDR4 x16, 3200 MT/s | ~50 per channel (DQ, DQS, DM, 17 address, bank/bank-group, control, CK) | 6.4 GB/s per channel | 1–2 GB (8–16 Gb) per channel | Ramulator DDR4 (check its timing presets before use) | Fallback |
+| LPDDR5 x32 device | ~56 per x32 device | 25.6 GB/s per device | 4–8 GB | Same | Not selected: four x16 channels give more peak bandwidth and channel granularity |
 | HBM3e stack | 1024 per stack plus interposer | 3.35–4.8 TB/s class | 16–24 GB per stack | Ramulator HBM3 | Path A, not this proposal |
 
-**Pin budget on QFN-128.** LPDDR5 x16 uses about 34 signal pins. JTAG (5),
-clock (2) and reset (1) bring that to about 42, leaving about 86 pins for
-power, ground and test. That fits a 10 W die. A x32 channel leaves about 64
-pins for power and ground and is tight; it buys bandwidth a 400 MHz, 16-core
-bring-up die does not need. These counts come from the signal groups, not a
-JEDEC pin list; the package owner must confirm the pin assignment and the
-power/ground count.
+**Pin budget on the bonded BGA.** LPDDR5 x16 uses 34 memory signal balls per
+channel. Four channels use 136 memory balls plus 14 board-control balls (150
+signal balls); two-channel bring-up uses 68 memory balls plus 14
+board-control balls (82 signal balls) and leaves channels 2 and 3 unbonded.
+The common package adds 214 power/ground balls (100 ground, 36 core, 8 board
+I/O, 16 PHY control, 12 VDD1, 16 VDD2, 26 VDDQ), for 364 active balls on a
+19 x 19 mm, 0.8 mm pitch flip-chip BGA. T0-A keeps its QFN-128 package with
+the memory port unbonded; the package owner must confirm the final ball map.
 
 **Clock and gearing.** LPDDR5-6400 runs CK at 1600 MHz and WCK at 3200 MHz;
 the core clock is 400 MHz. The controller runs on the core clock with a 4:1
@@ -189,10 +194,11 @@ controller.
 1. **Node and PDK.** Which process carries the die decides which LPDDR5 PHY IP
    exists. The G0 commercial hold is unchanged; this proposal authorizes no
    purchase. The provisional supplier path is in [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §2.
-2. **Pin assignment and power/ground count on QFN-128.** The 34 signal pins are
-   an estimate from the signal groups. The package owner must confirm the pin
-   list (`docs/proposals/g100_t0_interface_contract.md:111`). The later bonded
-   BGA pin budget is in [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §3.
+2. **Final ball map and supplier confirmation on the bonded BGA.** The
+   34-pin LPDDR5 x16 channel group, 150 signal/214 power-ground split and
+   364-active-ball package are recorded in [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §3.
+   The package owner must confirm the final ball map and package availability;
+   T0-A keeps the QFN-128 unbonded package (`docs/proposals/g100_t0_interface_contract.md:111`).
 3. **DDR4 fallback condition.** Agree the trigger now: no LPDDR5 PHY available
    at the chosen node, or its pin/power cost breaks the budget.
 4. **ECC policy on DRAM.** Inline 64+8 costs 12.5% capacity and write

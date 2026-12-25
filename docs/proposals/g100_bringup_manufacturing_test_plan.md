@@ -3,11 +3,16 @@
 **Status:** Draft for IO-7 review. Planning only. No test fixture, probe,
 test program or purchase is selected by this document.
 **Date:** 2026-12-22.
+**Update 2026-12-25:** Pin, rail and package details align with the
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md):
+150 signal balls and 214 power/ground balls on the common 364-active-ball
+flip-chip BGA, with two-channel bring-up and four-channel target population.
 **Scope:** the IO-7 output of the
 [Electrical I/O and Memory Integration Plan](g100_memory_controller_and_io_driver_plan.md):
 the die and package test access needed for bring-up, plus the first-article
 bring-up and board manufacturing test plan for the bonded-memory package.
 **Related:** [Electrical Interface Spec](g100_electrical_interface_spec.md);
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md);
 [I/O and ESD Library Checklist](g100_io_esd_library_checklist.md);
 [Memory PHY and Wrapper Checklist](g100_memory_phy_wrapper_checklist.md);
 [Pad-Ring and Package Pinout Checklist](g100_pad_ring_package_checklist.md);
@@ -24,9 +29,9 @@ board fixture or test review.
 ## 1. Summary
 
 1. **Two goals, one access plan.** First-article bring-up proves the board
-   and memory channel. Manufacturing test screens assembled boards for
-   structural faults and memory-channel health. Both use the same test
-   access, so IO-7 defines the access once.
+   and the populated memory channels. Manufacturing test screens assembled
+   boards for structural faults and memory-channel health. Both use the same
+   test access, so IO-7 defines the access once.
 2. **Boundary scan covers the digital I/O group.** The JTAG TAP and
    boundary-scan cells cover the JTAG, clock, reset, boot, test and
    status/debug pins. The memory PHY pins use the PHY's own test and
@@ -35,16 +40,22 @@ board fixture or test review.
    fixture or board loopback path drives outputs and reads inputs through
    the JTAG boundary-scan chain or a test mode. It does not test the
    LPDDR5 high-speed pins directly.
-4. **Memory training and BIST prove the memory channel.** The PHY runs
-   initialization, training, calibration and its BIST or test mode. The Path
-   B controller and ECC path add copy, GEMM, and single-bit and double-bit
-   error injection tests.
+4. **Memory training and BIST prove each populated memory channel.** The PHY
+   runs initialization, training, calibration and its BIST or test mode on
+   channels 0 and 1 in two-channel bring-up, or on all four channels in the
+   four-channel target. The Path B controller and ECC path add copy, GEMM,
+   and single-bit and double-bit error injection tests per populated
+   channel.
 5. **Probe access must not break signal integrity.** Test points are placed
    in IO-6 and signed with the IO-5 escape plan. High-speed memory pins are
    not probed with long stubs.
 6. **No test purchase is authorized.** This plan defines tests, pass/fail
    criteria and access needs. It does not order fixtures, probes or test
    services.
+7. **Package and memory population.** The common package is a 19 x 19 mm,
+   0.8 mm pitch, 364-active-ball flip-chip BGA with 150 signal balls and 214
+   power/ground balls. Two-channel bring-up uses 82 signal balls and leaves
+   channels 2 and 3 unbonded; the four-channel target uses 150 signal balls.
 
 ---
 
@@ -56,9 +67,15 @@ board fixture or test review.
 | Clock / reset | 2 | Test points near the die pins; boundary-scan cells | 400 MHz clock quality, reset release order | Clock measured with a short ground return and approved probe method |
 | Boot / test | 2 | Test point and strap/jumper | Boot strap default, test-mode isolation | Strap value and test-mode default **TBD** from IO-1 and IO-6 |
 | Status / debug | 5 | Test points and boundary-scan cells | State after reset, boot status, error flags | Expected values per boot stage |
-| Memory (LPDDR5 x16) | 34 | PHY training, PHY BIST and status readout through JTAG | Init, training, calibration, BIST, copy, ECC injection | No long probe stubs on DQ, DQS, CK or WCK; PHY test modes **TBD** |
-| Power / ground | **TBD** | Rail test points, current-measurement points | Rail voltage, sequence, current, ripple | Limits **TBD** from IO-6 and board PI |
+| Memory channels 0-1 (LPDDR5 x16) | 68 | PHY training, PHY BIST and status readout through JTAG | Init, training, calibration, BIST, copy, ECC injection | 34 pins per channel; present in both two-channel and four-channel builds; no long probe stubs on DQ, DQS, CK or WCK; PHY test modes **TBD** |
+| Memory channels 2-3 (LPDDR5 x16) | 68 | Same as channels 0-1 | Same test flow when populated | Four-channel target only; unbonded in two-channel bring-up |
+| Power / ground | 214 | Rail test points, current-measurement points | Rail voltage, sequence, current, ripple | 100 ground, 36 core, 8 board I/O, 16 PHY control, 12 VDD1, 16 VDD2, 26 VDDQ; limits **TBD** from IO-6 and board PI |
 | Test-mode pin | 1 (in boot/test) | Test point | Core isolation and safe defaults | Confirm DFT access is complete; extra test ports **TBD** |
+
+The two-channel bring-up uses 82 signal balls (14 board-control + 68 memory)
+and leaves the 68 channel 2/3 memory balls unbonded. The four-channel target
+uses 150 signal balls (14 board-control + 136 memory). Both use the same
+364-active-ball package (150 signal + 214 power/ground).
 
 ---
 
@@ -72,6 +89,8 @@ board fixture or test review.
 - [ ] The PHY vendor defines the PHY test, training, calibration and BIST
       access. These functions use the PHY boundary and status readout, not
       boundary scan on the memory pins.
+- [ ] DFT and test access cover each populated LPDDR5 channel group: channels
+      0-1 on two-channel bring-up and channels 0-3 on the four-channel target.
 - [ ] `test_mode` isolates the core for scan or MBIST and sets safe defaults
       on outputs. Its default level and effect are defined.
 - [ ] The draft pin list has no dedicated scan or MBIST port. If the DFT plan
@@ -98,17 +117,20 @@ stage passes or a recorded waiver exists.
 ### Stage 0 - Visual and power-off checks
 
 - [ ] Inspect the board for shorts, missing parts, wrong orientation and
-      solder defects on the BGA and memory device.
+      solder defects on the BGA and memory devices (two or four).
 - [ ] Check each rail to ground for a short before power is applied.
-- [ ] Confirm the board revision, ball map revision and part list match the
-      frozen IO-5 and IO-6 records.
+- [ ] Confirm the board revision, ball map revision, channel population and
+      part list match the frozen IO-5 and IO-6 records (364 active balls: 150
+      signal and 214 power/ground).
 
 ### Stage 1 - Power-up and rail checks
 
 - [ ] Apply power with a current limit. Record input current and check for
       a fault or overcurrent.
 - [ ] Measure every rail: core **TBD**, 3.3 V, PHY control **TBD**, LPDDR5
-      VDD1 1.8 V, VDD2 1.05 V and VDDQ 0.5 V (or the DDR4 rails).
+      VDD1 1.8 V, VDD2 1.05 V and VDDQ 0.5 V (or the DDR4 rails). Confirm the
+      package rail allocation: 36 core, 8 board I/O, 16 PHY, 12 VDD1, 16
+      VDD2, 26 VDDQ and 100 ground.
 - [ ] Confirm the rail sequence, power-good signals and reset release order.
 - [ ] Check ripple, thermal rise and regulator stability. Record any rail
       that is out of limit.
@@ -137,28 +159,35 @@ stage passes or a recorded waiver exists.
 ### Stage 4 - Memory initialization, training and calibration
 
 - [ ] Confirm the memory rails and reset are valid before PHY init starts.
-- [ ] Start PHY init and training. Record the start time, busy time, done or
-      fail state, and any fail code.
-- [ ] Confirm training passes at the target rate: LPDDR5 x16 at 6400 MT/s,
-      or DDR4 x16 at 3200 MT/s for the fallback.
-- [ ] Check calibration status, including ZQ calibration.
-- [ ] Confirm that no memory traffic is accepted before training passes.
-- [ ] If training fails, record the fail code, retry result and the PHY
-      vendor debug procedure before changing the board or parts.
+- [ ] Start PHY init and training on each populated channel (channels 0-1 in
+      two-channel bring-up; channels 0-3 in the four-channel target). Record
+      the start time, busy time, done or fail state, and any fail code per
+      channel.
+- [ ] Confirm training passes at the target rate on each populated channel:
+      LPDDR5 x16 at 6400 MT/s, or DDR4 x16 at 3200 MT/s for the fallback.
+- [ ] Check calibration status, including ZQ calibration, for each populated
+      channel.
+- [ ] Confirm that no memory traffic is accepted before training passes on
+      all populated channels.
+- [ ] If training fails, record the channel, fail code, retry result and the
+      PHY vendor debug procedure before changing the board or parts.
 
 ### Stage 5 - Memory BIST, copy and ECC
 
-- [ ] Run the PHY BIST or memory test mode at the target rate. Record the
-      pattern, address range, result and run time.
+- [ ] Run the PHY BIST or memory test mode at the target rate on each
+      populated channel. Record the pattern, address range, result and run
+      time per channel.
 - [ ] Run a write/read copy test through the Path B controller and DRAM
-      window. Record the configuration and clock.
+      window. Record the configuration, channel population and clock.
 - [ ] Run a GEMM test through the DRAM window and record the result.
-- [ ] Inject a single-bit error and confirm it is corrected and counted.
-- [ ] Inject a double-bit error and confirm it is detected and reported with
-      the Path B error policy. The exact per-request signaling is **TBD**
-      from Path B.
+- [ ] Inject a single-bit error on each populated channel and confirm it is
+      corrected and counted in that channel's status.
+- [ ] Inject a double-bit error on each populated channel and confirm it is
+      detected and reported with the Path B error policy. The baseline policy
+      reports per-channel status with no interrupt or per-request fault path;
+      see [DRAM ECC Reporting](../designs/dram_ecc_reporting.md).
 - [ ] Record memory error counters, training status and fail codes in the
-      bring-up log.
+      bring-up log for each populated channel.
 
 ### Stage 6 - System smoke and soak
 
@@ -170,8 +199,9 @@ stage passes or a recorded waiver exists.
 - [ ] Repeat the memory training and copy test at the specified voltage and
       temperature corners.
 - [ ] Label every result with board revision, part, memory standard, rate,
-      channel width, core clock, ECC policy and whether it is prototype,
-      board measurement or simulation.
+      channel width and population (two-channel or four-channel), core clock,
+      ECC policy and whether it is prototype, board measurement or
+      simulation.
 
 ---
 
@@ -186,8 +216,8 @@ stage passes or a recorded waiver exists.
 | MT-3 | Boundary-scan structural test | JTAG header and TAP | IDCODE correct, chain intact, no pin open or short | Uses BSDL; first article and production |
 | MT-4 | Clock and reset check | Test points or fixture | Clock at 400 MHz, reset release order correct | May be sampled or full test in production |
 | MT-5 | I/O loopback | Loopback fixture or board path | Every slow I/O group passes | First article; production coverage **TBD** |
-| MT-6 | Memory training and calibration | PHY training, JTAG status readout | Training done at target rate, calibration done, no fail code | First article and production |
-| MT-7 | Memory BIST and ECC check | PHY BIST and controller test | BIST pass, copy pass, ECC injection detected | First article full; production depth and time **TBD** |
+| MT-6 | Memory training and calibration | PHY training, JTAG status readout | Training done at target rate on each populated channel, calibration done, no fail code | First article and production |
+| MT-7 | Memory BIST and ECC check | PHY BIST and controller test | BIST pass, copy pass, ECC injection detected per populated channel | First article full; production depth and time **TBD** |
 | MT-8 | Functional smoke | JTAG debug or software load | Boot status and copy test pass | First article; production optional per test time |
 
 ### 5.2 Test limits and records
@@ -234,7 +264,7 @@ group is left without a bring-up test.
 - [ ] Current measurement is possible for the main rails without cutting
       traces or disturbing high-speed signals.
 - [ ] The JTAG header is accessible with the board in its fixture and does
-      not conflict with the memory device or thermal hardware.
+      not conflict with the memory devices or thermal hardware.
 - [ ] The loopback fixture or board loopback path reaches every slow I/O
       signal and does not load the clock or reset lines.
 - [ ] Probe access avoids long stubs on DQ, DQS, CK and WCK. Eye or timing
@@ -296,5 +326,6 @@ Deliverables for this step:
 9. Numeric test limits and production test time **TBD** from board PI and
    the first-article results.
 10. ESD, clock and analog test pads needed for characterization.
-11. Whether first-article bring-up uses the LPDDR5 interface or the DDR4
-    fallback, and the changed test limits if it changes.
+11. Whether first-article bring-up uses two-channel or four-channel LPDDR5
+    population (or the DDR4 fallback), and the changed test limits if it
+    changes.

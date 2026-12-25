@@ -3,9 +3,11 @@
 **Status:** Draft for IO-4 review. Planning only. No PHY vendor, DRAM part,
 license or purchase is selected by this document.
 **Date:** 2026-12-22.
-**Update 2026-12-25:** Provisional PHY supplier selection is in
-[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md)
-§2; this checklist remains open for node, quote and vendor signoff.
+**Update 2026-12-25:** Provisional PHY supplier selection, package and pin
+budget are in [G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md)
+§2 and §3: four-channel target 150 signal/214 power-ground/364 active balls,
+two-channel bring-up 82 signal balls. This checklist remains open for node,
+quote and vendor signoff.
 **Scope:** the IO-4 output of the
 [Electrical I/O and Memory Integration Plan](g100_memory_controller_and_io_driver_plan.md):
 a selection checklist for the memory PHY hard IP and the DFI-style wrapper
@@ -23,10 +25,12 @@ owner or license review.
 
 ## 1. Summary
 
-1. **Target: one LPDDR5 x16 channel at 6400 MT/s.** The PHY is supplier hard
-   IP. The controller and the PHY wrapper are Path B work. This checklist
-   checks that the selected PHY can meet the Path B boundary and the package,
-   rail and ESD rules from IO-1 through IO-3.
+1. **Target: four LPDDR5 x16 channels at 6400 MT/s, with two-channel
+   bring-up.** Four channels give a 51.2 GB/s peak ceiling; two channels give
+   a 25.6 GB/s peak ceiling and leave channels 2 and 3 unbonded. The PHY is
+   supplier hard IP. The controller and the PHY wrapper are Path B work. This
+   checklist checks that the selected PHY can meet the Path B boundary and the
+   package, rail and ESD rules from IO-1 through IO-3.
 2. **Fallback: DDR4 x16 at 3200 MT/s.** Use it only if no LPDDR5 PHY exists
    at the selected node or its pin/power cost breaks the budget. Record the
    trigger before changing the standard.
@@ -50,9 +54,9 @@ owner or license review.
 |---|---|---|
 | Data rate | 6400 MT/s | 3200 MT/s |
 | Channel width | x16 | x16 |
-| Signal pins | 34 (16 DQ, 4 DQS, 7 CA, 2 CK, 2 WCK, CS, RESET, ZQ) | About 50 (DQ, DQS, DM, address, bank/bank-group, control, CK) |
-| Peak bandwidth | 12.8 GB/s ceiling | 12.8 GB/s ceiling |
-| Capacity (one device) | 2 GB (16 Gb) or 4 GB (32 Gb) | 1-2 GB (8-16 Gb) |
+| Signal pins | 34 per channel (16 DQ, 4 DQS, 7 CA, 2 CK, 2 WCK, CS, RESET, ZQ): 136 four-channel, 68 two-channel, plus 14 board-control signals = 150/82 signal balls | About 50 per channel (DQ, DQS, DM, address, bank/bank-group, control, CK) |
+| Peak bandwidth | 51.2 GB/s ceiling (four channels); 25.6 GB/s (two-channel bring-up) | 6.4 GB/s per channel ceiling |
+| Capacity (one device) | 2 GB (16 Gb) or 4 GB (32 Gb) per channel | 1-2 GB (8-16 Gb) per channel |
 | Clocks | CK 1600 MHz, WCK 3200 MHz; core 400 MHz with a 4:1 gearbox to CK | CK 1600 MHz for DDR4-3200; core 400 MHz with a gearbox to CK |
 | Model today | Ramulator LPDDR5, preset `LPDDR5_6400` | Ramulator DDR4; check its timing preset before use |
 | Trigger to use | Default choice | No LPDDR5 PHY at the node, or pin/power cost breaks the budget |
@@ -62,15 +66,20 @@ owner or license review.
 - [ ] The DRAM device matches the PHY's supported standard, data width and
       data rate. Confirm x16 organization and the exact speed grade.
 - [ ] The device density matches the Path B capacity target: one 16 Gb or
-      32 Gb x16 device for LPDDR5, or one 8 Gb or 16 Gb x16 device for DDR4.
+      32 Gb x16 device per populated LPDDR5 channel (two devices for
+      two-channel bring-up, four for the four-channel target), or one 8 Gb or
+      16 Gb x16 device per channel for DDR4 fallback.
 - [ ] The package pin list in [Electrical Interface Spec](g100_electrical_interface_spec.md)
-      §4 agrees with the selected device and PHY. For DDR4, redo the pin
-      budget because the memory group grows from 34 pins to about 50.
+      §4 agrees with the selected device and PHY: 34 memory pins per channel
+      (136 four-channel; 68 two-channel), 150 signal balls for four channels,
+      82 for two channels, 214 power/ground balls and 364 active balls on the
+      common 19 x 19 mm, 0.8 mm pitch flip-chip BGA. For DDR4, redo the pin
+      budget because each memory group grows from 34 pins to about 50.
 - [ ] The device's nominal rails and tolerances match the board regulator
-      plan: LPDDR5 VDD1 1.8 V, VDD2 1.05 V, VDDQ 0.5 V; DDR4 VDD 1.2 V and
-      VDDQ 1.2 V.
-- [ ] The device supports the external ZQ calibration resistor value and
-      tolerance required by the PHY and DRAM datasheets.
+      plan and ball allocation: LPDDR5 VDD1 1.8 V (12 balls), VDD2 1.05 V (16),
+      VDDQ 0.5 V (26); DDR4 VDD 1.2 V and VDDQ 1.2 V.
+- [ ] Each populated channel supports the external ZQ calibration resistor
+      value and tolerance required by the PHY and DRAM datasheets.
 - [ ] The device temperature range covers the target board environment.
 - [ ] The device does not rely on a sideband ECC device. Path B stores ECC
       inline in a reserved address region; keep that policy unchanged.
@@ -192,8 +201,13 @@ the Path B controller.
       500 V, or the vendor documents an approved class and clamp path.
 - [ ] The PHY pad cells and ESD clamps fit the IO-2 pad-ring rules and the
       IO-5 BGA pad pitch.
-- [ ] The PHY's DQ, DQS, CA, CK, WCK, CS, RESET and ZQ pads match the 34-pin
-      memory group and the package escape plan.
+- [ ] The PHY's DQ, DQS, CA, CK, WCK, CS, RESET and ZQ pads match each
+      34-pin memory channel (136 memory balls for four channels; 68 for
+      two-channel bring-up), the 214-ball power/ground allocation and the
+      package escape plan.
+- [ ] The PHY and DRAM pinout fits the common 19 x 19 mm, 0.8 mm pitch,
+      364-active-ball flip-chip BGA (150 signal balls, 214 power/ground balls)
+      and the 6 x 6 center depopulation.
 - [ ] The PHY is fail-safe or held in reset while G100 is unpowered, and the
       DRAM pins are not driven into an unpowered device.
 - [ ] The PHY's calibration and ZQ resistor require no extra board level
@@ -236,7 +250,8 @@ Record the following for the IO-4 gate:
    data rate at that node.
 3. DFI-style signal map and wrapper integration spec from §6.
 4. Training handshake description and supported training modes.
-5. Rail table, power estimate and ESD/package compatibility statement.
+5. Rail table, power estimate and ESD/package compatibility statement for
+   the 150 signal/214 power-ground/364-active-ball package.
 6. Selected DRAM part family, density, organization, speed grade and ZQ
    resistor value.
 7. Model availability for IC-1 and training simulation.
@@ -266,3 +281,6 @@ target step.
 7. Vendor model availability and quality for IC-1 and training tests.
 8. License scope and commercial approval for the PHY IP.
 9. DDR4 fallback trigger and the changed pin budget if it fires.
+10. Final ball map and supplier package availability for the common
+    19 x 19 mm, 0.8 mm pitch, 364-active-ball BGA; channels 2 and 3 stay
+    unbonded in two-channel bring-up.

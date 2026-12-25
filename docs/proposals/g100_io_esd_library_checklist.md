@@ -3,28 +3,38 @@
 **Status:** Draft for IO-2 review. Planning only. No I/O library, ESD cell,
 foundry PDK or purchase is selected by this document.
 **Date:** 2026-12-22.
+**Update 2026-12-25:** Signal, power/ground and package counts align with the
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md):
+150 signal pads for four channels or 82 for two-channel bring-up, 214
+power/ground balls and 364 active balls on the common flip-chip BGA.
 **Scope:** the IO-2 output of the
 [Electrical I/O and Memory Integration Plan](g100_memory_controller_and_io_driver_plan.md):
 a selection checklist for the on-die I/O cells and ESD cells needed by the
 draft [Electrical Interface Spec](g100_electrical_interface_spec.md).
 **Related:** [Path B DRAM proposal](dram_path_b.md) (memory PHY boundary);
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md);
 [T0 Interface Contract](g100_t0_interface_contract.md);
 [G100 Production Baseline](g100_production_baseline.md).
 
-Values and counts come from the draft interface spec. They may change when
-IO-1, IO-4, IO-5 or IO-6 closes its open items.
+Values and counts come from the draft interface spec and the physical path
+selection record. They may change when IO-1, IO-4, IO-5 or IO-6 closes its
+open items.
 
 ---
 
 ## 1. Summary
 
-1. **The draft interface needs 48 signal pads:** JTAG 5, clock/reset 2
-   (49 with a differential clock), boot 1, test 1, status/debug 5, and
-   LPDDR5 x16 34. It also needs power, ground and thermal pads.
+1. **The draft interface needs 150 signal pads for the four-channel target, or
+   82 for the two-channel bring-up option:** JTAG 5, clock/reset 2, boot 1,
+   test 1, status/debug 5, and LPDDR5 x16 memory pads per channel (34 each).
+   Four channels use 136 memory pads; two channels use 68 and leave channels 2
+   and 3 unbonded. The common package also has 214 power/ground pads, for 364
+   active balls. The single-ended clock baseline has no `clk_n` pad in that
+   budget.
 2. **The memory PHY brings its own I/O and ESD cells.** DQ, DQS, CA, CK, WCK,
    CS, RESET and ZQ are inside the PHY hard macro. Select the PHY cells with
    the PHY vendor and confirm that their ESD class, pad pitch and power
-   clamps match the rest of the die.
+   clamps match the rest of the die, for each populated channel.
 3. **The 3.3 V board I/O group is the main library constraint.** JTAG,
    clock, reset, boot, status and test use 3.3 V CMOS in the draft. If the
    chosen PDK does not offer a 3.3 V I/O cell, pick a lower-voltage I/O cell
@@ -34,8 +44,9 @@ IO-1, IO-4, IO-5 or IO-6 closes its open items.
    owned by the PHY. Add a bidirectional cell only if IO-1 adds spare pins or
    makes status/debug pins bidirectional.
 5. **This is a checklist, not a cell list.** The PDK, I/O library, PHY and
-   package are not selected yet. Use this document to compare library
-   candidates and to record the gate evidence.
+   package are not selected for silicon yet; the physical path selection record
+   proposes the PHY, package and pin budget. Use this document to compare
+   library candidates and to record the gate evidence.
 
 ---
 
@@ -44,9 +55,9 @@ IO-1, IO-4, IO-5 or IO-6 closes its open items.
 | Domain | Draft voltage | Pins or blocks | Library requirement |
 |---|---|---|---|
 | Core | **TBD** (PDK/STA) | Core logic, controller | Core logic cells; level shifters to 3.3 V and PHY domains |
-| Board I/O | 3.3 V | JTAG 5, clock/reset 2, boot 1, test 1, status/debug 5 | 3.3 V CMOS input and output cells, or lower-voltage cells with board level shifters |
+| Board I/O | 3.3 V | JTAG 5, clock/reset 2, boot 1, test 1, status/debug 5 = 14 pads | 3.3 V CMOS input and output cells, or lower-voltage cells with board level shifters |
 | Memory PHY control | **TBD** (PHY datasheet) | PHY wrapper signals | Follow PHY documentation; add level shifters from core if the PHY control rail differs |
-| LPDDR5 | VDD1 1.8 V, VDD2 1.05 V, VDDQ 0.5 V (nominal) | LPDDR5 x16 pins through PHY | PHY macro owns the pad cells, ESD and termination |
+| LPDDR5 | VDD1 1.8 V, VDD2 1.05 V, VDDQ 0.5 V (nominal) | LPDDR5 x16 pins through PHY, up to four channels | PHY macro owns the pad cells, ESD and termination |
 | Ground | 0 V | All domains | Ground pads and return path; power clamps between rails |
 
 Required level-shifter paths in the draft:
@@ -59,6 +70,7 @@ Required level-shifter paths in the draft:
 | Reset, boot, test inputs | 3.3 V to core | 3 | Reset is asynchronous; boot is sampled at reset; test mode has a default level |
 | Status/debug outputs | Core to 3.3 V | 5 | Driven after reset; exact state during power-off must be defined |
 | PHY control, if its rail differs from core | Core to PHY | **TBD** | Confirm against the PHY datasheet |
+| LPDDR5 pins (per channel) | PHY control to LPDDR5 rail | Up to 4 channels | Inside PHY macro; no board level shifter on DQ/DQS/CA/CK/WCK/CS/RESET/ZQ |
 
 If the PDK has no 3.3 V cells, the board group moves to board level shifters
 and the required die-side cells change to the lower I/O voltage. Record that
@@ -69,7 +81,8 @@ choice in the selection record before IO-5.
 ## 3. Required cells by pin group
 
 Direction is for the G100 die. "Count" is the number of pads in the draft
-interface. Power and ground pad counts are **TBD** until IO-5.
+interface. Power and ground pad counts come from the 214-ball package
+allocation.
 
 | Pin group | Pads | Required cells | Pull and special cells | ESD cells |
 |---|---:|---|---|---|
@@ -78,9 +91,15 @@ interface. Power and ground pad counts are **TBD** until IO-5.
 | Boot | 1 | 1 input receiver with strap hold | Pull-down on `boot_en` so an open pin holds reset | Primary clamp; rail clamp |
 | Test | 1 | 1 input receiver with default level | Pull-down or pull-up so normal mode is the safe default; confirm with DFT | Primary clamp; rail clamp |
 | Status / debug | 5 | 5 output drivers (4 mA initial target) | Output state during reset and power-off; no drive above rail | Primary clamp per pad; rail clamp |
-| Memory (LPDDR5 x16) | 34 | Supplied inside the PHY macro: DQ, DQS, CA, CK, WCK, CS, RESET, ZQ cells | PHY-owned drive, ODT, calibration and reset behavior | PHY-owned ESD; confirm class, clamp path and pad rules |
-| Power / ground | **TBD** | Core, 3.3 V or selected I/O, PHY/LPDDR5, ground and thermal pads | Decoupling pads, rail clamps, ESD bus clamps between rails, corners | Rail-to-rail clamps and power-rail ESD cells |
+| Memory (LPDDR5 x16) | 34 per channel (136 four-channel; 68 two-channel) | Supplied inside the PHY macro: DQ, DQS, CA, CK, WCK, CS, RESET, ZQ cells per channel | PHY-owned drive, ODT, calibration and reset behavior | PHY-owned ESD; confirm class, clamp path and pad rules |
+| Power / ground | 214 | Core 36, 3.3 V or selected I/O 8, PHY control 16, LPDDR5 VDD1 12 / VDD2 16 / VDDQ 26, ground 100 | Decoupling pads, rail clamps, ESD bus clamps between rails, corners | Rail-to-rail clamps and power-rail ESD cells |
 | Optional bidirectional pad | 0 | Bidirectional I/O cell only if IO-1 adds spares or bidirectional status pins | Tristate and pull behavior must be defined | Primary clamp; rail clamp |
+
+Signal pads total 150 for the four-channel target (136 memory + 14
+board-control) or 82 for the two-channel bring-up (68 memory + 14
+board-control, channels 2 and 3 unbonded). Together with the 214
+power/ground pads, the common 19 x 19 mm, 0.8 mm pitch flip-chip BGA has 364
+active balls (400 grid sites minus a 6 x 6 center depopulation).
 
 Boundary-scan cells are required on the functional digital I/O pins. Confirm
 whether the JTAG TAP pins are excluded from the chain and whether the PHY
@@ -115,7 +134,8 @@ groups.
 - [ ] Pull-up and pull-down cells exist for the straps, JTAG defaults and
       TDO control.
 - [ ] Boundary-scan cells and TAP cells exist for the JTAG chain.
-- [ ] Power, ground, decoupling and thermal pads exist and fit the package.
+- [ ] Power, ground, decoupling and thermal pads exist and fit the package,
+      including the 150 signal/214 power-ground/364-active-ball budget.
 - [ ] Cells are available for every I/O standard in the selected package.
 - [ ] Optional bidirectional cells are available if IO-1 adds them.
 
@@ -127,7 +147,8 @@ groups.
       or the foundry confirms a different target.
 - [ ] ESD clamp cells exist for every rail and between every pair of rails
       that share a pad ring.
-- [ ] The ESD ring and pad-to-pad spacing rules fit the draft BGA pad pitch.
+- [ ] The ESD ring and pad-to-pad spacing rules fit the selected 0.8 mm BGA
+      pad pitch.
 - [ ] The PHY ESD cells match the pad-ring class and clamp path, or the PHY
       vendor documents an approved difference.
 - [ ] Fail-safe behavior is defined for outputs when G100 is unpowered and
@@ -170,10 +191,12 @@ groups.
 7. License confirmation for the planned use.
 8. If the 3.3 V group uses board shifters, the change record for IO-1 and the
    updated pin budget.
+9. Confirmation that the pad cells fit the 19 x 19 mm, 0.8 mm pitch,
+   364-active-ball flip-chip BGA and its 214-ball power/ground allocation.
 
 The full gate still depends on the PHY vendor for the memory pin group and on
-the package owner for the power/ground count. Those two items can stay
-**Open** only if they are tracked as inputs to IO-4 and IO-5.
+the package owner for final ball-map and supplier confirmation. Those two
+items can stay **Open** only if they are tracked as inputs to IO-4 and IO-5.
 
 ---
 
@@ -183,9 +206,13 @@ the package owner for the power/ground count. Those two items can stay
 2. Availability of a 3.3 V native I/O library; if absent, which lower I/O
    voltage and board shifter parts are used.
 3. Selected PHY vendor, its control rail, its pad cells and its ESD class.
-4. Final BGA pad pitch, pad-ring area and power/ground pad count.
+4. Final ball map, exact ball numbers and package availability for the
+   19 x 19 mm, 0.8 mm pitch, 364-active-ball BGA (150 signal/214 power-ground
+   allocation fixed in the selection record; two-channel bring-up leaves
+   channels 2 and 3 unbonded).
 5. Whether status/debug pins remain outputs or become bidirectional, and
    whether any spare GPIO is added.
 6. Confirmed ESD and latch-up targets with the foundry and PHY vendor.
-7. Confirmed clock input cell jitter and slew limits for 400 MHz.
+7. Confirmed clock input cell jitter and slew limits for 400 MHz; single-ended
+   clock baseline has no `clk_n` pad in the 364-ball budget.
 8. License scope for prototype, product and volume use.

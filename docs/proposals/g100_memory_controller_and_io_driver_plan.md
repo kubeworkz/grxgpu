@@ -5,7 +5,8 @@ supplier selection or purchase is authorized by this document.
 **Date:** 2026-12-22.
 **Update 2026-12-25:** The physical path selection started in
 [G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md),
-with provisional PHY supplier, BGA package, pinout, power/ground and SI plan.
+with provisional PHY supplier, BGA package (19 x 19 mm, 0.8 mm pitch, 364
+active balls: 150 signal/214 power-ground), pinout and SI plan.
 **Scope:** the electrical I/O path, driver chips, pad ring, package, board
 support, integration and gates needed to bond real memory to G100 after T0-A.
 **Related:** [Path B DRAM proposal](dram_path_b.md) owns the memory standard,
@@ -37,12 +38,17 @@ dependencies.
    memory PHY are foundry or vendor hard macros. Board-level driver chips
    (JTAG buffer/level shifter, clock buffer, reset supervisor, regulators) are
    selected parts with a schematic and layout, not RTL.
-4. **Target remains Path B.** One LPDDR5 x16 channel at 6400 MT/s gives a
-   12.8 GB/s ceiling, with DDR4 x16 at 3200 MT/s as the fallback. This is a
-   bring-up and product-path start, not an HBM-class result.
+4. **Product target is four LPDDR5 x16 channels, with two-channel bring-up.**
+   Four channels at 6400 MT/s give a 51.2 GB/s peak ceiling; two channels
+   give 25.6 GB/s and leave channels 2 and 3 unbonded. Path B defined the first
+   single channel; the Physical Memory Path Selection record covers the
+   four-channel PHY, BGA, 150 signal/214 power-ground budget and SI plan.
+   DDR4 x16 at 3200 MT/s remains the fallback. This is a product-path start,
+   not an HBM-class result.
 5. **First silicon is not T0-A.** Bonding memory and adding an I/O pad ring
-   moves the package from QFN-128 to a BGA and changes the T0-A v1 boundary.
-   Treat it as T0-B or the first product revision with its own approval.
+   moves the package from QFN-128 to the common 19 x 19 mm, 0.8 mm pitch,
+   364-active-ball flip-chip BGA and changes the T0-A v1 boundary. Treat it
+   as T0-B or the first product revision with its own approval.
 
 ---
 
@@ -71,8 +77,8 @@ gates take the Path B controller and PHY boundary as inputs.
 | Memory PHY | None | Supplier PHY hard IP and its electrical boundary |
 | I/O cells | None | Pad ring, GPIO/JTAG/clock/reset driver and receiver cells, ESD, boundary scan |
 | Level shifting | None on die; JTAG level shifting is a board note only | On-die level shifters where rails differ; board shifter/buffer parts |
-| Package | QFN-128 planning assumption, memory unbonded; pin numbers TBD | Bonded memory package (BGA), final pinout, power/ground count |
-| Board support | No board schematic in tree | Clock source/buffer, reset supervisor, regulators, JTAG header/buffer, memory device |
+| Package | QFN-128 planning assumption, memory unbonded; pin numbers TBD | Bonded memory package: common 19 x 19 mm, 0.8 mm pitch flip-chip BGA, 364 active balls (150 signal + 214 power/ground); supplier confirmation, final ball map and two-channel/four-channel population |
+| Board support | No board schematic in tree | Clock source/buffer, reset supervisor, regulators, JTAG header/buffer, memory devices |
 | T0-A boundary | JTAG, 256 KB test SRAM, 400 MHz, 10 W | Product host, DRAM/HBM, package/PDK, signal integrity (contract §12) |
 
 ---
@@ -144,9 +150,9 @@ Required evidence for this plan:
 1. **I/O and ESD:** cell-level simulation with vendor models, latch-up and ESD
    checks, boundary-scan and loopback coverage, and voltage-domain checks for
    every pin.
-2. **Package and board:** pinout, power/ground count, IR-drop and
-   signal-integrity analysis, memory training and eye measurements, power-up
-   and reset tests.
+2. **Package and board:** pinout, 150 signal/214 power-ground ball budget,
+   final ball map, IR-drop and signal-integrity analysis, memory training and
+   eye measurements, power-up and reset tests.
 3. **Prototype and silicon results:** state the memory standard, device, rate,
    channel width, core clock, ECC policy and whether the number is model,
    simulation, prototype or measured silicon. A stream rate is a result only
@@ -171,7 +177,7 @@ supplier order, NRE, PDK access or tapeout is implied by this plan.
 |---|---|---|
 | R1 | Process/PDK node decides which LPDDR5 or DDR4 PHY hard IP exists | IO-4 selection |
 | R2 | Package change from QFN-128 to BGA changes board, pin budget and T0-A scope | Package approval |
-| R3 | Pin and power/ground count on the BGA; LPDDR5 rail count and escape routing | IO-5 freeze |
+| R3 | Final ball map, package supplier confirmation, LPDDR5 rail count and escape routing for the 150 signal/214 power-ground/364-active-ball BGA | IO-5 freeze |
 | R4 | PHY vendor may require its own paired controller; confirm before Path B controller work locks the DFI boundary | IO-4 and Path B B2.2 |
 | R5 | I/O library availability for all voltage domains; level-shifter delay and clock jitter | IO-2, IO-3 |
 | R6 | Signal integrity, crosstalk and IR drop at LPDDR5-6400 on the chosen package | IO-5 and board review |
@@ -203,5 +209,5 @@ supplier order, NRE, PDK access or tapeout is implied by this plan.
   and the integration boundary work in IC-1, using behavioral models from
   [Path B](dram_path_b.md).
 - The first external step is supplier and package discovery under the existing
-  commercial approval process, with the outputs of IO-1 and the Path B pin
-  budget as the input.
+  commercial approval process, with the outputs of IO-1, the Physical Memory
+  Path Selection record and the Path B pin budget as the input.
