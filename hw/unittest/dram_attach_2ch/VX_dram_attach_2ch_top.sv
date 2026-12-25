@@ -53,6 +53,19 @@ module VX_dram_attach_2ch_top import VX_gpu_pkg::*; #(
     output wire [DATA_WIDTH-1:0]    p1_rsp_data,
     output wire [TAG_WIDTH-1:0]     p1_rsp_tag,
 
+    output wire                     e0_req_valid,
+    output wire                     e0_req_rw,
+    output wire [ADDR_WIDTH-1:0]    e0_req_addr,
+    output wire [DATA_WIDTH-1:0]    e0_req_data,
+    output wire [DATA_SIZE-1:0]     e0_req_byteen,
+    output wire [TAG_WIDTH-1:0]     e0_req_tag,
+    output wire [ATTR_WIDTH-1:0]    e0_req_attr,
+    input  wire                     e0_req_ready,
+    input  wire                     e0_rsp_valid,
+    output wire                     e0_rsp_ready,
+    input  wire [DATA_WIDTH-1:0]    e0_rsp_data,
+    input  wire [TAG_WIDTH-1:0]     e0_rsp_tag,
+
     input  wire [VX_DRAM_CHANNELS-1:0]              ecc_inject_valid,
     input  wire [VX_DRAM_CHANNELS*3-1:0]            ecc_inject_word,
     input  wire [VX_DRAM_CHANNELS*7-1:0]            ecc_inject_lane,
@@ -82,7 +95,9 @@ module VX_dram_attach_2ch_top import VX_gpu_pkg::*; #(
     output wire [VX_DRAM_CHANNELS*32-1:0]           ecc_uncorrected_count,
     output wire [VX_DRAM_CHANNELS-1:0]              ecc_fault_sticky,
     output wire [VX_DRAM_CHANNELS-1:0]              ecc_fault_uncorrected,
-    output wire [VX_DRAM_CHANNELS*8-1:0]            ecc_last_syndrome
+    output wire [VX_DRAM_CHANNELS*8-1:0]            ecc_last_syndrome,
+    output wire [31:0]                              geom_window_base,
+    output wire [31:0]                              geom_window_size
 );
     `STATIC_ASSERT(VX_DRAM_CHANNELS == 2,
                    ("two-channel bench requires DRAM_CHANNELS=2"))
@@ -127,12 +142,23 @@ module VX_dram_attach_2ch_top import VX_gpu_pkg::*; #(
     assign p1_rsp_tag               = mem_if[1].rsp_data.tag;
     assign mem_if[1].rsp_ready      = p1_rsp_ready;
 
-    for (genvar i = 0; i < 2; ++i) begin : g_ext_tieoff
-        assign ext_if[i].req_ready = 1'b0;
-        assign ext_if[i].rsp_valid = 1'b0;
-        assign ext_if[i].rsp_data.data = '0;
-        assign ext_if[i].rsp_data.tag = '0;
-    end
+    assign e0_req_valid             = ext_if[0].req_valid;
+    assign e0_req_rw                = ext_if[0].req_data.rw;
+    assign e0_req_addr              = ext_if[0].req_data.addr;
+    assign e0_req_data              = ext_if[0].req_data.data;
+    assign e0_req_byteen            = ext_if[0].req_data.byteen;
+    assign e0_req_tag               = ext_if[0].req_data.tag;
+    assign e0_req_attr              = ext_if[0].req_data.attr;
+    assign ext_if[0].req_ready      = e0_req_ready;
+    assign ext_if[0].rsp_valid      = e0_rsp_valid;
+    assign ext_if[0].rsp_data.data  = e0_rsp_data;
+    assign ext_if[0].rsp_data.tag   = e0_rsp_tag;
+    assign e0_rsp_ready             = ext_if[0].rsp_ready;
+
+    assign ext_if[1].req_ready = 1'b0;
+    assign ext_if[1].rsp_valid = 1'b0;
+    assign ext_if[1].rsp_data.data = '0;
+    assign ext_if[1].rsp_data.tag = '0;
 
     VX_dram_attach #(
         .NUM_PORTS (2),
@@ -175,4 +201,7 @@ module VX_dram_attach_2ch_top import VX_gpu_pkg::*; #(
         .ecc_fault_uncorrected (ecc_fault_uncorrected),
         .ecc_last_syndrome     (ecc_last_syndrome)
     );
+
+    assign geom_window_base = VX_DRAM_WINDOW_BASE_ADDR;
+    assign geom_window_size = VX_DRAM_WINDOW_SIZE;
 endmodule

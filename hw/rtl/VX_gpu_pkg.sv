@@ -1684,6 +1684,11 @@ package VX_gpu_pkg;
     localparam VX_DRAM_REFRESH_TIMER_ENABLE     = `VX_DRAM_REFRESH_TIMER_ENABLE;
     localparam VX_DRAM_ECC_ENABLE               = `VX_DRAM_ECC_ENABLE;
 
+    `PACKAGE_ASSERT((VX_DRAM_CHANNELS == 1) || (VX_DRAM_CHANNELS == 2) || (VX_DRAM_CHANNELS == 4))
+`ifdef VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    `PACKAGE_ASSERT(VX_DRAM_CHANNELS == `VX_CFG_PLATFORM_MEMORY_NUM_BANKS)
+`endif
+
     ///////////////////////// Miscaellaneous functions ////////////////////////
 
     function automatic logic [SFU_WIDTH-1:0] op_to_sfu_type(

@@ -97,13 +97,14 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
 );
     localparam BUS_ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(DATA_SIZE);
     localparam PORT_BITS      = (NUM_PORTS > 1) ? $clog2(NUM_PORTS) : 1;
-    localparam CTRL_TAG_WIDTH = TAG_WIDTH + PORT_BITS;
     localparam DATA_COLS      = VX_DRAM_DATA_COLS;
     localparam DATA_COL_BITS  = VX_DRAM_DATA_COL_BITS;
     localparam PHYS_ADDR_WIDTH = COL_BITS + BANK_BITS + ROW_BITS;
     localparam CHANNEL_SHIFT  = (NUM_CHANNELS > 1) ? $clog2(NUM_CHANNELS) : 0;
     localparam CHANNEL_BITS   = (NUM_CHANNELS > 1) ? $clog2(NUM_CHANNELS) : 1;
-    localparam WINDOW_ADDR_WIDTH = ADDR_WIDTH + CHANNEL_SHIFT;
+    localparam CHANNEL_ADDR_WIDTH = ADDR_WIDTH;
+    localparam CTRL_TAG_WIDTH = TAG_WIDTH + PORT_BITS + CHANNEL_BITS;
+    localparam WINDOW_ADDR_WIDTH = CHANNEL_ADDR_WIDTH + CHANNEL_SHIFT;
     localparam WINDOW_BASE_BLK = VX_DRAM_WINDOW_BASE_ADDR >> `CLOG2(DATA_SIZE);
     localparam WINDOW_BLOCKS   = 1 << WINDOW_ADDR_WIDTH;
 
@@ -118,6 +119,12 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
                    ("DRAM channel count must be 1, 2 or 4"))
     `STATIC_ASSERT((1 << CHANNEL_SHIFT) == NUM_CHANNELS,
                    ("DRAM channel count must be a power of two"))
+    `STATIC_ASSERT(WINDOW_ADDR_WIDTH == CHANNEL_ADDR_WIDTH + CHANNEL_SHIFT,
+                   ("DRAM window width must equal channel address width plus channel bits"))
+    `STATIC_ASSERT(CHANNEL_ADDR_WIDTH == (DATA_COL_BITS + BANK_BITS + ROW_BITS),
+                   ("DRAM channel address must match the dense data geometry"))
+    `STATIC_ASSERT(COL_BITS >= DATA_COL_BITS,
+                   ("DRAM physical columns must hold the data columns"))
 
     function automatic [CHANNEL_BITS-1:0] channel_of(
         input [BUS_ADDR_WIDTH-1:0] block_idx
@@ -206,10 +213,12 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
     wire [CTRL_TAG_WIDTH-1:0] c_rsp_tag [NUM_CHANNELS];
     wire [NUM_CHANNELS-1:0]   c_rsp_valid;
     wire [PORT_BITS-1:0]      c_rsp_port [NUM_CHANNELS];
+    wire [CHANNEL_BITS-1:0]   c_rsp_chan [NUM_CHANNELS];
     wire [TAG_WIDTH-1:0]      c_rsp_tag_orig [NUM_CHANNELS];
 
     for (genvar cc = 0; cc < NUM_CHANNELS; ++cc) begin : g_response_fields
         assign c_rsp_port[cc] = c_rsp_tag[cc][TAG_WIDTH +: PORT_BITS];
+        assign c_rsp_chan[cc] = c_rsp_tag[cc][TAG_WIDTH + PORT_BITS +: CHANNEL_BITS];
         assign c_rsp_tag_orig[cc] = c_rsp_tag[cc][TAG_WIDTH-1:0];
     end
 
@@ -226,14 +235,16 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
             rsp_sel[pp] = '0;
             for (int cc = 0; cc < NUM_CHANNELS; cc = cc + 1) begin
                 if (!rsp_found[pp] && (CHANNEL_BITS'(cc) >= rr_rsp[pp])
-                    && c_rsp_valid[cc] && (c_rsp_port[cc] == PORT_BITS'(pp))) begin
+                    && c_rsp_valid[cc] && (c_rsp_chan[cc] == CHANNEL_BITS'(cc))
+                    && (c_rsp_port[cc] == PORT_BITS'(pp))) begin
                     rsp_found[pp] = 1'b1;
                     rsp_sel[pp] = CHANNEL_BITS'(cc);
                 end
             end
             for (int cc = 0; cc < NUM_CHANNELS; cc = cc + 1) begin
                 if (!rsp_found[pp] && (CHANNEL_BITS'(cc) < rr_rsp[pp])
-                    && c_rsp_valid[cc] && (c_rsp_port[cc] == PORT_BITS'(pp))) begin
+                    && c_rsp_valid[cc] && (c_rsp_chan[cc] == CHANNEL_BITS'(cc))
+                    && (c_rsp_port[cc] == PORT_BITS'(pp))) begin
                     rsp_found[pp] = 1'b1;
                     rsp_sel[pp] = CHANNEL_BITS'(cc);
                 end
@@ -359,7 +370,7 @@ module VX_dram_attach import VX_gpu_pkg::*; #(
             .req_addr              (ctrl_req_addr_r),
             .req_wdata             (req_data[ch_sel[cc]]),
             .req_byteen            (req_byteen[ch_sel[cc]]),
-            .req_tag               (CTRL_TAG_WIDTH'({PORT_BITS'(ch_sel[cc]), req_tag[ch_sel[cc]]})),
+            .req_tag               (CTRL_TAG_WIDTH'({CHANNEL_BITS'(cc), PORT_BITS'(ch_sel[cc]), req_tag[ch_sel[cc]]})),
             .rsp_valid             (c_ctrl_rsp_valid),
             .rsp_ready             (ctrl_rsp_ready_r[cc]),
             .rsp_rdata             (c_rsp_rdata[cc]),

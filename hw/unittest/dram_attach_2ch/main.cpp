@@ -53,6 +53,9 @@ constexpr int clog2(uint32_t value) {
 
 constexpr int BANK_BITS = clog2(BANK_GROUPS * BANKS_PER_GROUP);
 constexpr int NUM_BANKS = 1 << BANK_BITS;
+constexpr int ADDR_WIDTH = DATA_COL_BITS + BANK_BITS + ROW_BITS;
+constexpr uint32_t WINDOW_BLOCKS = uint32_t(1) << (ADDR_WIDTH + 1);
+constexpr uint32_t WINDOW_BASE_BLK = WINDOW_BASE >> 6;
 
 [[noreturn]] void fail(const char* what) {
   std::fprintf(stderr, "FAILED: %s\n", what);
@@ -290,6 +293,14 @@ struct TickResult {
   uint32_t enabled = 0;
 };
 
+struct ExtReq {
+  int port = 0;
+  bool rw = false;
+  uint32_t addr = 0;
+  uint8_t tag = 0;
+  uint64_t cycle = 0;
+};
+
 struct MemRsp {
   int port = 0;
   Block data = {};
@@ -329,11 +340,34 @@ public:
   }
 
   const std::vector<MemRsp>& responses() const { return responses_; }
+  const std::vector<ExtReq>& ext_reqs() const { return ext_reqs_; }
+  uint32_t geom_window_base() { return sim_->geom_window_base; }
+  uint32_t geom_window_size() { return sim_->geom_window_size; }
+  void set_ext_req_ready(bool ready) { drive_ext_req_ready_ = ready; }
+
+  bool offer_request(int port, bool write, uint32_t addr, const Block& data,
+                     uint64_t byteen, uint8_t tag) {
+    drive_req_valid_[port] = true;
+    drive_req_rw_[port] = write;
+    drive_req_addr_[port] = addr;
+    drive_req_data_[port] = data;
+    drive_req_byteen_[port] = byteen;
+    drive_req_tag_[port] = tag;
+    TickResult r = tick();
+    drive_req_valid_[port] = false;
+    return r.req_ready[port];
+  }
 
   TickResult tick() {
     apply_model_inputs();
     apply_drive();
     sim_->eval();
+
+    if ((sim_->e0_req_valid != 0) && (sim_->e0_req_ready != 0)) {
+      ext_reqs_.push_back(ExtReq{0, sim_->e0_req_rw != 0,
+                                 static_cast<uint32_t>(sim_->e0_req_addr),
+                                 static_cast<uint8_t>(sim_->e0_req_tag), cycle_});
+    }
 
     TickResult r;
     r.req_ready[0] = (sim_->p0_req_ready != 0);
@@ -500,6 +534,11 @@ private:
   }
 
   void apply_drive() {
+    sim_->e0_req_ready = drive_ext_req_ready_ ? 1 : 0;
+    sim_->e0_rsp_valid = 0;
+    block_to_port_at(sim_->e0_rsp_data, 0, Block{});
+    u32_to_port_at(sim_->e0_rsp_tag, 0, 0);
+
     sim_->p0_req_valid = drive_req_valid_[0] ? 1 : 0;
     sim_->p0_req_rw = drive_req_rw_[0] ? 1 : 0;
     u32_to_port_at(sim_->p0_req_addr, 0, drive_req_addr_[0]);
@@ -548,6 +587,8 @@ private:
   uint64_t cycle_;
   std::array<AttachModel, 2> models_;
   std::vector<MemRsp> responses_;
+  std::vector<ExtReq> ext_reqs_;
+  bool drive_ext_req_ready_ = true;
 
   bool drive_req_valid_[2] = {};
   bool drive_req_rw_[2] = {};
@@ -573,6 +614,59 @@ uint32_t channel_addr(int channel, uint32_t bank, uint32_t row, uint32_t col) {
   const uint32_t block_index = (local_block << 1) | static_cast<uint32_t>(channel);
   constexpr uint32_t WINDOW_BASE_BLK = WINDOW_BASE >> 6;
   return WINDOW_BASE_BLK + block_index;
+}
+
+void case_two_channel_decode() {
+  Harness h;
+  h.startup();
+  check(h.geom_window_base() == WINDOW_BASE
+        && h.geom_window_size() == WINDOW_BLOCKS * BLOCK_BYTES,
+        "two-channel DRAM window does not match the configured base and channel count");
+
+  const uint32_t first_ch0 = WINDOW_BASE_BLK;
+  const uint32_t first_ch1 = WINDOW_BASE_BLK + 1;
+  const uint32_t last_ch0 = WINDOW_BASE_BLK + WINDOW_BLOCKS - 2;
+  const uint32_t last_ch1 = WINDOW_BASE_BLK + WINDOW_BLOCKS - 1;
+  const Block d_first_ch0 = pattern_block(0x31);
+  const Block d_first_ch1 = pattern_block(0x42);
+  const Block d_last_ch0 = pattern_block(0x53);
+  const Block d_last_ch1 = pattern_block(0x64);
+  h.submit_write(0, first_ch0, d_first_ch0, 0x30);
+  h.submit_write(1, first_ch1, d_first_ch1, 0x40);
+  h.submit_write(0, last_ch0, d_last_ch0, 0x50);
+  h.submit_write(1, last_ch1, d_last_ch1, 0x60);
+  MemRsp r_first_ch0 = h.read_sync(1, first_ch0, 0x31, "first channel 0 block read timeout");
+  MemRsp r_first_ch1 = h.read_sync(0, first_ch1, 0x41, "first channel 1 block read timeout");
+  MemRsp r_last_ch0 = h.read_sync(1, last_ch0, 0x51, "last channel 0 block read timeout");
+  MemRsp r_last_ch1 = h.read_sync(0, last_ch1, 0x61, "last channel 1 block read timeout");
+  check(block_eq(r_first_ch0.data, d_first_ch0)
+        && block_eq(r_first_ch1.data, d_first_ch1)
+        && block_eq(r_last_ch0.data, d_last_ch0)
+        && block_eq(r_last_ch1.data, d_last_ch1),
+        "two-channel block decode aliased or used the wrong channel");
+
+  h.set_ext_req_ready(true);
+  const size_t ext_before = h.ext_reqs().size();
+  const Block ext_data = pattern_block(0x75);
+  check(h.offer_request(0, true, WINDOW_BASE_BLK - 1, ext_data, ALL_BE, 0x71),
+        "request below the two-channel window was not forwarded to ext_if");
+  check(h.offer_request(0, false, WINDOW_BASE_BLK + WINDOW_BLOCKS, ext_data, 0, 0x72),
+        "request above the two-channel window was not forwarded to ext_if");
+  check(h.ext_reqs().size() == ext_before + 2,
+        "outside-window requests did not reach ext_if unchanged");
+  check(h.ext_reqs()[ext_before].port == 0
+        && h.ext_reqs()[ext_before].rw
+        && h.ext_reqs()[ext_before].addr == WINDOW_BASE_BLK - 1
+        && h.ext_reqs()[ext_before].tag == 0x71,
+        "below-window external request fields changed");
+  check(h.ext_reqs()[ext_before + 1].port == 0
+        && !h.ext_reqs()[ext_before + 1].rw
+        && h.ext_reqs()[ext_before + 1].addr == WINDOW_BASE_BLK + WINDOW_BLOCKS
+        && h.ext_reqs()[ext_before + 1].tag == 0x72,
+        "above-window external request fields changed");
+
+  std::printf("two-channel decode boundaries: ok (window=%u bytes, first ch0/ch1 and last ch0/ch1)\n",
+              h.geom_window_size());
 }
 
 void check_clean_channel(Harness& h, int ch, const char* what) {
@@ -681,6 +775,7 @@ void case_per_channel_ecc_isolation() {
 }  // namespace
 
 int main() {
+  case_two_channel_decode();
   case_per_channel_ecc_isolation();
   std::printf("PASSED!\n");
   return 0;
