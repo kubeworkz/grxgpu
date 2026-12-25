@@ -3,6 +3,9 @@
 **Status:** Draft for IO-5 review. Planning only. No package, ball map,
 foundry pad ring or purchase is frozen by this document.
 **Date:** 2026-12-22.
+**Update 2026-12-25:** Provisional BGA package, pin budget, pinout and SI plan
+are in [G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md)
+§3-§4; this checklist remains open for package-owner signoff.
 **Scope:** the IO-5 output of the
 [Electrical I/O and Memory Integration Plan](g100_memory_controller_and_io_driver_plan.md):
 a checklist for the pad ring, ESD ring, BGA pinout, thermal pad and escape

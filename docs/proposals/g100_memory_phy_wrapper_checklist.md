@@ -3,6 +3,9 @@
 **Status:** Draft for IO-4 review. Planning only. No PHY vendor, DRAM part,
 license or purchase is selected by this document.
 **Date:** 2026-12-22.
+**Update 2026-12-25:** Provisional PHY supplier selection is in
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md)
+§2; this checklist remains open for node, quote and vendor signoff.
 **Scope:** the IO-4 output of the
 [Electrical I/O and Memory Integration Plan](g100_memory_controller_and_io_driver_plan.md):
 a selection checklist for the memory PHY hard IP and the DFI-style wrapper

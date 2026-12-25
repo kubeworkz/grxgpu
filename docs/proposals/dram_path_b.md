@@ -3,13 +3,18 @@
 **Status:** Proposal. Planning only. No RTL, model change, package choice or
 purchase is authorized by this document.
 **Date:** 2026-12-15.
+**Update 2026-12-25:** Physical path selection started in
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md):
+provisional LPDDR5 PHY supplier, flip-chip BGA package, pinout and signal-integrity
+plan are recorded there. No order or package freeze is authorized.
 **Scope:** the device-memory path of G100-T0 and the first product SKU: the
 standard, the controller, the PHY boundary, the address map, the model support
 and the verification gates.
 **Related:** [G100 / Hopper Parity](g100_hopper_parity.md) §7 (F5) and §10
 (step B2); [G100 Production Baseline](g100_production_baseline.md) §6–§7
 (rows P08 and P11); [T0 Interface Contract](g100_t0_interface_contract.md)
-§1, §2 and §12; [T0 ECC Closure Plan](g100_t0_ecc_closure_plan.md).
+§1, §2 and §12; [T0 ECC Closure Plan](g100_t0_ecc_closure_plan.md);
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md).
 
 ---
 
@@ -161,7 +166,7 @@ result that quotes a bandwidth figure.
 | B2.2 | Controller RTL, ECC, PHY wrapper, `hw/unittest/dram_ctrl/` | Controller bench passes every case in §6.2 |
 | B2.3 | Top-level attachment, DRAM window, bank geometry | T0 configuration elaborates; the test-SRAM path is unchanged |
 | B2.4 | Mirror controller timing in SimX; parity case; perf gate | Exact instruction match; cycles within tolerance |
-| B2.5 | PHY supplier, package pin list, training bring-up | Quote and pin list signed by the package owner; this step is not in-tree |
+| B2.5 | PHY supplier, package pin list, training bring-up | Selection started in [Physical Memory Path Selection](g100_physical_memory_path_selection.md); quote and pin list signed by the package owner; this step is not in-tree |
 
 **B2.2 data and ECC layout.** The B2.2 controller, ECC path and bench use a
 64 B data block (eight 64-bit words) per request. Each 64-bit word has an
@@ -183,10 +188,11 @@ controller.
 
 1. **Node and PDK.** Which process carries the die decides which LPDDR5 PHY IP
    exists. The G0 commercial hold is unchanged; this proposal authorizes no
-   purchase.
+   purchase. The provisional supplier path is in [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §2.
 2. **Pin assignment and power/ground count on QFN-128.** The 34 signal pins are
    an estimate from the signal groups. The package owner must confirm the pin
-   list (`docs/proposals/g100_t0_interface_contract.md:111`).
+   list (`docs/proposals/g100_t0_interface_contract.md:111`). The later bonded
+   BGA pin budget is in [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §3.
 3. **DDR4 fallback condition.** Agree the trigger now: no LPDDR5 PHY available
    at the chosen node, or its pin/power cost breaks the budget.
 4. **ECC policy on DRAM.** Inline 64+8 costs 12.5% capacity and write

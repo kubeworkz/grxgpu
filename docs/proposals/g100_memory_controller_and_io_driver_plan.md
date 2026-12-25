@@ -3,6 +3,9 @@
 **Status:** Proposal. Planning only. No RTL, model change, package choice,
 supplier selection or purchase is authorized by this document.
 **Date:** 2026-12-22.
+**Update 2026-12-25:** The physical path selection started in
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md),
+with provisional PHY supplier, BGA package, pinout, power/ground and SI plan.
 **Scope:** the electrical I/O path, driver chips, pad ring, package, board
 support, integration and gates needed to bond real memory to G100 after T0-A.
 **Related:** [Path B DRAM proposal](dram_path_b.md) owns the memory standard,
@@ -11,6 +14,8 @@ controller RTL, ECC, model support and controller verification;
 boundary and the TBD memory/package items;
 [G100 Production Baseline](g100_production_baseline.md) records gaps P07, P08
 and P11; [G100 / Hopper Parity](g100_hopper_parity.md) records F5, F6 and B2;
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md)
+records the LPDDR5 PHY, package, pinout and SI selection;
 [GRXGPU Engineering Task List](../grxgpu_engineering_task_list.md) and
 [GRX930 Evidence Manifest](../grx930_evidence_manifest.md) list IP and PDK
 dependencies.

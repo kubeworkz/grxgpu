@@ -3,6 +3,7 @@
 **Status:** Tracking register. All rows start **Open**. No item is started,
 closed, ordered or authorized by this document.
 **Date:** 2026-12-22.
+**Update 2026-12-25:** Nine rows are **In progress** per the [G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md). No row is closed.
 **Scope:** all TBDs and open items from the IO-1 through IO-7 drafts of the
 [Electrical I/O and Memory Integration Plan](g100_memory_controller_and_io_driver_plan.md).
 **Sources:**
@@ -117,8 +118,8 @@ Use these exact strings in the **Status** column:
 
 | ID | TBD or open item | Source | Owner | Target step | Status | Evidence and date |
 |---|---|---|---|---|---|---|
-| D-22 | Confirm which LPDDR5 or DDR4 PHY hard IP exists at the selected node | IO-4.1 | Foundry + PHY + Vendor | P1 exit and IO-4 | Open | — |
-| D-23 | Select the PHY vendor and confirm whether the vendor requires its own paired controller (risk R4) | IO-4.2, IO-2.3, plan R4 | PHY + Vendor + CTRL | IO-4; before Path B B2.2 | Open | — |
+| D-22 | Confirm which LPDDR5 or DDR4 PHY hard IP exists at the selected node | IO-4.1 | Foundry + PHY + Vendor | P1 exit and IO-4 | In progress | [Selection record](g100_physical_memory_path_selection.md) §2 (2026-12-25); node availability pending |
+| D-23 | Select the PHY vendor and confirm whether the vendor requires its own paired controller (risk R4) | IO-4.2, IO-2.3, plan R4 | PHY + Vendor + CTRL | IO-4; before Path B B2.2 | In progress | [Selection record](g100_physical_memory_path_selection.md) §2.2 (2026-12-25); quote and paired-controller confirmation pending |
 | D-24 | Set the DDR4 fallback trigger; if it fires, record the changed pin budget and bring-up test limits | IO-4.9, IO-7.11 | SoC + PKG + DFT | IO-4 and IO-7 | Open | — |
 | D-25 | Define the exact DFI-style protocol or vendor mapping, signal widths, clock ratio and timing parameters | IO-4.3 | PHY + Vendor + CTRL | IO-4; before Path B B2.2 and IC-1 | Open | — |
 | D-26 | Define training modes, handshake timing, timeout and retry policy | IO-4.4 | PHY + Vendor + CTRL | IO-4 and IC-1 | Open | — |
@@ -134,15 +135,15 @@ Use these exact strings in the **Status** column:
 
 | ID | TBD or open item | Source | Owner | Target step | Status | Evidence and date |
 |---|---|---|---|---|---|---|
-| D-32 | Choose the BGA package option: ball count, body size, pitch, availability at the node, lead time, tooling and cost | IO-1.4, IO-5.4, IO-5.9 | PKG + COM | IO-5 and commercial review | Open | — |
-| D-33 | Choose die attach: wire-bond BGA or flip-chip BGA, and the pad pitch | IO-5.1, IO-2.4 | PKG + Foundry | IO-5 | Open | — |
-| D-34 | Freeze the final signal count, ball map, power/ground ball and pad count, and pad-ring area | IO-1.4, IO-2.4, IO-3 TBD (PS-7 pin count), IO-5.3, IO-5.4, IO-5 TBD (ball map), IO-7 TBD (power/ground access count) | PKG | IO-5 | Open | — |
-| D-35 | Choose the thermal path: exposed thermal pad, thermal balls or both, plus thermal resistance and placement | IO-5.5 | SI/PI + PKG | IO-5 and IO-6 | Open | — |
-| D-36 | Define the board stackup, layer count, impedance targets and escape routing feasibility | IO-5.6, IO-6.10 | SI/PI + BRD + PKG | IO-5 and IO-6 | Open | — |
-| D-37 | Complete board signal-integrity and power-integrity results for the 400 MHz clock and LPDDR5-6400 interface, including IR drop and crosstalk | IO-1.7, IO-5.6, IO-6.10, IO-7.9 | SI/PI | IO-5 and IO-6 | Open | — |
+| D-32 | Choose the BGA package option: ball count, body size, pitch, availability at the node, lead time, tooling and cost | IO-1.4, IO-5.4, IO-5.9 | PKG + COM | IO-5 and commercial review | In progress | [Selection record](g100_physical_memory_path_selection.md) §3.1 (2026-12-25); package-owner confirmation pending |
+| D-33 | Choose die attach: wire-bond BGA or flip-chip BGA, and the pad pitch | IO-5.1, IO-2.4 | PKG + Foundry | IO-5 | In progress | [Selection record](g100_physical_memory_path_selection.md) §3.1 (2026-12-25); flip-chip BGA selected for review |
+| D-34 | Freeze the final signal count, ball map, power/ground ball and pad count, and pad-ring area | IO-1.4, IO-2.4, IO-3 TBD (PS-7 pin count), IO-5.3, IO-5.4, IO-5 TBD (ball map), IO-7 TBD (power/ground access count) | PKG | IO-5 | In progress | [Selection record](g100_physical_memory_path_selection.md) §3.2-§3.4 (2026-12-25); 150 signal / 214 power-ground allocation, final ball map pending |
+| D-35 | Choose the thermal path: exposed thermal pad, thermal balls or both, plus thermal resistance and placement | IO-5.5 | SI/PI + PKG | IO-5 and IO-6 | In progress | [Selection record](g100_physical_memory_path_selection.md) §3.1 (2026-12-25); exposed thermal pad/lid selected for review |
+| D-36 | Define the board stackup, layer count, impedance targets and escape routing feasibility | IO-5.6, IO-6.10 | SI/PI + BRD + PKG | IO-5 and IO-6 | In progress | [Selection record](g100_physical_memory_path_selection.md) §4 (2026-12-25); 10-layer plan and escape study pending |
+| D-37 | Complete board signal-integrity and power-integrity results for the 400 MHz clock and LPDDR5-6400 interface, including IR drop and crosstalk | IO-1.7, IO-5.6, IO-6.10, IO-7.9 | SI/PI | IO-5 and IO-6 | In progress | [Selection record](g100_physical_memory_path_selection.md) §4 (2026-12-25); pre/post-layout SI/PI and IR-drop reports pending |
 | D-38 | Confirm rail current estimates for core, PHY and LPDDR5, and that total die power fits the 10 W envelope | IO-3 TBD (PS-1 current), IO-4.5, IO-5.3, IO-6.2 | SoC + SI/PI + BRD | IO-4, IO-5 and IO-6 | Open | — |
 | D-39 | Define power-up and power-down sequencing between core, 3.3 V, PHY and LPDDR5 rails | IO-3.7, IO-3 TBD (PS-1 sequencing), IO-5.3, IO-6.2 | BRD + PHY + Vendor | IO-3 update and IO-6 | Open | — |
-| D-40 | Confirm that T0-A keeps the QFN-128 package and the unbonded memory boundary | IO-5.10 | SoC + PKG | P1 exit and IO-5 | Open | — |
+| D-40 | Confirm that T0-A keeps the QFN-128 package and the unbonded memory boundary | IO-5.10 | SoC + PKG | P1 exit and IO-5 | In progress | [Selection record](g100_physical_memory_path_selection.md) §5 (2026-12-25); T0-A boundary unchanged, signoff pending |
 
 ---
 
@@ -167,12 +168,13 @@ Update this table with every status change.
 
 | Status | Rows |
 |---|---:|
-| Open | 48 |
-| In progress | 0 |
+| Open | 39 |
+| In progress | 9 |
 | Closed | 0 |
 | **Total** | **48** |
 
-- No row is closed. No item is started by this register.
+- No row is closed. In-progress rows point to the physical path selection
+  record; no row is closed by this register.
 - Rows marked "before IO-5 freeze" block the package-owner signoff until they
   close. Rows marked "before Path B B2.2" block the DFI boundary until they
   close.

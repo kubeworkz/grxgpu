@@ -15,7 +15,8 @@ track gates in §4.
 **Related:** [Path B DRAM proposal](dram_path_b.md) owns the first LPDDR5
 channel and its verification; [G100 / Hopper Parity](g100_hopper_parity.md)
 records F5; [memory controller and I/O plan](g100_memory_controller_and_io_driver_plan.md)
-owns PHY, package and electrical work.
+owns PHY, package and electrical work; [G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md)
+records the LPDDR5 PHY/BGA/pinout/SI selection and the HBM3e evidence gate.
 
 ---
 
@@ -192,7 +193,7 @@ starts after gate L0.
 | L0 | Close M1 and M2 on one channel | M1 and M2 pass; the bounded RTLSim gate passes the 1.9 GB/s active-window floor and the 0.9 GB/s whole-run floor; SimX/RTLSim parity holds; no multi-channel change yet |
 | L1 | 2-channel LPDDR5 x16 bring-up (25.6 GB/s peak; 2 × 12.8 GB/s) | Product decision approves two channels and the area/power budget; attach, top and address map are parameterized; per-channel tags, refresh, ECC and counters work; fair arbitration between clusters and DXA; a 2-channel stream case reports measured GB/s with configuration; single-channel and HBM2-default cases do not move; parity holds within tolerance |
 | L2 | 4-channel LPDDR5 x16 target option (51.2 GB/s peak; 8–16 GB capacity with 16–32 Gb devices) | Area, power and package pin budget approved for four channels; a 4-channel stream case reports measured GB/s; shared LLC sizing is decided from measured workload and SRAM area/power only if needed; 50 MB is not a target |
-| L3 | Product integration and verification | LPDDR5 PHY supplier selected; package pin list signed; long-run ECC and refresh injection pass; results are labelled model, board or silicon |
+| L3 | Product integration and verification | LPDDR5 PHY supplier selected; package pin list signed per [Physical Memory Path Selection](g100_physical_memory_path_selection.md); long-run ECC and refresh injection pass; results are labelled model, board or silicon |
 
 ### Track H — HBM3e long-term / stretch track (separate, not next product target)
 
@@ -201,11 +202,11 @@ profile or RTL work starts before gate H0.
 
 | Gate | Work | Gate to pass before the next |
 |---|---|---|
-| H0 | Supplier and physical gate | Named advanced node/PDK, HBM3e PHY hard IP quote, silicon interposer and package path, power-delivery and signal-integrity plan, and a reviewed JEDEC or vendor timing profile and channel map |
+| H0 | Supplier and physical gate | Named advanced node/PDK, HBM3e PHY hard IP quote, silicon interposer and package path, power-delivery and signal-integrity plan, and a reviewed JEDEC or vendor timing profile and channel map; the required evidence is listed in [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §6 |
 | H1 | Model profiles and ECC policy | HBM3e profiles added and marked approximate until a reviewed profile exists; HBM on-die/stack ECC forwarding, counters, injection and fault behavior defined and approved. Policy is recorded in [DRAM ECC reporting](../designs/dram_ecc_reporting.md); HBM3e profiles and RTL remain gated |
 | H2 | Multi-stack fabric and optional shared LLC | Address decode for stack, channel, pseudo-channel, bank group, bank, row and column; per-channel tags and fair arbitration; selected stack profile runs a stream kernel with measured GB/s; shared-LLC test passes if in scope, sized from measurement; existing SRAM and LPDDR5 paths still pass; SimX/RTLSim parity holds |
 | H3 | Full-scale verification and prototype | Run the selected 5-stack or 6-stack-like profile where the part confirms its channel map; working sets larger than the selected LLC; single-bit, double-bit and refresh collision injection; U55C board HBM used as the prototype stand-in and labelled prototype |
-| H4 | Physical HBM path | Outside this proposal: HBM PHY hard IP, silicon interposer, package design, training, power delivery and signal-integrity signoff; no in-tree result closes it |
+| H4 | Physical HBM path | Outside this proposal: HBM PHY hard IP, silicon interposer, package design, training, power delivery and signal-integrity signoff; no in-tree result closes it and the evidence gate is in [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §6 |
 
 ### Product gate
 
@@ -279,7 +280,9 @@ LLC.
    profiles.
 5. **Physical boundary.** HBM PHY, interposer and package are external work.
    They must not block in-tree single-channel work, and model results must not
-   be presented as physical validation.
+   be presented as physical validation. LPDDR5 physical path selections are in
+   [Physical Memory Path Selection](g100_physical_memory_path_selection.md);
+   HBM3e remains behind H0/H1/H4.
 6. **Scope control.** Host links, NVLink, MIG partitioning and confidential
    computing are separate features. Add them only if a product requirement
    names them.
