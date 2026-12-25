@@ -98,6 +98,9 @@ run-dram-attach:
 run-dram-attach-2ch:
 	$(MAKE) -C dram_attach_2ch run
 
+run-dram-attach-4ch:
+	$(MAKE) -C dram_attach_4ch run
+
 # Run a memory request through the DRAM-enabled Vortex top and a behavioral PHY.
 run-dram-top:
 	$(MAKE) -C dram_top run
@@ -175,6 +178,7 @@ clean:
 	$(MAKE) -C dram_ctrl clean
 	$(MAKE) -C dram_attach clean
 	$(MAKE) -C dram_attach_2ch clean
+	$(MAKE) -C dram_attach_4ch clean
 	$(MAKE) -C dram_top clean
 	$(MAKE) -C cache clean
 	$(MAKE) -C core clean
