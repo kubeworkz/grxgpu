@@ -11,6 +11,7 @@ are in [G100 Physical Memory Path Selection](g100_physical_memory_path_selection
 a checklist for the pad ring, ESD ring, BGA pinout, thermal pad and escape
 routing for the first bonded-memory package.
 **Related:** [Electrical Interface Spec](g100_electrical_interface_spec.md);
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md);
 [I/O and ESD Library Checklist](g100_io_esd_library_checklist.md);
 [Voltage-Domain and Level-Shifting Table](g100_voltage_domain_level_shifting_table.md);
 [Memory PHY and Wrapper Checklist](g100_memory_phy_wrapper_checklist.md);
@@ -25,10 +26,13 @@ foundry library or thermal review.
 
 ## 1. Summary
 
-1. **This package is a BGA, not the T0-A QFN-128.** It must bond the 34
-   LPDDR5 x16 signal pads plus the 48 board-group signal pads (49 with a
-   differential clock), and it needs power, ground and thermal balls. T0-A
-   keeps its QFN-128 package with memory unbonded.
+1. **This package is a flip-chip BGA, not the T0-A QFN-128.** The common
+   19 x 19 mm, 0.8 mm pitch package uses a 20 x 20 grid with a 6 x 6 center
+   depopulation: 400 sites, 364 active balls. It bonds 150 signal balls for
+   the four-channel target (136 memory plus 14 board-control signals) and uses
+   82 signal balls for the two-channel bring-up (68 memory plus 14
+   board-control signals), with channels 2 and 3 unbonded. It needs 214 power
+   and ground balls. T0-A keeps its QFN-128 package with memory unbonded.
 2. **The pad ring and the ESD ring are die-level choices.** They depend on the
    selected I/O library and PHY. The package must fit those cells and their
    spacing rules.
@@ -51,16 +55,44 @@ the ball map freezes.
 | Group | Signals | Count | Pad type | Domain | Notes |
 |---|---|---:|---|---|---|
 | JTAG | TCK, TMS, TDI, TDO, TRST_N | 5 | 3.3 V input or tri-state output | 3.3 V | Boundary-scan cells; TDO high-Z when not shifting |
-| Clock / reset | clk, reset | 2 | Input | 3.3 V | Add clk_n if a differential clock is selected |
+| Clock / reset | clk, reset | 2 | Input | 3.3 V | Single-ended baseline; no clk_n ball in the 364-ball budget; a differential clock needs a rebudget |
 | Boot | boot_en | 1 | Input with pull-down | 3.3 V | Strap sampled at reset |
 | Test | test_mode | 1 | Input with default level | 3.3 V | DFT isolation |
 | Status / debug | boot_busy, boot_done, boot_error, ndmreset, core_reset | 5 | Output | 3.3 V | Product or test-only retention **TBD** |
-| Memory (LPDDR5 x16) | DQ[15:0], DQS[1:0]_t/c, CA[6:0], CK_t/c, WCK_t/c, CS, RESET, ZQ | 34 | PHY-owned signal, bidir, output and analog ZQ | LPDDR5 and PHY rails | ZQ is an analog calibration pad |
-| Power / ground | Core, 3.3 V I/O, PHY/LPDDR5 rails, ground, thermal pad | **TBD** | Power, ground and thermal | Per domain | Ball count fixed in this step |
-| Optional clock pair | clk_n | +1 | Input | 3.3 V | Only if the clock is differential |
+| Memory channel 0 (LPDDR5 x16) | DQ[15:0], DQS[1:0]_t/c, CA[6:0], CK_t/c, WCK_t/c, CS, RESET, ZQ | 34 | PHY-owned signal, bidir, output and analog ZQ | LPDDR5 and PHY rails | ZQ is an analog calibration pad |
+| Memory channel 1 (LPDDR5 x16) | Same group as channel 0 | 34 | PHY-owned signal, bidir, output and analog ZQ | LPDDR5 and PHY rails | Second bring-up channel |
+| Memory channel 2 (LPDDR5 x16) | Same group as channel 0 | 34 | PHY-owned signal, bidir, output and analog ZQ | LPDDR5 and PHY rails | Four-channel target only; unbonded in two-channel bring-up |
+| Memory channel 3 (LPDDR5 x16) | Same group as channel 0 | 34 | PHY-owned signal, bidir, output and analog ZQ | LPDDR5 and PHY rails | Four-channel target only; unbonded in two-channel bring-up |
 
-Signal total: **48** single-ended clock, **49** with a differential clock,
-plus power, ground and thermal balls.
+Signal totals:
+
+| Configuration | Board control | Memory | Signal total |
+|---|---:|---:|---:|
+| Two-channel bring-up | 14 | 68 | **82** |
+| Four-channel target | 14 | 136 | **150** |
+
+The baseline uses a single-ended clock; no `clk_n` ball is allocated in the
+364-active-ball budget, and a differential clock would need a new ball-budget
+decision. The two-channel option leaves the 68 channel 2/3 memory balls
+unbonded.
+
+### 2.1 Power and ground ball budget
+
+| Rail / group | Balls | Notes |
+|---|---:|---|
+| Ground | 100 | Return paths, high-speed pair reference, thermal/ground field and distributed ground |
+| Core supply | 36 | Core logic, fabric, controller, shared cache if enabled |
+| 3.3 V board I/O | 8 | JTAG, clock, reset, boot, test and status groups |
+| PHY control | 16 | PHY control and DFI-side rail per PHY datasheet (D-08) |
+| LPDDR5 VDD1 1.8 V | 12 | 3 balls per x16 channel |
+| LPDDR5 VDD2 1.05 V | 16 | 4 balls per x16 channel |
+| LPDDR5 VDDQ 0.5 V | 26 | Per-channel I/O supply, 6 balls per channel plus 2 common |
+| **Power/ground total** | **214** | **150 signal + 214 power/ground = 364 active balls** |
+
+The common package has 400 grid sites, 36 depopulated center sites and 364
+active balls. The 214-ball power/ground allocation applies to both
+configurations; the two-channel bring-up leaves the channel 2/3 signal balls
+unbonded. Package and PI review must confirm the rail counts before freeze.
 
 ---
 
@@ -68,16 +100,19 @@ plus power, ground and thermal balls.
 
 ### 3.1 Die attach and pad arrangement
 
-- [ ] Die attach is chosen: wire-bond BGA or flip-chip BGA. Record the effect
-      on pad pitch, pad opening, signal inductance and the 6400 MT/s memory
-      interface.
-- [ ] The pad ring has places for all 48 or 49 signal pads, the selected
-      power and ground pads, corner cells and fill cells.
+- [ ] Die attach is chosen: wire-bond BGA or flip-chip BGA. The task #7
+      selection is flip-chip BGA; confirm pad pitch, pad opening, signal
+      inductance and the 6400 MT/s memory interface.
+- [ ] The pad ring has places for all 150 signal pads (four-channel) or 82
+      signal pads (two-channel bring-up), the 214 power and ground pads, corner
+      cells and fill cells.
 - [ ] The PHY pad cells and the slow I/O cells fit the same pad-ring pitch and
       abutment rules.
-- [ ] Pads are grouped to match the signal plan: memory pins together near
-      the PHY; JTAG, clock, reset, boot, test and status pins in a separate
-      board-control area; ZQ pad isolated with its own ground return.
+- [ ] Pads are grouped to match the signal plan: four LPDDR5 channel groups
+      near the PHY; channels 0 and 1 used for bring-up and channels 2 and 3
+      unbonded in the two-channel build; JTAG, clock, reset, boot, test and
+      status pins in a separate board-control area; ZQ pad isolated with its
+      own ground return.
 - [ ] High-speed memory pads are not mixed with the 3.3 V slow pads inside
       the same signal group.
 - [ ] Boundary-scan cells sit on the functional digital I/O pads as required
@@ -87,9 +122,9 @@ plus power, ground and thermal balls.
 
 ### 3.2 Power and ground pads
 
-- [ ] The pad ring lists power and ground pads for every rail: core **TBD**,
-      3.3 V I/O, PHY control **TBD**, LPDDR5 VDD1 1.8 V, VDD2 1.05 V and
-      VDDQ 0.5 V (or the DDR4 fallback rails), and ground.
+- [ ] The pad ring lists power and ground pads for every rail: core 36,
+      3.3 V board I/O 8, PHY control 16, LPDDR5 VDD1 1.8 V 12, VDD2 1.05 V 16,
+      VDDQ 0.5 V 26 (or the DDR4 fallback rails), and ground 100.
 - [ ] Each rail has enough pads for its current and for IR drop, not only for
       the nominal voltage.
 - [ ] Ground pads are placed next to high-speed memory pairs and around the
@@ -125,36 +160,45 @@ plus power, ground and thermal balls.
 ## 4. BGA pinout checklist
 
 - [ ] The BGA ball count, body size, pitch and rows/columns are stated and
-      match the package owner's available option.
+      match the package owner's available option: 19 x 19 mm, 0.8 mm pitch,
+      20 x 20 grid, 6 x 6 center depopulation, 400 sites, 364 active balls
+      (150 signal and 214 power/ground).
 - [ ] Every signal from the electrical interface spec has one ball and one
       net name. No signal is left unmapped and no ball is unassigned without a
       recorded reason.
-- [ ] The 34 memory signals are contiguous or on one package side near the
-      PHY. DQ byte lanes, DQS pairs, CK_t/c and WCK_t/c are arranged for clean
-      pair routing and short return paths.
+- [ ] The 136 memory signals are arranged in four 34-signal channel groups
+      near the PHY, on the package edge zones for escape. Channels 2 and 3 are
+      unbonded in the two-channel bring-up. DQ byte lanes, DQS pairs, CK_t/c
+      and WCK_t/c are arranged for clean pair routing and short return paths.
 - [ ] ZQ has a short, isolated connection to its calibration resistor and a
-      ground return; it is not routed through the memory signal field.
-- [ ] The board-control group (JTAG, clock, reset, boot, test, status) is
-      placed for connector and test-point access, away from the high-speed
-      memory pairs.
+      ground return for each channel; it is not routed through the memory
+      signal field.
+- [ ] The 14-signal board-control group (JTAG, clock, reset, boot, test,
+      status) is placed for connector and test-point access, away from the
+      high-speed memory pairs.
 - [ ] Differential pairs (DQS_t/c, CK_t/c, WCK_t/c, and clk/clk_n if used)
       are assigned to adjacent balls with a ground reference.
 - [ ] Power and ground balls are distributed across the array, not only at
-      the edge. Every high-speed pair has nearby ground return balls.
+      the edge: 100 ground, 36 core, 8 board I/O, 16 PHY control, 12 VDD1,
+      16 VDD2 and 26 VDDQ. Every high-speed pair has nearby ground return
+      balls.
 - [ ] Ball assignment supports escape routing on the planned board stackup.
       Signals that need short, matched routes are not trapped in the inner
       rows.
 - [ ] Pin numbering and net names match the IO-1 pin list exactly, so the
       package pinout, board schematic and BSDL use the same names.
-- [ ] Unused or optional balls are marked with a keep-out or no-connect rule.
+- [ ] Unused or optional balls are marked with a keep-out or no-connect rule;
+      in the two-channel bring-up, the 68 channel 2/3 memory balls are
+      explicitly marked no-connect.
 - [ ] The ball map has a revision number and a change record.
 
 ---
 
 ## 5. Thermal pad and thermal path checklist
 
-- [ ] The package thermal path is chosen: exposed thermal pad, thermal balls,
-      or both. The die attach and thermal interface are named.
+- [ ] The package thermal path is chosen: exposed thermal pad/lid over the
+      6 x 6 center depopulation, thermal balls or both. The die attach and
+      thermal interface are named.
 - [ ] The thermal pad or thermal ball field is sized for the 10 W envelope,
       with margin recorded from the thermal analysis.
 - [ ] The thermal path has a defined connection to the board ground or
@@ -173,8 +217,9 @@ plus power, ground and thermal balls.
 ## 6. Escape routing and board interface checklist
 
 - [ ] The board stackup and layer count support escape routing for all balls
-      at the selected pitch. Record the estimated layer count and the via
-      types.
+      at the selected pitch: 10-layer plan, 1.6 mm nominal, at least three
+      continuous ground/reference planes, 0.8 mm BGA escape. Record the
+      estimated layer count and via types.
 - [ ] The memory group meets the impedance target from the board
       signal-integrity analysis, with continuous reference planes and
       return-path vias for every layer change.
@@ -183,13 +228,15 @@ plus power, ground and thermal balls.
 - [ ] The 3.3 V board-control group has its own routing rules and does not
       cross the memory pair field without a reference plane.
 - [ ] Power delivery from the board regulators to the balls meets the IR-drop
-      target, with decoupling placement recorded.
+      target, with decoupling placement recorded for all 214 power/ground
+      balls.
 - [ ] Test points and headers for JTAG, clock, reset, boot, status and I/O
       loopback are reachable on the board without breaking high-speed routes.
 - [ ] The board footprint, ball map and pin-1 marking match the package
       drawing and the IO-6 board schematic.
-- [ ] The memory device footprint sits close enough to the PHY balls for the
-      board signal-integrity budget.
+- [ ] The memory device footprints sit close enough to the PHY balls for the
+      board signal-integrity budget on the four-channel target and the
+      two-channel bring-up.
 - [ ] The escape plan is checked with the actual package design rules, not
       only a generic BGA rule of thumb.
 
@@ -201,8 +248,9 @@ The IO-5 exit gate is owned by the package owner. Mark each line **Pass**,
 **Fail** or **Open**.
 
 - [ ] Pinout and ball map are frozen and signed by the package owner.
-- [ ] Power and ground ball budget is signed for every rail, including the
-      core, PHY and LPDDR5 rails.
+- [ ] Power and ground ball budget is signed for every rail: 100 ground,
+      36 core, 8 board I/O, 16 PHY control, 12 VDD1, 16 VDD2 and 26 VDDQ
+      (214 total).
 - [ ] Pad-ring and ESD-ring drawings pass the foundry and package design-rule
       review.
 - [ ] ESD and latch-up targets are confirmed for the slow I/O and PHY pads.
@@ -210,12 +258,15 @@ The IO-5 exit gate is owned by the package owner. Mark each line **Pass**,
 - [ ] Signal-integrity review passes for the memory group, clock and control
       signals.
 - [ ] Power-integrity and IR-drop analysis passes for every rail.
-- [ ] Escape routing is feasible on the planned board stackup and layer count.
+- [ ] Escape routing is feasible on the planned 10-layer board stackup and
+      layer count.
 - [ ] Package option is available on the selected process node, with lead time
       and tooling recorded and no order placed.
 - [ ] T0-A QFN-128 package and its unbonded memory boundary are unchanged.
 - [ ] IO-1 signal names, IO-4 PHY pad constraints and IO-6 board footprint
       inputs match the frozen pinout.
+- [ ] The 150 signal / 214 power-ground / 364 active-ball budget matches
+      [G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md).
 
 ---
 
@@ -239,15 +290,19 @@ Record these items for the IO-5 gate:
 
 ## 9. Open items
 
-1. Die attach choice: wire-bond BGA or flip-chip BGA, and the pad pitch.
-2. Final signal count: differential clock or single-ended clock; status/debug
-   pins kept in product or test-only; any spare GPIO added.
-3. Core, PHY and LPDDR5 rail list, current estimates and power sequence.
-4. BGA ball count, body size, pitch and available package options at the
-   node.
-5. Thermal path choice and thermal pad or thermal ball count.
+1. Die attach confirmation: flip-chip BGA selected for review; confirm pad
+   pitch and pad opening.
+2. Final clock and board-control retention: single-ended clock baseline, with
+   no `clk_n` ball in the 364-ball budget; confirm status/debug pins stay in
+   product or are test-only; any spare GPIO added.
+3. Core, PHY and LPDDR5 rail current estimates and power sequence.
+4. Final ball map, exact ball numbers and package availability for the
+   19 x 19 mm, 0.8 mm pitch, 364-active-ball package (150 signal/214
+   power-ground allocation fixed in the selection record).
+5. Thermal path confirmation: exposed thermal pad/lid over the 6 x 6 center
+   depopulation; confirm thermal vias or thermal balls.
 6. Board stackup, layer count and impedance targets from board signal
-   integrity.
+   integrity (10-layer plan).
 7. ESD and latch-up class confirmation from the foundry and PHY vendor.
 8. PHY pad footprint and package compatibility.
 9. Package lead time, tooling and cost, for the commercial review only.

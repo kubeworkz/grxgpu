@@ -3,11 +3,19 @@
 **Status:** Draft for IO-1 review. Planning only. No pinout, package, PHY,
 I/O library or purchase is frozen by this document.
 **Date:** 2026-12-22.
+**Update 2026-12-25:** Pin and power/ground budgets updated to the
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md):
+150 signal balls and 214 power/ground balls for the four-channel target, and
+82 signal balls for the two-channel bring-up option on the same 364-active-ball
+BGA package.
 **Scope:** the draft electrical interface and pin group table for the first
 G100 package with bonded memory. This is the IO-1 output of the
 [Electrical I/O and Memory Integration Plan](g100_memory_controller_and_io_driver_plan.md).
 **Related:** [Path B DRAM proposal](dram_path_b.md) (LPDDR5 x16 signal groups
-and clock gearing); [T0 Interface Contract](g100_t0_interface_contract.md)
+and clock gearing);
+[G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md)
+(PHY, BGA package, pin budget, pinout and SI selection);
+[T0 Interface Contract](g100_t0_interface_contract.md)
 (frozen T0-A signal groups and QFN-128 boundary);
 [G100 Production Baseline](g100_production_baseline.md).
 
@@ -21,19 +29,27 @@ PHY, DRAM device, package owner or board signal-integrity analysis.
 1. **This draft is for the bonded-memory package, not T0-A.** T0-A keeps its
    QFN-128 package with memory unbonded and only the signals in the
    [T0 Interface Contract](g100_t0_interface_contract.md) §10.
-2. **Signal count is about 48 pins, plus power and ground.** It adds 34
-   LPDDR5 x16 memory pins to the T0-A JTAG, clock/reset, boot, test and
-   status groups. If the clock is differential, add one pin.
-3. **Voltage domains are split.** JTAG and board control use 3.3 V CMOS for
+2. **Signal count is 150 balls for the four-channel target or 82 balls for the
+   two-channel bring-up option.** The board-control group is 14 signals.
+   Memory is four LPDDR5 x16 channels (136 memory signals) for the target, or
+   two channels (68 memory signals) for bring-up; channels 2 and 3 are
+   unbonded in the two-channel option. The baseline clock is single-ended; no
+   `clk_n` ball is allocated in the 364-active-ball budget.
+3. **Power and ground use 214 balls, for 364 active balls total.** The
+   common package is a 19 x 19 mm, 0.8 mm pitch, 20 x 20 grid flip-chip BGA
+   with a 6 x 6 center depopulation (400 sites, 364 active balls). The
+   breakdown is in §3.1 and matches the [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §3.
+4. **Voltage domains are split.** JTAG and board control use 3.3 V CMOS for
    first bring-up. Memory pins use the PHY and LPDDR5 rails. The core rail is
    **TBD** from the PDK. Mixed-voltage paths need an on-die level shifter or
    a board shifter.
-4. **Memory pins are owned by the PHY.** The controller connects through the
+5. **Memory pins are owned by the PHY.** The controller connects through the
    Path B DFI-style boundary; the PHY drives and receives DQ, DQS, CA, CK,
-   WCK, CS, RESET and ZQ.
-5. **Final pin numbers and power/ground count wait for IO-5.** The package
-   owner must confirm the BGA pinout, power/ground budget, ESD class and
-   escape routing.
+   WCK, CS, RESET and ZQ for each channel.
+6. **Exact ball numbers and final signoff wait for IO-5.** The package owner
+   must confirm the ball map, power/ground budget, ESD class and escape
+   routing; the signal group counts and 150/214 split are fixed in the task #7
+   selection record.
 
 ---
 
@@ -44,7 +60,7 @@ PHY, DRAM device, package owner or board signal-integrity analysis.
 | Core | **TBD** | Core logic, fabric, controller | PDK and STA |
 | Board I/O | 3.3 V | JTAG, clock, reset, boot, status, test | Interface contract §10 for JTAG; proposed for the other slow signals |
 | Memory PHY | **TBD** | PHY I/O and PHY control | PHY datasheet |
-| LPDDR5 | VDD1 1.8 V, VDD2 1.05 V, VDDQ 0.5 V (nominal) | LPDDR5 x16 device and PHY | Selected DRAM and PHY datasheets |
+| LPDDR5 | VDD1 1.8 V, VDD2 1.05 V, VDDQ 0.5 V (nominal) | Four or two LPDDR5 x16 devices and PHY channels | Selected DRAM and PHY datasheets |
 | Ground | 0 V | All domains | Board reference plane |
 
 The LPDDR5 rail values are nominal. Confirm them with the selected part and
@@ -62,22 +78,51 @@ times.
 | Group | Signals | Count | Direction | Proposed standard / voltage | Notes |
 |---|---|---:|---|---|---|
 | JTAG | TCK, TMS, TDI, TDO, TRST_N | 5 | In, In, In, Out, In | 3.3 V CMOS | IEEE 1149.1 TAP and boundary scan; TDO high-Z when not shifting |
-| Clock / reset | clk, reset | 2 | In, In | 3.3 V CMOS | 400 MHz target; asynchronous reset; add clk_n if a differential clock is selected |
+| Clock / reset | clk, reset | 2 | In, In | 3.3 V CMOS | 400 MHz target; asynchronous reset; single-ended baseline, no clk_n ball in the 364-ball budget |
 | Boot | boot_en | 1 | In | 3.3 V CMOS | Strap sampled at reset; 0 holds core in reset |
 | Test | test_mode | 1 | In | 3.3 V CMOS | DFT isolation; required at the die |
 | Status / debug | boot_busy, boot_done, boot_error, ndmreset, core_reset | 5 | Out | 3.3 V CMOS | Bring-up observability; exact retention in product is TBD |
-| Memory (LPDDR5 x16) | DQ[15:0], DQS[1:0]_t/c, CA[6:0], CK_t/c, WCK_t/c, CS, RESET, ZQ | 34 | Bidir, Bidir | LPDDR5, PHY-owned rails | See §4; PHY hard IP owns drive, termination and training |
-| Power / ground | Core, 3.3 V I/O, PHY/LPDDR5 rails, ground, thermal pad | **TBD** | Supply | Per domain | Count and pin assignment fixed at IO-5 |
+| Memory (LPDDR5 x16), channel 0 | DQ[15:0], DQS[1:0]_t/c, CA[6:0], CK_t/c, WCK_t/c, CS, RESET, ZQ | 34 | Bidir, Bidir | LPDDR5, PHY-owned rails | See §4; PHY hard IP owns drive, termination and training |
+| Memory (LPDDR5 x16), channel 1 | Same group as channel 0 | 34 | Bidir, Bidir | LPDDR5, PHY-owned rails | Second bring-up channel |
+| Memory (LPDDR5 x16), channel 2 | Same group as channel 0 | 34 | Bidir, Bidir | LPDDR5, PHY-owned rails | Four-channel target only; unbonded in two-channel bring-up |
+| Memory (LPDDR5 x16), channel 3 | Same group as channel 0 | 34 | Bidir, Bidir | LPDDR5, PHY-owned rails | Four-channel target only; unbonded in two-channel bring-up |
 
-Signal total: **48** with a single-ended clock; **49** with a differential
-clock. Power and ground pins are in addition. The QFN-128 T0-A package does
-not have this pin budget; this interface assumes a BGA package.
+Signal totals:
+
+| Configuration | Board control | Memory | Signal total |
+|---|---:|---:|---:|
+| Two-channel bring-up | 14 | 68 | **82** |
+| Four-channel target | 14 | 136 | **150** |
+
+The two-channel option leaves the 68 channel 2/3 memory balls unbonded. The
+QFN-128 T0-A package does not have this pin budget; this interface assumes the
+task #7 flip-chip BGA package.
+
+### 3.1 Power and ground ball budget
+
+| Rail / group | Balls | Notes |
+|---|---:|---|
+| Ground | 100 | Return paths, high-speed pair reference, thermal/ground field and distributed ground |
+| Core supply | 36 | Core logic, fabric, controller, shared cache if enabled |
+| 3.3 V board I/O | 8 | JTAG, clock, reset, boot, test and status groups |
+| PHY control | 16 | PHY control and DFI-side rail per PHY datasheet (D-08) |
+| LPDDR5 VDD1 1.8 V | 12 | 3 balls per x16 channel |
+| LPDDR5 VDD2 1.05 V | 16 | 4 balls per x16 channel |
+| LPDDR5 VDDQ 0.5 V | 26 | Per-channel I/O supply, 6 balls per channel plus 2 common |
+| **Power/ground total** | **214** | **150 signal + 214 power/ground = 364 active balls** |
+
+The 214 power/ground balls apply to the common package and its 364-active-ball
+ball map in both configurations; the two-channel bring-up leaves the channel
+2/3 signal balls unbonded. These counts are a first allocation for package and
+PI review, not a frozen ball map. Confirm the rail list, current estimates and
+voltage tolerances with the PHY and DRAM datasheets (D-08, D-38).
 
 ---
 
 ## 4. Memory pin group detail (LPDDR5 x16)
 
-These 34 pins match the Path B pin estimate.
+Each of the four LPDDR5 x16 channel groups has these 34 pins. The two-channel
+bring-up uses channel 0 and channel 1; the four-channel target uses all four.
 
 | Signal | Width | Direction (die) | Function |
 |---|---:|---|---|
@@ -90,6 +135,8 @@ These 34 pins match the Path B pin estimate.
 | RESET | 1 | Out | DRAM reset |
 | ZQ | 1 | Analog | External calibration resistor |
 
+- Per-channel pin count: 34. Four-channel total: 136 memory pins. Two-channel
+  bring-up: 68 memory pins.
 - Drive strength, slew, on-die termination, read/write leveling, ZQ
   calibration and CK/WCK timing are PHY responsibilities.
 - The PHY macro owns these pins. G100 RTL touches them only through the PHY
@@ -130,8 +177,8 @@ to IO-6.
 | JTAG buffer / level shifter | Connect the 3.3 V JTAG header to the die JTAG group with drive and isolation | 5 signals plus ground; fail-safe or powered from the same rail as the header; ESD-rated |
 | Clock source / buffer | Provide the 400 MHz reference clock to `clk` | 3.3 V CMOS compatible; jitter budget **TBD** with board SI |
 | Reset supervisor | Hold `reset` and `boot_en` in the correct state during power-up | 3.3 V CMOS; power-good sequencing with the core and I/O rails |
-| Power regulators | Supply core, 3.3 V I/O, PHY and LPDDR5 rails | Sequence per PHY and DRAM requirements; decoupling per board PI analysis |
-| Memory device | One LPDDR5 x16 device (2-4 GB) | Footprint and ZQ resistor per selected part; fallback DDR4 x16 changes the memory pin group |
+| Power regulators | Supply core, 3.3 V I/O, PHY and LPDDR5 rails | Sequence per PHY and DRAM requirements; decoupling per board PI analysis; support four-channel or two-channel population |
+| Memory device | Four LPDDR5 x16 devices (8-16 GB) on the four-channel target; two devices (4-8 GB) on the two-channel bring-up | Footprint and ZQ resistor per selected part; fallback DDR4 x16 changes the memory pin group |
 | Test points / headers | JTAG, boot, reset, status, clock and I/O loopback access | Accessible on the first board; placement reviewed with DFx |
 
 ---
@@ -140,13 +187,16 @@ to IO-6.
 
 1. Selected PDK and I/O library, including available drive strengths, slew
    rates, ESD classes and 3.3 V support.
-2. Selected PHY and LPDDR5 part, their exact rails and pin list, and whether
-   the clock is single-ended or differential.
+2. Selected PHY and LPDDR5 part, their exact rails and pin list, and
+   confirmation of the single-ended 400 MHz clock baseline.
 3. Core rail voltage and the level-shifter placement for every mixed-voltage
    path.
-4. Final BGA package, signal/power/ground pin count, thermal pad and escape
-   routing.
+4. Final ball map and exact ball numbers for the 19 x 19 mm, 0.8 mm pitch,
+   364-active-ball BGA (150 signal/214 power-ground allocation is fixed in
+   the task #7 selection record; package owner must confirm availability, lead
+   time, tooling and cost).
 5. Whether status/debug pins stay on the product SKU or are test-only.
 6. ESD and latch-up targets confirmed by the foundry and PHY vendor.
 7. Board signal-integrity and power-integrity results for the 400 MHz clock
-   and LPDDR5-6400 memory interface.
+   and four-channel LPDDR5-6400 interface, including the 214-ball power/ground
+   allocation and escape routing.
