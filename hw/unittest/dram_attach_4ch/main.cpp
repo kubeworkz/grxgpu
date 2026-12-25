@@ -343,6 +343,7 @@ public:
   uint32_t geom_window_base() { return sim_->geom_window_base; }
   uint32_t geom_window_size() { return sim_->geom_window_size; }
   void set_ext_req_ready(bool ready) { drive_ext_req_ready_ = ready; }
+  void set_fault_channel_tag_mismatch(bool on) { drive_fault_channel_tag_ = on; }
 
   bool offer_request(int port, bool write, uint32_t addr, const Block& data,
                      uint64_t byteen, uint8_t tag) {
@@ -533,6 +534,7 @@ private:
   }
 
   void apply_drive() {
+    sim_->fault_channel_tag_mismatch = drive_fault_channel_tag_ ? 1 : 0;
     sim_->e0_req_ready = drive_ext_req_ready_ ? 1 : 0;
     sim_->e0_rsp_valid = 0;
     block_to_port_at(sim_->e0_rsp_data, 0, Block{});
@@ -588,6 +590,7 @@ private:
   std::vector<MemRsp> responses_;
   std::vector<ExtReq> ext_reqs_;
   bool drive_ext_req_ready_ = true;
+  bool drive_fault_channel_tag_ = false;
 
   bool drive_req_valid_[2] = {};
   bool drive_req_rw_[2] = {};
@@ -853,11 +856,38 @@ void case_per_channel_ecc_isolation() {
               h.ecc_last_syndrome(2), h.ecc_last_syndrome(3));
 }
 
+void case_channel_tag_mismatch_fails() {
+  std::array<bool, 4> raised{};
+  Verilated::threadContextp()->fatalOnError(false);
+  for (int ch = 0; ch < 4; ++ch) {
+    Verilated::threadContextp()->gotError(false);
+    Verilated::threadContextp()->gotFinish(false);
+    Harness h;
+    h.startup();
+    h.set_fault_channel_tag_mismatch(true);
+    h.submit_read(ch & 1, channel_addr(ch, 0, 0, ch),
+                  static_cast<uint8_t>(0x70 + ch));
+    for (int i = 0; i < 3000 && !raised[ch]; ++i) {
+      h.tick();
+      raised[ch] = Verilated::threadContextp()->gotError();
+    }
+    h.set_fault_channel_tag_mismatch(false);
+    Verilated::threadContextp()->gotError(false);
+    Verilated::threadContextp()->gotFinish(false);
+  }
+  Verilated::threadContextp()->fatalOnError(true);
+  for (int ch = 0; ch < 4; ++ch) {
+    check(raised[ch], "channel-tag mismatch did not raise a simulation error");
+  }
+  std::printf("four-channel channel-tag mismatch fails simulation: ok (channels=0,1,2,3)\n");
+}
+
 }  // namespace
 
 int main() {
   case_four_channel_decode();
   case_per_channel_ecc_isolation();
+  case_channel_tag_mismatch_fails();
   std::printf("PASSED!\n");
   return 0;
 }
