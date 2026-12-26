@@ -49,25 +49,43 @@ static inline void pipe_bin_range(const setup_bbox_t& p, int& bL, int& bR, int& 
 // Clip + setup for one triangle, kept out-of-line so the FP math does not bloat
 // the entry (the merged 9-stage function otherwise overruns the uniform pass).
 static uint32_t __attribute__((noinline))
-pipe_clip_and_setup(const setup_vertex_t* v, int W, int H, uint32_t cull_mode,
-                    const setup_viewport_t* vp,
-                    rast_prim_t* prim_out, setup_bbox_t* bbox_out) {
+pipe_clip_and_setup_slow(const setup_vertex_t* v, int W, int H, uint32_t cull_mode,
+                         const setup_viewport_t* vp,
+                         rast_prim_t* prim_out, setup_bbox_t* bbox_out) {
   clip_tri_t sub[SETUP_MAX_SUB];
-  // The near plane the clip uses and the depth range setup maps onto have to
-  // come from the same convention, so both read it off the bound viewport.
   int ns = clip_near(v[0], v[1], v[2], sub, vp && vp->halfz);
   uint32_t kept = 0;
   for (int s = 0; s < ns; ++s) {
-    rast_prim_t prim{};
-    setup_bbox_t bb{};
     if (setup_triangle(sub[s].v[0], sub[s].v[1], sub[s].v[2], W, H,
-                       SETUP_NEAR, SETUP_FAR, prim, bb, cull_mode, vp)) {
-      prim_out[kept] = prim;
-      bbox_out[kept] = bb;
+                       SETUP_NEAR, SETUP_FAR, prim_out[kept], bbox_out[kept],
+                       cull_mode, vp)) {
       ++kept;
     }
   }
   return kept;
+}
+
+// Keep this out-of-line: inlining setup_triangle in the divergent fast-path
+// branch miscompiles and flips the triangle winding.
+static uint32_t __attribute__((noinline))
+pipe_clip_and_setup_fast(const setup_vertex_t* v, int W, int H, uint32_t cull_mode,
+                         const setup_viewport_t* vp,
+                         rast_prim_t* prim_out, setup_bbox_t* bbox_out) {
+  return setup_triangle(v[0], v[1], v[2], W, H, SETUP_NEAR, SETUP_FAR,
+                        prim_out[0], bbox_out[0], cull_mode, vp) ? 1u : 0u;
+}
+
+static uint32_t __attribute__((noinline))
+pipe_clip_and_setup(const setup_vertex_t* v, int W, int H, uint32_t cull_mode,
+                    const setup_viewport_t* vp,
+                    rast_prim_t* prim_out, setup_bbox_t* bbox_out) {
+  const bool halfz = vp && vp->halfz;
+  if (gfx_setup::near_dist(v[0], halfz) >= 0.0f &&
+      gfx_setup::near_dist(v[1], halfz) >= 0.0f &&
+      gfx_setup::near_dist(v[2], halfz) >= 0.0f) {
+    return pipe_clip_and_setup_fast(v, W, H, cull_mode, vp, prim_out, bbox_out);
+  }
+  return pipe_clip_and_setup_slow(v, W, H, cull_mode, vp, prim_out, bbox_out);
 }
 
 } // namespace gfx_pipe
@@ -117,53 +135,47 @@ __kernel void expand_k(expand_arg_t* __UNIFORM__ arg) {
 // ---- setup front end: clip + setup -> dense primbuf + bbox + P (meta[0]) ----
 __kernel void setup_k(pipe_arg_t* __UNIFORM__ arg) {
   using namespace gfx_pipe;
-  auto verts     = reinterpret_cast<setup_vertex_t*>(arg->verts_addr);
-  auto keep      = reinterpret_cast<uint32_t*>(arg->keep_addr);
-  auto offset    = reinterpret_cast<uint32_t*>(arg->offset_addr);
-  auto tsum      = reinterpret_cast<uint32_t*>(arg->tsum_addr);
-  auto prim      = reinterpret_cast<rast_prim_t*>(arg->prim_addr);
-  auto bbox      = reinterpret_cast<setup_bbox_t*>(arg->bbox_addr);
-  auto meta      = reinterpret_cast<uint32_t*>(arg->meta_addr);
-  auto flat      = reinterpret_cast<uint32_t*>(arg->flat_addr);
-
   const uint32_t ntri = arg->num_tris;
-  const int      W = (int)arg->width;
-  const int      H = (int)arg->height;
-  const uint32_t tid = threadIdx.x;
-  const uint32_t T   = blockDim.x;
+  uint32_t __UNIFORM__ stage = arg->stage;
 
-  // App viewport transform, or the default full-framebuffer y-down mapping when
-  // unset (all four zero — what the standalone setup tests, which zero-init the
-  // arg block, feed). Passing &vp / nullptr selects the branch inside setup.
-  setup_viewport_t vp;
-  const bool have_vp = (arg->vp_sx != 0.0f) || (arg->vp_tx != 0.0f)
-                    || (arg->vp_sy != 0.0f) || (arg->vp_ty != 0.0f)
-                    || (arg->vp_halfz != 0u);
-  vp.sx = arg->vp_sx; vp.tx = arg->vp_tx;
-  vp.sy = arg->vp_sy; vp.ty = arg->vp_ty;
-  vp.minz  = arg->vp_minz; vp.maxz = arg->vp_maxz;
-  vp.halfz = arg->vp_halfz;
-  const setup_viewport_t* vpp = have_vp ? &vp : nullptr;
-
-  switch (arg->stage) {
+  switch (stage) {
 
   case PIPE_STAGE_SETUP: {
-    // Count survivors only. The dense scatter (EMIT) recomputes clip+setup and
-    // writes each rast_prim_t straight to its compacted slot, so the 120-byte
-    // record is never staged to a scratch buffer and read back — clip+setup is
-    // a pure function of the (unchanged) input vertices, so the count here and
-    // the per-triangle output in EMIT match exactly. Halves primbuf write
-    // traffic and removes the slot_prim/slot_bbox scratch entirely.
+    auto verts     = reinterpret_cast<setup_vertex_t*>(arg->verts_addr);
+    auto keep      = reinterpret_cast<uint32_t*>(arg->keep_addr);
+    auto slot_prim = reinterpret_cast<rast_prim_t*>(arg->slot_prim_addr);
+    auto slot_bbox = reinterpret_cast<setup_bbox_t*>(arg->slot_bbox_addr);
+    const int W = (int)arg->width;
+    const int H = (int)arg->height;
+
+    // App viewport transform, or the default full-framebuffer y-down mapping if
+    // unset. Passing &vp / nullptr selects the branch inside setup.
+    setup_viewport_t vp;
+    const bool have_vp = (arg->vp_sx != 0.0f) || (arg->vp_tx != 0.0f)
+                      || (arg->vp_sy != 0.0f) || (arg->vp_ty != 0.0f)
+                      || (arg->vp_halfz != 0u);
+    vp.sx = arg->vp_sx; vp.tx = arg->vp_tx;
+    vp.sy = arg->vp_sy; vp.ty = arg->vp_ty;
+    vp.minz  = arg->vp_minz; vp.maxz = arg->vp_maxz;
+    vp.halfz = arg->vp_halfz;
+    const setup_viewport_t* vpp = have_vp ? &vp : nullptr;
+
     uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
     uint32_t gstride = gridDim.x * blockDim.x;
     for (uint32_t t = gid; t < ntri; t += gstride) {
-      rast_prim_t pr[SETUP_MAX_SUB];
-      setup_bbox_t bb[SETUP_MAX_SUB];
-      keep[t] = pipe_clip_and_setup(&verts[3 * t], W, H, arg->cull_mode, vpp, pr, bb);
+      keep[t] = pipe_clip_and_setup(&verts[3 * t], W, H, arg->cull_mode, vpp,
+                                    slot_prim + (size_t)t * SETUP_MAX_SUB,
+                                    slot_bbox + (size_t)t * SETUP_MAX_SUB);
     }
   } break;
 
   case PIPE_STAGE_SCAN: {
+    auto keep   = reinterpret_cast<uint32_t*>(arg->keep_addr);
+    auto offset = reinterpret_cast<uint32_t*>(arg->offset_addr);
+    auto tsum   = reinterpret_cast<uint32_t*>(arg->tsum_addr);
+    auto meta   = reinterpret_cast<uint32_t*>(arg->meta_addr);
+    const uint32_t tid = threadIdx.x;
+    const uint32_t T   = blockDim.x;
     uint32_t chunk = (ntri + T - 1) / T;
     uint32_t lo = pipe_umin(tid * chunk, ntri), hi = pipe_umin(lo + chunk, ntri);
     { uint32_t s = 0; for (uint32_t i = lo; i < hi; ++i) s += keep[i]; tsum[tid] = s; }
@@ -178,19 +190,23 @@ __kernel void setup_k(pipe_arg_t* __UNIFORM__ arg) {
   } break;
 
   case PIPE_STAGE_EMIT: {
-    // Recompute clip+setup and scatter directly into the dense primbuf at the
-    // scanned offset — no round-trip through a per-triangle scratch slot. kept
-    // here equals keep[t] from SETUP (same pure function, same inputs).
+    auto keep      = reinterpret_cast<uint32_t*>(arg->keep_addr);
+    auto offset    = reinterpret_cast<uint32_t*>(arg->offset_addr);
+    auto prim      = reinterpret_cast<rast_prim_t*>(arg->prim_addr);
+    auto bbox      = reinterpret_cast<setup_bbox_t*>(arg->bbox_addr);
+    auto flat      = reinterpret_cast<uint32_t*>(arg->flat_addr);
+    auto slot_prim = reinterpret_cast<rast_prim_t*>(arg->slot_prim_addr);
+    auto slot_bbox = reinterpret_cast<setup_bbox_t*>(arg->slot_bbox_addr);
+
     uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
     uint32_t gstride = gridDim.x * blockDim.x;
     for (uint32_t t = gid; t < ntri; t += gstride) {
-      rast_prim_t pr[SETUP_MAX_SUB];
-      setup_bbox_t bb[SETUP_MAX_SUB];
-      uint32_t kept = pipe_clip_and_setup(&verts[3 * t], W, H, arg->cull_mode, vpp, pr, bb);
+      uint32_t kept = keep[t];
+      const rast_prim_t* pr = slot_prim + (size_t)t * SETUP_MAX_SUB;
+      const setup_bbox_t* bb = slot_bbox + (size_t)t * SETUP_MAX_SUB;
       // The provoking vertex is the source triangle's first, sampled HERE rather
       // than inside setup: clipping reorders and synthesises vertices, so after
-      // it the original first vertex is no longer identifiable. Same reason
-      // `facing` is recorded before the edges are flipped.
+      // it the original first vertex is no longer identifiable.
       //
       // Every subtriangle of a clipped triangle takes the same words. That is
       // exact, not an approximation -- a flat attribute is constant over the
@@ -201,11 +217,7 @@ __kernel void setup_k(pipe_arg_t* __UNIFORM__ arg) {
         // Read the vertex as words, not as floats. The whole point of a flat
         // varying is that its bit pattern need not be a number, so it must never
         // be loaded into a float register on the way past.
-        //
-        // setup_vertex_t is pos[4], color[4], texcoord[2], varying2[6]; the
-        // interpolation planes are ordered [u,v,r,g,b,a,w0..w5], so a varying's
-        // flat word sits at the index it would have interpolated at.
-        const uint32_t* pv = reinterpret_cast<const uint32_t*>(&verts[3 * t]);
+        const uint32_t* pv = reinterpret_cast<const uint32_t*>(&reinterpret_cast<setup_vertex_t*>(arg->verts_addr)[3 * t]);
         fw[0] = pv[8]; fw[1] = pv[9];
         for (uint32_t c = 0; c < 4; ++c) { fw[2 + c] = pv[4 + c]; }
         for (uint32_t c = 0; c < 6; ++c) { fw[6 + c] = pv[10 + c]; }
@@ -229,24 +241,14 @@ __kernel void setup_k(pipe_arg_t* __UNIFORM__ arg) {
 // ---- binning back end: bin-sort dense bbox[] (P=meta[0]) -> dense tilebuf ----
 __kernel void binning_k(pipe_arg_t* __UNIFORM__ arg) {
   using namespace gfx_pipe;
-  auto bbox      = reinterpret_cast<setup_bbox_t*>(arg->bbox_addr);
-  auto bcount    = reinterpret_cast<uint32_t*>(arg->bcount_addr);
-  auto boffset   = reinterpret_cast<uint32_t*>(arg->boffset_addr);
-  auto keys      = reinterpret_cast<uint32_t*>(arg->keys_addr);
-  auto btsum     = reinterpret_cast<uint32_t*>(arg->btsum_addr);
-  auto thist     = reinterpret_cast<uint32_t*>(arg->thist_addr);
-  auto bincount  = reinterpret_cast<uint32_t*>(arg->bincount_addr);
-  auto binbase   = reinterpret_cast<uint32_t*>(arg->binbase_addr);
-  auto tilebuf   = reinterpret_cast<uint8_t*>(arg->tilebuf_addr);
-  auto meta      = reinterpret_cast<uint32_t*>(arg->meta_addr);
+  uint32_t __UNIFORM__ stage = arg->stage;
 
-  const uint32_t tid = threadIdx.x;
-  const uint32_t T   = blockDim.x;
-  const uint32_t B   = arg->num_bins;     // dense tile grid sized to the render target
-
-  switch (arg->stage) {
+  switch (stage) {
 
   case PIPE_STAGE_BCOUNT: {
+    auto bbox   = reinterpret_cast<setup_bbox_t*>(arg->bbox_addr);
+    auto bcount = reinterpret_cast<uint32_t*>(arg->bcount_addr);
+    auto meta   = reinterpret_cast<uint32_t*>(arg->meta_addr);
     uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
     uint32_t gstride = gridDim.x * blockDim.x;
     uint32_t P = meta[0];
@@ -257,6 +259,12 @@ __kernel void binning_k(pipe_arg_t* __UNIFORM__ arg) {
   } break;
 
   case PIPE_STAGE_BSCAN: {
+    auto bcount  = reinterpret_cast<uint32_t*>(arg->bcount_addr);
+    auto btsum   = reinterpret_cast<uint32_t*>(arg->btsum_addr);
+    auto meta    = reinterpret_cast<uint32_t*>(arg->meta_addr);
+    auto boffset = reinterpret_cast<uint32_t*>(arg->boffset_addr);
+    const uint32_t tid = threadIdx.x;
+    const uint32_t T   = blockDim.x;
     uint32_t P = meta[0];
     uint32_t chunk = (P + T - 1) / T;
     uint32_t lo = pipe_umin(tid * chunk, P), hi = pipe_umin(lo + chunk, P);
@@ -272,6 +280,10 @@ __kernel void binning_k(pipe_arg_t* __UNIFORM__ arg) {
   } break;
 
   case PIPE_STAGE_BEMIT: {
+    auto bbox    = reinterpret_cast<setup_bbox_t*>(arg->bbox_addr);
+    auto boffset = reinterpret_cast<uint32_t*>(arg->boffset_addr);
+    auto keys    = reinterpret_cast<uint32_t*>(arg->keys_addr);
+    auto meta    = reinterpret_cast<uint32_t*>(arg->meta_addr);
     uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
     uint32_t gstride = gridDim.x * blockDim.x;
     uint32_t P = meta[0];
@@ -285,6 +297,13 @@ __kernel void binning_k(pipe_arg_t* __UNIFORM__ arg) {
   } break;
 
   case PIPE_STAGE_BHIST: {
+    auto keys     = reinterpret_cast<uint32_t*>(arg->keys_addr);
+    auto thist    = reinterpret_cast<uint32_t*>(arg->thist_addr);
+    auto bincount = reinterpret_cast<uint32_t*>(arg->bincount_addr);
+    auto meta     = reinterpret_cast<uint32_t*>(arg->meta_addr);
+    const uint32_t tid = threadIdx.x;
+    const uint32_t T   = blockDim.x;
+    const uint32_t B   = arg->num_bins;
     uint32_t lo = blockIdx.x * arg->bin_stripe, hi = pipe_umin(lo + arg->bin_stripe, B);
     uint32_t K = meta[1];
     uint32_t kchunk = (K + T - 1) / T;
@@ -297,6 +316,14 @@ __kernel void binning_k(pipe_arg_t* __UNIFORM__ arg) {
   } break;
 
   case PIPE_STAGE_BBASE: {
+    auto bincount = reinterpret_cast<uint32_t*>(arg->bincount_addr);
+    auto btsum    = reinterpret_cast<uint32_t*>(arg->btsum_addr);
+    auto tilebuf  = reinterpret_cast<uint8_t*>(arg->tilebuf_addr);
+    auto binbase  = reinterpret_cast<uint32_t*>(arg->binbase_addr);
+    auto meta     = reinterpret_cast<uint32_t*>(arg->meta_addr);
+    const uint32_t tid = threadIdx.x;
+    const uint32_t T   = blockDim.x;
+    const uint32_t B   = arg->num_bins;
     // Dense bin grid: one rast_bin_header_t per bin (empty bins get
     // pids_count=0 and RASTER skips them), so the bin count is B =
     // bin_cols*bin_rows. pids_offset is the absolute index into the sorted_pids
@@ -336,6 +363,14 @@ __kernel void binning_k(pipe_arg_t* __UNIFORM__ arg) {
   } break;
 
   case PIPE_STAGE_BSCATTER: {
+    auto tilebuf = reinterpret_cast<uint8_t*>(arg->tilebuf_addr);
+    auto binbase = reinterpret_cast<uint32_t*>(arg->binbase_addr);
+    auto thist   = reinterpret_cast<uint32_t*>(arg->thist_addr);
+    auto keys    = reinterpret_cast<uint32_t*>(arg->keys_addr);
+    auto meta    = reinterpret_cast<uint32_t*>(arg->meta_addr);
+    const uint32_t tid = threadIdx.x;
+    const uint32_t T   = blockDim.x;
+    const uint32_t B   = arg->num_bins;
     uint32_t lo = blockIdx.x * arg->bin_stripe, hi = pipe_umin(lo + arg->bin_stripe, B);
     uint32_t K = meta[1];
     auto pids = reinterpret_cast<uint32_t*>(tilebuf + B * sizeof(rast_bin_header_t));
