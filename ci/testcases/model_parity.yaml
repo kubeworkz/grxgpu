@@ -83,7 +83,7 @@ tests:
   app: sgemm
   args: -n128
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8
-  shape: {cores: 2, l2cache: true}
+  shape: {clusters: 1, cores: 2, l2cache: true}
 # Reuse alternating global barrier IDs through phase flips across two clusters;
 # each case run also launches the kernel twice to exercise barrier reset.
 - id: async-gbarrier-mc
@@ -132,6 +132,9 @@ tests:
 - id: raycast
   check: model_parity
   shape: {clusters: 1, cores: 4}
+  # CTAs are routed through per-core round-robin queues that model the RTL
+  # KMU arbiter and its two-entry elastic output buffers. The variable-work
+  # 48-CTA image exercises that assignment across four cores.
   via: blackbox
   app: raycast
 # DPX fused integer forms. The kernel runs Smith-Waterman (max of three

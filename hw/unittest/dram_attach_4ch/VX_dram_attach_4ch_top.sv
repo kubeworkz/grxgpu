@@ -70,8 +70,14 @@ module VX_dram_attach_4ch_top import VX_gpu_pkg::*; #(
     input  wire [VX_DRAM_CHANNELS*3-1:0]            ecc_inject_word,
     input  wire [VX_DRAM_CHANNELS*7-1:0]            ecc_inject_lane,
     input  wire [VX_DRAM_CHANNELS-1:0]              ecc_inject_double,
-    input  wire [VX_DRAM_CHANNELS-1:0]              ecc_fault_clear,
     input  wire                                     fault_channel_tag_mismatch,
+
+    input  wire                                     dcr_req_valid,
+    input  wire                                     dcr_req_rw,
+    input  wire [VX_DCR_ADDR_WIDTH-1:0]             dcr_req_addr,
+    input  wire [VX_DCR_DATA_WIDTH-1:0]             dcr_req_data,
+    output wire                                     dcr_rsp_valid,
+    output wire [VX_DCR_DATA_WIDTH-1:0]             dcr_rsp_data,
 
     output wire [VX_DRAM_CHANNELS-1:0]              phy_train_req,
     input  wire [VX_DRAM_CHANNELS-1:0]              phy_train_done,
@@ -161,6 +167,8 @@ module VX_dram_attach_4ch_top import VX_gpu_pkg::*; #(
     assign ext_if[1].rsp_data.data = '0;
     assign ext_if[1].rsp_data.tag = '0;
 
+    wire [VX_DRAM_CHANNELS-1:0] ecc_fault_clear;
+
     VX_dram_attach #(
         .NUM_PORTS (2),
         .NUM_CHANNELS (4),
@@ -203,6 +211,25 @@ module VX_dram_attach_4ch_top import VX_gpu_pkg::*; #(
         .ecc_fault_sticky      (ecc_fault_sticky),
         .ecc_fault_uncorrected (ecc_fault_uncorrected),
         .ecc_last_syndrome     (ecc_last_syndrome)
+    );
+
+    VX_dram_status #(
+        .NUM_CHANNELS (VX_DRAM_CHANNELS)
+    ) status (
+        .clk                   (clk),
+        .reset                 (reset),
+        .req_valid             (dcr_req_valid),
+        .req_rw                (dcr_req_rw),
+        .req_addr              (dcr_req_addr),
+        .req_data              (dcr_req_data),
+        .rsp_valid             (dcr_rsp_valid),
+        .rsp_data              (dcr_rsp_data),
+        .ecc_corrected_count   (ecc_corrected_count),
+        .ecc_uncorrected_count (ecc_uncorrected_count),
+        .ecc_fault_sticky      (ecc_fault_sticky),
+        .ecc_fault_uncorrected (ecc_fault_uncorrected),
+        .ecc_last_syndrome     (ecc_last_syndrome),
+        .ecc_fault_clear       (ecc_fault_clear)
     );
 
     assign geom_window_base = VX_DRAM_WINDOW_BASE_ADDR;

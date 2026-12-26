@@ -4,7 +4,7 @@ include $(ROOT_DIR)/config.mk
 # --- master list ------------------------------------------------------
 TESTS := \
     basic demo dogfood dropout dotproduct dotproduct2 mstress io_addr \
-    arith printf diverge sort fence                                   \
+    arith printf diverge sort fence cache_flush                       \
     vecadd vecadd_v1 copybuf dram_map fpufma sgemm sgemmx sgemm_v1 conv3 relu sgemv \
     sgemm2 sgemm2_v1 madmax stencil3d raycast bfs jacobi pathfinder   \
     softmax                                                           \

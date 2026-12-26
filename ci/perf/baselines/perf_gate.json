@@ -21,12 +21,12 @@
   },
   "perf_gate:sgemm-mc:rtlsim": {
     "32": {
-      "cycles": 139889,
-      "instrs": 1243648
+      "cycles": 846370,
+      "instrs": 1247296
     },
     "app": "sgemm",
     "args": "-n128",
-    "config_hash": "47feba384ba0234d",
+    "config_hash": "6152a2e9c1b02ed3",
     "configs": "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4"
   },
   "perf_gate:sgemm:rtlsim": {

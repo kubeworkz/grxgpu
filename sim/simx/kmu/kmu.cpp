@@ -199,17 +199,17 @@ bool Kmu::has_cta(uint32_t core_id) const {
 }
 
 void Kmu::route_ctas() {
-  // ready reflects the pre-pop buffer occupancy, matching the RTL stream
-  // buffer: a full buffer cannot accept a new CTA in the cycle it pops.
-  constexpr size_t kCtaQueueDepth = 2;
-  std::vector<bool> ready(queues_.size());
-  for (size_t c = 0; c < queues_.size(); ++c) {
-    ready[c] = queues_[c].size() < kCtaQueueDepth;
-  }
-
   int target = -1;
   kmu_req_t req;
-  if (this->peek_req(&req)) {
+  const bool has_req = this->peek_req(&req);
+  if (has_req) {
+    // ready reflects the pre-pop buffer occupancy, matching the RTL stream
+    // buffer: a full buffer cannot accept a new CTA in the cycle it pops.
+    constexpr size_t kCtaQueueDepth = 2;
+    std::vector<bool> ready(queues_.size());
+    for (size_t c = 0; c < queues_.size(); ++c) {
+      ready[c] = queues_[c].size() < kCtaQueueDepth;
+    }
     if (req.is_first_of_cluster) {
       const uint32_t n = uint32_t(ready.size());
       for (uint32_t i = 1; i <= n; ++i) {
@@ -231,8 +231,9 @@ void Kmu::route_ctas() {
     pop_pending_[c] = false;
   }
 
-  if (target >= 0) {
+  if (has_req && target >= 0) {
     queues_[target].push_back(req);
+    if (cta_ready_hook_) cta_ready_hook_(uint32_t(target));
     if (req.is_first_of_cluster) rr_ = uint32_t(target);
     last_target_ = uint32_t(target);
     this->advance_req();

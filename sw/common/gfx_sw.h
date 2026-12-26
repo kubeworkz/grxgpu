@@ -1230,12 +1230,47 @@ static inline __attribute__((always_inline)) uint32_t blend_rt(const om_color_t&
   return ColorARGB(a.a, rgb.r, rgb.g, rgb.b).value;
 }
 
+// Simple opaque-replace MRT fast path: no depth/stencil test, every attachment
+// writes A8R8G8B8 with the full channel mask and blend disabled. In that state
+// om_fragment_mrt's result is exactly src_colors[k] stored to each attachment's
+// pixel word, so skip the format/blend/depth machinery (and its divergent CFG).
+// The state checks are warp-uniform. Mark the combined predicates so the device
+// compiler keeps these branches uniform (no split/join or register spills).
+#if defined(__VORTEX__) && defined(__clang__)
+#define GFX_SW_UNIFORM __attribute__((annotate("vortex.uniform")))
+#else
+#define GFX_SW_UNIFORM
+#endif
+
+static inline __attribute__((always_inline)) bool om_fragment_mrt_fast(
+    const om_state_t& s, const om_color_t* colors, uint32_t num_color,
+    uint32_t x, uint32_t y, const uint32_t* src_colors) {
+  uint32_t GFX_SW_UNIFORM nc = num_color;
+  if (nc != 4) return false;
+  uint32_t GFX_SW_UNIFORM ds = s.depth_enabled | s.stencil_enabled[0] | s.stencil_enabled[1];
+  if (ds) return false;
+  for (uint32_t k = 0; k < 4; ++k) {
+    const om_color_t& c = colors[k];
+    uint32_t GFX_SW_UNIFORM bad = (c.color_write == 0) | (c.color_read != 0)
+        | c.blend_enabled | (c.cbuf_writemask != 0xffffffffu)
+        | c.color_format;
+    if (bad) return false;
+  }
+  for (uint32_t k = 0; k < 4; ++k) {
+    const om_color_t& c = colors[k];
+    uintptr_t addr = (uintptr_t)(c.cbuf_base + (uint64_t)y * c.cbuf_pitch +
+                                 (uint64_t)x * 4u);
+    *reinterpret_cast<volatile uint32_t*>(addr) = src_colors[k];
+  }
+  return true;
+}
+
 // Software output-merger for one fragment writing N colour attachments: the
 // depth/stencil test + write-back runs ONCE against the shared z-buffer, then
 // each attachment k does its own blend + colour write of src_colors[k] at its
 // own base/pitch (matching a real MRT OM: one depth op, N colour ops). Bit-
 // identical to N single-RT om_fragment calls that share one depth result.
-static inline __attribute__((always_inline)) void om_fragment_mrt(
+static inline __attribute__((always_inline)) void om_fragment_mrt_slow(
     const om_state_t& s, const om_color_t* colors, uint32_t num_color,
     uint32_t x, uint32_t y, uint32_t face,
     const uint32_t* src_colors, uint32_t src_depth) {
@@ -1273,6 +1308,14 @@ static inline __attribute__((always_inline)) void om_fragment_mrt(
     uint32_t out_argb = (dst_color & ~c.cbuf_writemask) | (blended & c.cbuf_writemask);
     om_store(c_addr, cbpp, om_encode_color(c.color_format, out_argb));
   }
+}
+
+static inline __attribute__((always_inline)) void om_fragment_mrt(
+    const om_state_t& s, const om_color_t* colors, uint32_t num_color,
+    uint32_t x, uint32_t y, uint32_t face,
+    const uint32_t* src_colors, uint32_t src_depth) {
+  if (om_fragment_mrt_fast(s, colors, num_color, x, y, src_colors)) return;
+  om_fragment_mrt_slow(s, colors, num_color, x, y, face, src_colors, src_depth);
 }
 
 } // namespace gfx_sw

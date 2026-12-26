@@ -194,6 +194,9 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
     ) ext_mem_bus_if[L3_MEM_PORTS]();
 
     wire [VX_DRAM_CHANNELS-1:0] dram_timer_refresh_req;
+    wire [VX_DRAM_CHANNELS-1:0] dram_ecc_fault_clear;
+    wire                         dram_status_rsp_valid;
+    wire [VX_DCR_DATA_WIDTH-1:0] dram_status_rsp_data;
 
     for (genvar ch = 0; ch < VX_DRAM_CHANNELS; ++ch) begin : g_dram_timer
         VX_dram_refresh_timer #(
@@ -226,7 +229,7 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
         .ecc_inject_word('0),
         .ecc_inject_lane('0),
         .ecc_inject_double('0),
-        .ecc_fault_clear('0),
+        .ecc_fault_clear(dram_ecc_fault_clear),
         .fault_corrupt_channel_tag(1'b0),
         .train_req  (dram_phy_train_req),
         .train_done (dram_phy_train_done),
@@ -249,6 +252,25 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
         .ecc_fault_sticky      (dram_ecc_fault_sticky),
         .ecc_fault_uncorrected (dram_ecc_fault_uncorrected),
         .ecc_last_syndrome     (dram_ecc_last_syndrome)
+    );
+
+    VX_dram_status #(
+        .NUM_CHANNELS (VX_DRAM_CHANNELS)
+    ) dram_status (
+        .clk                   (clk),
+        .reset                 (reset),
+        .req_valid             (dcr_req_valid),
+        .req_rw                (dcr_req_rw),
+        .req_addr              (dcr_req_addr),
+        .req_data              (dcr_req_data),
+        .rsp_valid             (dram_status_rsp_valid),
+        .rsp_data              (dram_status_rsp_data),
+        .ecc_corrected_count   (dram_ecc_corrected_count),
+        .ecc_uncorrected_count (dram_ecc_uncorrected_count),
+        .ecc_fault_sticky      (dram_ecc_fault_sticky),
+        .ecc_fault_uncorrected (dram_ecc_fault_uncorrected),
+        .ecc_last_syndrome     (dram_ecc_last_syndrome),
+        .ecc_fault_clear       (dram_ecc_fault_clear)
     );
 `endif
 
@@ -317,6 +339,20 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
     );
 `endif
 
+    VX_dcr_bus_if dcr_cluster_bus_if();
+`ifdef VX_CFG_PLATFORM_MEMORY_DRAM_ENABLE
+    assign dcr_cluster_bus_if.req_valid = dcr_bus_if.req_valid;
+    assign dcr_cluster_bus_if.req_data  = dcr_bus_if.req_data;
+    assign dcr_bus_if.rsp_valid = dcr_cluster_bus_if.rsp_valid || dram_status_rsp_valid;
+    assign dcr_bus_if.rsp_data.data = dcr_cluster_bus_if.rsp_valid
+        ? dcr_cluster_bus_if.rsp_data.data : dram_status_rsp_data;
+`else
+    assign dcr_cluster_bus_if.req_valid = dcr_bus_if.req_valid;
+    assign dcr_cluster_bus_if.req_data  = dcr_bus_if.req_data;
+    assign dcr_bus_if.rsp_valid = dcr_cluster_bus_if.rsp_valid;
+    assign dcr_bus_if.rsp_data  = dcr_cluster_bus_if.rsp_data;
+`endif
+
     VX_dcr_bus_if per_cluster_dcr_bus_if[`VX_CFG_NUM_CLUSTERS]();
     VX_dcr_arb #(
         .NUM_REQS    (`VX_CFG_NUM_CLUSTERS),
@@ -324,7 +360,7 @@ module Vortex import VX_gpu_pkg::*, VX_trace_pkg::*; (
     ) dcr_cluster_arb (
         .clk        (clk),
         .reset      (reset),
-        .bus_in_if  (dcr_bus_if),
+        .bus_in_if  (dcr_cluster_bus_if),
         .bus_out_if (per_cluster_dcr_bus_if)
     );
 

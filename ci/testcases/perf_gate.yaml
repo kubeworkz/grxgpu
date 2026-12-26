@@ -66,7 +66,7 @@ tests:
   app: sgemm
   args: -n128
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4
-  shape: {cores: 2, l2cache: true}
+  shape: {clusters: 1, cores: 2, l2cache: true}
 # SGEMM with local-memory tiling (kernel-managed shared memory).
 - id: sgemmx
   configs: -DVX_CFG_ISSUE_WIDTH=4

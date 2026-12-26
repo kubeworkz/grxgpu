@@ -25,7 +25,9 @@
 #include <string.h>
 
 #define N              256u
-#define LOCAL_SIZE_MAX  64u
+/* One Vortex CTA on the default 4x4 build; larger workgroups use the llvmpipe
+ * fallback, which STRICT mode refuses. */
+#define LOCAL_SIZE_MAX  16u
 #define POISON          0xdeadbeefu
 
 #define CHECK(x) do {                                              \

@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <simobject.h>
 #include <vector>
 #include "VX_types.h"
@@ -70,6 +71,11 @@ public:
   // Called once per cycle by KmuRouter after the cores tick.
   void route_ctas();
 
+  // Wakes an idle socket when a CTA is queued for one of its cores.
+  void set_cta_ready_hook(std::function<void(uint32_t)> hook) {
+    cta_ready_hook_ = std::move(hook);
+  }
+
 protected:
   void on_reset();
 
@@ -97,6 +103,7 @@ private:
   std::vector<bool> pop_pending_;
   uint32_t rr_ = 0;
   uint32_t last_target_ = 0;
+  std::function<void(uint32_t)> cta_ready_hook_;
 
   friend class SimObject<Kmu>;
 };

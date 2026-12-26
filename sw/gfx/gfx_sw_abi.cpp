@@ -195,6 +195,16 @@ extern "C" void gfx_om_fragment_msaa_sw(const gfx_sw_omstate_t* st, uint32_t sam
                            samples, x, y, face, sample_mask, color, depth);
 }
 
+static __attribute__((noinline)) void gfx_om_fragment_mrt_slow(
+                                       const gfx_sw_omstate_t* st,
+                                       const gfx_sw_omcolor_t* rt, uint32_t num_color,
+                                       uint32_t x, uint32_t y, uint32_t face,
+                                       const uint32_t* colors, uint32_t depth) {
+  gfx_sw::om_fragment_mrt_slow(*reinterpret_cast<const gfx_sw::om_state_t*>(st),
+                               reinterpret_cast<const gfx_sw::om_color_t*>(rt),
+                               num_color, x, y, face, colors, depth);
+}
+
 extern "C" void gfx_om_fragment_mrt_sw(const gfx_sw_omstate_t* st,
                                        const gfx_sw_omcolor_t* rt, uint32_t num_color,
                                        uint32_t covered, uint32_t x, uint32_t y,
@@ -203,9 +213,12 @@ extern "C" void gfx_om_fragment_mrt_sw(const gfx_sw_omstate_t* st,
   if (!covered) {
     return;
   }
-  gfx_sw::om_fragment_mrt(*reinterpret_cast<const gfx_sw::om_state_t*>(st),
-                          reinterpret_cast<const gfx_sw::om_color_t*>(rt), num_color,
-                          x, y, face, colors, depth);
+  const auto* s = reinterpret_cast<const gfx_sw::om_state_t*>(st);
+  const auto* c = reinterpret_cast<const gfx_sw::om_color_t*>(rt);
+  if (gfx_sw::om_fragment_mrt_fast(*s, c, num_color, x, y, colors)) {
+    return;
+  }
+  gfx_om_fragment_mrt_slow(st, rt, num_color, x, y, face, colors, depth);
 }
 
 extern "C" uint32_t gfx_rast_walk_tile_msaa_sw(const void* prim, uint32_t pid,

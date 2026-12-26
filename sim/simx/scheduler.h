@@ -290,8 +290,8 @@ private:
   // so the mask survives a kernel launch here too.
   std::vector<bool>   fwd_init_mask_;
   // Per-wid re-entry PC (the dispatch window), the SimX analogue of the RTL's
-  // warp_pcs[wid] - 20. It has to outlive the launch reset that clears the
-  // warp PCs, so it is carried separately.
+  // warp_pcs[wid] - 20. Captured when a fragment wave retires and carried
+  // across the launch reset that clears the warp PCs.
   std::vector<Word>   fwd_reentry_pc_;
   // Per-wid: the slot has already carried a wave in THIS launch, so its own
   // warp PC is live (a reused slot within a draw) rather than reset-cleared.

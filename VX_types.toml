@@ -353,6 +353,19 @@ VX_DCR_RTU_REFORM_THRESH    = 0x0A5   # Phase 3: reformation threshold
 VX_DCR_RTU_STATS_RESET      = 0x0A6
 VX_DCR_RTU_STATE_END        = 0x0A7
 
+# DRAM ECC status readout: per-channel registers at BASE + ch*STRIDE + OFF.
+# Corrected and uncorrected counts are read-only free-running counters.
+# Fault flags return {16'b0, last_syndrome[7:0], 6'b0, uncorrected, sticky}.
+# Writing 1 to CLEAR clears sticky flags and syndrome for that channel only.
+[dcr_dram]
+VX_DCR_DRAM_STATE_BEGIN   = 0x300
+VX_DCR_DRAM_CH_STRIDE     = 4
+VX_DCR_DRAM_CORRECTED_OFF = 0
+VX_DCR_DRAM_UNCORRECTED_OFF = 1
+VX_DCR_DRAM_FAULT_OFF     = 2
+VX_DCR_DRAM_CLEAR_OFF     = 3
+VX_DCR_DRAM_STATE_END     = 0x310
+
 [rtu_slots]
 # RTU register file slot IDs — per-(warp,lane) named 32-bit slots
 # accessed via vx_rt_set (bulk) / vx_rt_get (scalar).

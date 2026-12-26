@@ -198,15 +198,16 @@ public:
         if (rd_valid_ && s.rd_ready) {
             rd_valid_ = false;
         }
-        if (read_pending_) {
-            if (read_delay_ > 0) {
-                --read_delay_;
+        for (auto& pending : pending_reads_) {
+            if (pending.delay > 0) {
+                --pending.delay;
             }
-            if (read_delay_ == 0) {
-                rd_valid_ = true;
-                rd_data_ = read_block_;
-                read_pending_ = false;
-            }
+        }
+        if (!rd_valid_ && !pending_reads_.empty()
+            && pending_reads_.front().delay == 0) {
+            rd_valid_ = true;
+            rd_data_ = pending_reads_.front().block;
+            pending_reads_.pop_front();
         }
 
         if (!s.cmd_valid || !cmd_ready()) {
@@ -233,8 +234,6 @@ public:
             break;
         }
         case CMD_RD: {
-            EXPECT(!read_pending_ && !rd_valid_,
-                   "read accepted while a read response was pending");
             const uint32_t key = key_of(s.cmd_bank, s.cmd_row, s.cmd_col);
             for (auto it = corruptions_.begin(); it != corruptions_.end(); ++it) {
                 if (it->key != key) {
@@ -249,9 +248,8 @@ public:
                 corruptions_.erase(it);
                 break;
             }
-            read_block_ = block_at(s.cmd_bank, s.cmd_row, s.cmd_col);
-            read_pending_ = true;
-            read_delay_ = READ_LATENCY;
+            pending_reads_.push_back(PendingRead{
+                block_at(s.cmd_bank, s.cmd_row, s.cmd_col), READ_LATENCY});
             ++read_commands_;
             break;
         }
@@ -295,9 +293,11 @@ private:
     int train_count_ = 0;
     bool train_done_ = false;
 
-    bool read_pending_ = false;
-    int read_delay_ = 0;
-    Block read_block_ = {};
+    struct PendingRead {
+        Block block = {};
+        int delay = 0;
+    };
+    std::deque<PendingRead> pending_reads_;
     bool rd_valid_ = false;
     Block rd_data_ = {};
     int write_commands_ = 0;
@@ -533,6 +533,28 @@ struct Harness {
         tick();
     }
 
+    uint32_t dcr_read(uint32_t addr) {
+        dut->dcr_req_valid = 1;
+        dut->dcr_req_rw = 0;
+        dut->dcr_req_addr = addr;
+        dut->dcr_req_data = 0;
+        tick();
+        dut->dcr_req_valid = 0;
+        uint32_t value = 0;
+        bool got = false;
+        for (int i = 0; i < 16 && !got; ++i) {
+            if (dut->dcr_rsp_valid != 0) {
+                value = static_cast<uint32_t>(dut->dcr_rsp_data);
+                got = true;
+            } else {
+                tick();
+            }
+        }
+        EXPECT(got, "DRAM status DCR read returned no response");
+        tick();
+        return value;
+    }
+
     void boot_program() {
         const uint32_t writes[][2] = {
             {VX_DCR_KMU_STARTUP_ADDR0, TEST_SRAM_BASE},
@@ -649,6 +671,39 @@ int main(int argc, char** argv) {
            "top-level uncorrected ECC fault was not reported");
     EXPECT(h.dut->dram_ecc_last_syndrome != 0,
            "top-level ECC syndrome was not reported");
+    const uint32_t top_ecc_sticky = static_cast<uint32_t>(h.dut->dram_ecc_fault_sticky);
+    const uint32_t top_ecc_uncorr = static_cast<uint32_t>(h.dut->dram_ecc_fault_uncorrected);
+    const uint32_t top_ecc_syndrome = static_cast<uint32_t>(h.dut->dram_ecc_last_syndrome);
+
+    const uint32_t dcr_ch0 = VX_DCR_DRAM_STATE_BEGIN;
+    EXPECT(h.dcr_read(dcr_ch0 + VX_DCR_DRAM_CORRECTED_OFF) == 1,
+           "DCR corrected ECC counter is wrong");
+    EXPECT(h.dcr_read(dcr_ch0 + VX_DCR_DRAM_UNCORRECTED_OFF) == 1,
+           "DCR uncorrected ECC counter is wrong");
+    const uint32_t dcr_fault = h.dcr_read(dcr_ch0 + VX_DCR_DRAM_FAULT_OFF);
+    EXPECT((dcr_fault & 1u) != 0,
+           "DCR sticky ECC flag is not set");
+    EXPECT((dcr_fault & 2u) != 0,
+           "DCR uncorrected ECC flag is not set");
+    EXPECT(((dcr_fault >> 8) & 0xffu) == (top_ecc_syndrome & 0xffu),
+           "DCR ECC syndrome does not match top-level status");
+    EXPECT(h.dcr_read(dcr_ch0 + VX_DCR_DRAM_CH_STRIDE + VX_DCR_DRAM_CORRECTED_OFF) == 0,
+           "DCR read of an absent DRAM channel was not zero");
+
+    h.dcr_write(dcr_ch0 + VX_DCR_DRAM_CLEAR_OFF, 0);
+    EXPECT((h.dcr_read(dcr_ch0 + VX_DCR_DRAM_FAULT_OFF) & 3u) == 3u,
+           "DCR clear write of zero changed fault state");
+    h.dcr_write(dcr_ch0 + VX_DCR_DRAM_CLEAR_OFF, 1);
+    EXPECT(h.dcr_read(dcr_ch0 + VX_DCR_DRAM_FAULT_OFF) == 0,
+           "DCR clear did not clear fault flags and syndrome");
+    EXPECT(h.dcr_read(dcr_ch0 + VX_DCR_DRAM_CORRECTED_OFF) == 1,
+           "DCR clear changed the corrected counter");
+    EXPECT(h.dcr_read(dcr_ch0 + VX_DCR_DRAM_UNCORRECTED_OFF) == 1,
+           "DCR clear changed the uncorrected counter");
+    EXPECT(h.dut->dram_ecc_fault_sticky == 0
+               && h.dut->dram_ecc_fault_uncorrected == 0
+               && h.dut->dram_ecc_last_syndrome == 0,
+           "DCR clear did not clear top-level fault outputs");
 
     check_word(h.ext.read_word(RESULT_BASE), 0x11223344u,
                "result word 0 from external test SRAM");
@@ -673,8 +728,6 @@ int main(int argc, char** argv) {
     std::printf("  ecc corrected=%u uncorrected=%u sticky=%u uncorr_sticky=%u syndrome=0x%02x\n",
                 static_cast<unsigned>(h.dut->dram_ecc_corrected_count),
                 static_cast<unsigned>(h.dut->dram_ecc_uncorrected_count),
-                static_cast<unsigned>(h.dut->dram_ecc_fault_sticky),
-                static_cast<unsigned>(h.dut->dram_ecc_fault_uncorrected),
-                static_cast<unsigned>(h.dut->dram_ecc_last_syndrome));
+                top_ecc_sticky, top_ecc_uncorr, top_ecc_syndrome);
     return 0;
 }

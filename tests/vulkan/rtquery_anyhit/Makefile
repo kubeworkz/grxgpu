@@ -1,16 +1,15 @@
 # Copyright © 2026  Vortex GPGPU
 # SPDX-License-Identifier: MIT
 #
-# VK_KHR_ray_query test that actually runs on the PRISM RTU. Same scene as
-# tests/vulkan/raytrace, but a 4x4=16-thread workgroup (fits one Vortex CTA
-# at the default 4 threads x 4 warps) so the ray-query compute shader is
-# dispatched on the Vortex cores instead of falling back to llvmpipe. The
-# rq_* intrinsics are lowered to RTU vx_rt_* ops (vp_nir_lower_ray_tracing_
-# to_rtu), and the host AS is transcoded to a CW-BVH4 scene (vp_launch.c);
-# the RTU walker resolves the hits.
+# VK_KHR_ray_query test for non-opaque (any-hit) candidates. Same scene as
+# tests/vulkan/raytrace, but a 4x4=16-thread workgroup fits one Vortex CTA.
+# The shader inspects and confirms candidates (rq_confirm_intersection), so
+# vortexpipe routes it to lavapipe's software BVH walk; the test validates
+# that the fallback culls non-opaque candidates correctly. Opaque ray queries
+# use the RTU path (vp_nir_lower_ray_tracing_to_rtu).
 #
 #   make            -- build the host binary + SPIR-V
-#   make run-simx   -- trace the rays on the RTU via vortexpipe
+#   make run-simx   -- run the non-opaque ray query via vortexpipe
 #
 # NOTE: requires an RTU-enabled mesa-vortex install (pass MESA_PATH=<rtu
 # prefix>); the RTU simx is selected by the EXT_RTU_ENABLE config below.
@@ -34,11 +33,9 @@ SHADERS := $(SRC_DIR)/rtquery_anyhit.comp
 # rayQueryEXT needs SPIR-V 1.4 -- compile against the Vulkan 1.2 env.
 GLSLC := glslc --target-env=vulkan1.2
 
-# The ray-query compute shader runs on the RTU; lavapipe's internal
-# acceleration-structure build shaders (subgroup/atomic ops) still run on
-# llvmpipe, so STRICT must stay 0 (a global refuse-fallback would trip on
-# those builders). The device check in common.mk validates vortexpipe is
-# the active driver.
-STRICT := 0
+# The candidate ray-query shader and lavapipe's internal acceleration-structure
+# builders run on llvmpipe. vortexpipe strict mode allows those two intentional
+# software fallbacks, so this test still runs with strict mode enabled.
+STRICT := 1
 
 include ../common.mk

@@ -72,8 +72,29 @@ single-channel path:
   clear. Counters clear only on reset. Clearing one channel does not affect
   any other channel.
 - The baseline has no interrupt, trap, bus error, scrubber or automatic retry
-  for ECC faults. Software observes per-channel status through the status
-  readout; a per-request fault or interrupt path needs a separate decision.
+  for ECC faults. Software observes per-channel status through the DCR status
+  readout in §2.1; a per-request fault or interrupt path needs a separate
+  decision.
+
+### 2.1 DCR status readout
+
+Software reads and clears per-channel status through the top-level DCR port.
+The register map is in `VX_types.toml` `[dcr_dram]`. For channel `ch`, the base
+address is `VX_DCR_DRAM_STATE_BEGIN + ch * VX_DCR_DRAM_CH_STRIDE`:
+
+| Offset | Register | Access | Meaning |
+|---|---|---|---|
+| `VX_DCR_DRAM_CORRECTED_OFF` | corrected count | RO | free-running corrected response counter; cleared only by reset |
+| `VX_DCR_DRAM_UNCORRECTED_OFF` | uncorrected count | RO | free-running uncorrected response counter; cleared only by reset |
+| `VX_DCR_DRAM_FAULT_OFF` | fault status | RO | bit 0 sticky fault, bit 1 uncorrected fault, bits 15:8 last syndrome; other bits zero |
+| `VX_DCR_DRAM_CLEAR_OFF` | fault clear | WO | write bit 0 = 1 to clear that channel's sticky flags and syndrome; counters unchanged |
+
+Reads to a channel index at or above `VX_DRAM_CHANNELS` return zero. A clear
+write affects only the addressed channel, and writing 0 does nothing. In
+`Vortex.sv`, `VX_dram_status` snoops DCR requests, drives the attach
+`ecc_fault_clear` inputs, and shares the DCR response path with the cluster
+arbiter. SimX accepts this DCR range and returns zero because its memory model
+has no inline ECC fault source.
 
 ## 3. HBM3e on-die and stack ECC policy
 

@@ -20,12 +20,12 @@
 #define N           256u
 /* Maximum local_size_x the test will request. The actual value is
  * specialized at pipeline creation to
- * min(LOCAL_SIZE_MAX, VkPhysicalDeviceProperties.limits.maxComputeWorkGroupSize[0])
- * — vortexpipe reports the Vortex hardware cap (NUM_THREADS × NUM_WARPS)
- * there, so the same shader runs on every Vortex config without baking
- * the cap into the .comp source. N must be a multiple of the chosen
- * value; the loop below rounds down if needed. */
-#define LOCAL_SIZE_MAX  64u
+ * min(LOCAL_SIZE_MAX, VkPhysicalDeviceProperties.limits.maxComputeWorkGroupSize[0]).
+ * Keep it within one Vortex CTA on the default 4x4 build: vortexpipe
+ * advertises the Vulkan 1.4 limits and serves larger workgroups on the
+ * llvmpipe fallback, which STRICT mode refuses. N must be a multiple of the
+ * chosen value; the loop below rounds down if needed. */
+#define LOCAL_SIZE_MAX  16u
 
 #define CHECK(x) do {                                              \
    VkResult _r = (x);                                              \

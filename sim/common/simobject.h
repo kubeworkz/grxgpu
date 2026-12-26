@@ -54,11 +54,18 @@ public:
 
   const std::string& name() const { return name_; }
 
+  // Clock-gate control: a disabled object is skipped by SimPlatform::tick().
+  // Used to park idle sockets/cores so a small grid does not pay the tick cost
+  // of every core in the device.
+  void set_tick_enabled(bool enabled) { tick_enabled_ = enabled; }
+  bool tick_enabled() const { return tick_enabled_; }
+
 protected:
   SimObjectBase(const SimContext&, const std::string& name) : name_(name) {}
 
 private:
   std::string name_;
+  bool tick_enabled_ = true;
   virtual void do_reset() = 0;
   virtual void do_tick()  = 0;
   friend class SimPlatform;
@@ -187,6 +194,25 @@ public:
 
   void reset();
   void tick();
+
+  // Enable/disable ticking for the node subtree rooted at `prefix`: the
+  // object whose name equals `prefix` and all children named `prefix-...`.
+  // Objects whose name starts with the raw prefix `exclude_prefix` (for
+  // example "cluster0-socket") are left unchanged.
+  void set_tick_enabled_prefix(const std::string& prefix, bool enabled,
+                               const std::string& exclude_prefix = {}) {
+    for (auto* object : active_tick_) {
+      const auto& name = object->name();
+      if (name.compare(0, prefix.size(), prefix) != 0)
+        continue;
+      if (name.size() != prefix.size() && name[prefix.size()] != '-')
+        continue;
+      if (!exclude_prefix.empty() &&
+          name.compare(0, exclude_prefix.size(), exclude_prefix) == 0)
+        continue;
+      object->set_tick_enabled(enabled);
+    }
+  }
 
 private:
   // Timing Wheel Configuration
@@ -595,11 +621,12 @@ inline void SimPlatform::reset() {
 
 inline void SimPlatform::tick() {
   // Process immediate events first
-  fire_immediate_events();
+  if (delta_ != 0) fire_immediate_events();
   // Tick only objects that override tick() (auto-detected at create_object).
   for (auto* object : active_tick_) {
+    if (!object->tick_enabled()) continue;
     object->do_tick();
-    fire_immediate_events();
+    if (delta_ != 0) fire_immediate_events();
   }
   ++cycles_;
 

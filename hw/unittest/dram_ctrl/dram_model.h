@@ -2,6 +2,7 @@
 
 #include "dram_types.h"
 #include <cstdint>
+#include <deque>
 #include <unordered_map>
 
 // Behavioural DRAM behind the PHY boundary. Each physical column is a 64 B
@@ -44,9 +45,11 @@ private:
   bool phy_train_done_ = false;
   bool training_complete_ = false;
 
-  bool read_pending_ = false;
-  int read_delay_ = 0;
-  Block read_block_ = {};
+  struct PendingRead {
+    Block block = {};
+    int delay = 0;
+  };
+  std::deque<PendingRead> pending_reads_;
 
   bool rd_valid_ = false;
   Block rd_data_ = {};

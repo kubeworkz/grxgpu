@@ -89,6 +89,21 @@ private:
   // the frame kick is forwarded to every cluster's raster engine instead.
   void forward_delegated_launch();
 
+  // Clock-gate idle clusters and sockets so a small grid only ticks the cores
+  // (and cluster-level engines) that own its CTAs. KMU wakes a socket and its
+  // cluster when it queues a CTA for one of the socket's cores.
+  void init_tick_prefixes_();
+  void set_all_sockets_enabled_(bool enabled);
+  void set_all_clusters_enabled_(bool enabled);
+  void set_all_disabled_();
+  void set_launch_tick_gating_(bool delegated);
+  void wake_core_socket_(uint32_t core_id);
+  std::vector<std::string> socket_prefixes_;
+  std::vector<std::string> cluster_prefixes_;
+  std::vector<std::string> cluster_socket_excl_prefixes_;
+  std::vector<uint8_t> active_clusters_;
+  std::vector<std::vector<uint8_t>> active_sockets_;
+
   Kmu::Ptr      kmu_;
   KmuRouter::Ptr kmu_router_;
   std::vector<Cluster::Ptr> clusters_;

@@ -205,3 +205,15 @@ tests:
   shape:
     clusters: 2
     cores: 1
+# Cache flush with an L2 writeback LLC: a fence must not install a zero line
+# at address 0, and dirty L2 lines must write back before the fence completes.
+- id: cache-flush-l2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: cache_flush
+  args: -n256
+  shape:
+    clusters: 1
+    cores: 2
+    l2cache: true

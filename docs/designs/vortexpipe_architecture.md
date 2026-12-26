@@ -95,15 +95,13 @@ Lives for the screen's lifetime. The two important groups:
   one CTA and whether the hardware actually exposes the graphics
   fixed-function units.
 
-The screen ctor also **clamps llvmpipe's advertised compute caps** to
-the Vortex device's `hw_max_block_size`
-([`vp_screen.c:128-137`](../../src/gallium/drivers/vortexpipe/vp_screen.c#L128))
-so well-behaved Vulkan apps that read
-`maxComputeWorkGroupInvocations` pick a workgroup that fits one CTA
-in the first place. Apps that ignore the cap are caught at launch
-time by an explicit refusal
-([`vp_context.c:194-205`](../../src/gallium/drivers/vortexpipe/vp_context.c#L194))
-and fall back to llvmpipe.
+The screen ctor keeps llvmpipe's compute limits, which meet the Vulkan
+1.4 baseline, and replaces only the subgroup caps with the Vortex warp
+size and count ([`vp_screen.c`](../../src/gallium/drivers/vortexpipe/vp_screen.c)).
+A workgroup larger than the Vortex CTA cap (`hw_max_block_size`) is
+refused at launch by `vp_launch_grid`
+([`vp_context.c`](../../src/gallium/drivers/vortexpipe/vp_context.c)) and
+falls back to llvmpipe; strict mode refuses that fallback.
 
 ### 1.4 Per-context state — `struct vp_context`
 
@@ -661,7 +659,7 @@ both quietly drop fields they don't understand.
 | `alpha_to_coverage` / `alpha_to_one`        | not supported        | ignored                                                                              | **No** — silent collapse |
 | sRGB write (`_SRGB` colour attachment)      | linear A8R8G8B8 only | OM writes linear bytes into the sRGB surface — curve double-applied by presentation  | **No** — silent collapse |
 | Depth-clamp / depth-clip-disable            | not captured         | `pipe_rasterizer_state.depth_clip_*` not read                                        | **No** — silent collapse |
-| Multisample (`samples > 1`)                 | single-sample only   | no check rejects multi-sample framebuffers                                           | **No** — silent collapse |
+| Multisample (`samples > 1`)                 | 4x only              | other sample counts rejected; per-sample shading falls back to llvmpipe            | **Yes** — gated          |
 | Depth funcs (NEVER/LESS/EQ/LEQ/GR/NEQ/GEQ/ALWAYS) | all 8           | full 1:1 mapping in `vp_vx_depth_func`                                               | **Yes** — covered        |
 | Blend ADD/SUB/REV_SUB/MIN/MAX               | all 5                | full 1:1 mapping in `vp_vx_blend_mode`                                               | **Yes** — covered        |
 | Blend factors {ZERO,ONE,SRC_RGB,INV_SRC_RGB,DST_RGB,INV_DST_RGB,SRC_A,INV_SRC_A,DST_A,INV_DST_A,CONST_RGB,INV_CONST_RGB} | all 12 | full 1:1 mapping in `vp_vx_blend_factor`                                            | **Yes** — covered        |

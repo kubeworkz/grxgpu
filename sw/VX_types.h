@@ -277,6 +277,15 @@
 #define VX_DCR_RTU_STATS_RESET 0x0A6
 #define VX_DCR_RTU_STATE_END 0x0A7
 
+// --- dcr_dram ---
+#define VX_DCR_DRAM_STATE_BEGIN 0x300
+#define VX_DCR_DRAM_CH_STRIDE 4
+#define VX_DCR_DRAM_CORRECTED_OFF 0
+#define VX_DCR_DRAM_UNCORRECTED_OFF 1
+#define VX_DCR_DRAM_FAULT_OFF 2
+#define VX_DCR_DRAM_CLEAR_OFF 3
+#define VX_DCR_DRAM_STATE_END 0x310
+
 // --- rtu_slots ---
 #define VX_RT_RAY_ORIGIN 0
 #define VX_RT_RAY_DIRECTION 3

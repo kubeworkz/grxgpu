@@ -145,29 +145,40 @@ fi
 ###############################################################################
 if [ "$enable_vulkan" -eq 1 ]; then
     echo "Installing Vulkan dependencies..."
-    apt-get install -y libvulkan-dev
-    # glslc (shaderc) lives only in LunarG's repo. Best-effort so a LunarG
-    # outage / signature change can't abort the whole dependency install (set -e).
+    apt-get install -y wget ca-certificates
+    # Add LunarG's repo before libvulkan-dev so apt can pick its loader-only
+    # package and the matching vulkan-headers. Best-effort so a LunarG outage /
+    # signature change can't abort the whole dependency install (set -e).
+    lunarg=0
     if wget -qO- https://packages.lunarg.com/lunarg-signing-key-pub.asc | tee /etc/apt/trusted.gpg.d/lunarg.asc > /dev/null \
        && wget -qO /etc/apt/sources.list.d/lunarg-vulkan-jammy.list https://packages.lunarg.com/vulkan/lunarg-vulkan-jammy.list \
        && apt-get update -y; then
-        apt-get install -y shaderc || echo "WARNING: shaderc (glslc) install failed" >&2
+        lunarg=1
     else
-        echo "WARNING: LunarG repo unavailable; glslc may be missing" >&2
+        echo "WARNING: LunarG repo unavailable; glslc/vulkan-headers may be missing" >&2
+    fi
+    apt-get install -y libvulkan-dev
+    if [ "$lunarg" -eq 1 ]; then
+        # glslc (shaderc) lives only in LunarG's repo.
+        apt-get install -y shaderc || echo "WARNING: shaderc (glslc) install failed" >&2
+        # LunarG's libvulkan-dev is loader-only and splits the headers into a
+        # separate `vulkan-headers` package. Ubuntu's package has older headers,
+        # so tests/vulkan/probe14 needs the 1.4 headers from this package.
+        apt-get install -y vulkan-headers || echo "WARNING: vulkan-headers install failed" >&2
     fi
     # The umbrella header /usr/include/vulkan/vulkan.h is shipped by Ubuntu's
-    # libvulkan-dev, but LunarG's libvulkan-dev is loader-only and splits the
-    # headers into a separate `vulkan-headers` package (dpkg -S vulkan.h ->
-    # vulkan-headers). When this script runs twice per cell (setup-vortex +
-    # per-category) the second invocation pulls LunarG's libvulkan-dev with the
-    # LunarG repo already configured, so the header vanishes unless
-    # vulkan-headers is installed too — the CI v2 vulkan-build regression. Pull
-    # it explicitly if the header is absent, then hard-verify.
-    if [ ! -f /usr/include/vulkan/vulkan.h ]; then
+    # libvulkan-dev, but can vanish when LunarG's loader-only package replaces
+    # it. Pull vulkan-headers if either the header or the 1.4 API is missing.
+    if [ ! -f /usr/include/vulkan/vulkan.h ] \
+       || ! grep -q 'VK_API_VERSION_1_4' /usr/include/vulkan/vulkan_core.h 2>/dev/null; then
         apt-get install -y vulkan-headers || true
     fi
     if [ ! -f /usr/include/vulkan/vulkan.h ]; then
         echo "ERROR: vulkan/vulkan.h missing after Vulkan dependency install" >&2
+        exit 1
+    fi
+    if ! grep -q 'VK_API_VERSION_1_4' /usr/include/vulkan/vulkan_core.h; then
+        echo "ERROR: Vulkan 1.4 headers missing after Vulkan dependency install" >&2
         exit 1
     fi
 fi

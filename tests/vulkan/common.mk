@@ -85,6 +85,12 @@ VK_ICD  := $(MESA_PATH)/share/vulkan/icd.d/lvp_icd.x86_64.json
 # correctness oracle for future Vortex-SIMT RT phases) sets `STRICT := 0`
 # in its own Makefile BEFORE including common.mk.
 STRICT ?= 1
+# A negative test that expects STRICT mode to refuse an ordinary fallback sets
+# EXPECT_STRICT_REFUSAL := 1 before including this file. It must exit 0 (the
+# refused dispatch left its output unchanged) and emit the strict-refusal
+# error below, with no other MESA: error lines.
+EXPECT_STRICT_REFUSAL ?=
+STRICT_REFUSAL_ERROR := MESA: error: vortexpipe: launch_grid: Vortex path unavailable, STRICT mode refuses llvmpipe fallback
 # Common env every run-* recipe sets. The per-backend recipes below each
 # prepend backend-specific entries to LD_LIBRARY_PATH (e.g. $XILINX_XRT/lib
 # for run-xrt) and add extra env vars (SCOPE_JSON_PATH, OPAE_DRV_PATHS,
@@ -104,6 +110,8 @@ RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),P
 # Catches the silent-green-light failure modes:
 #   - any "MESA: error" line in stderr → fail (every mesa_loge in vortexpipe:
 #     toolchain failures, runtime API failures, STRICT-mode fallback refusals).
+#     A strict-refusal negative test sets EXPECT_STRICT_REFUSAL := 1 and must
+#     emit the exact STRICT_REFUSAL_ERROR line with no other MESA: error lines.
 #   - the device printed by the test must contain "vortex" → guards against
 #     lavapipe silently selecting a non-vortex ICD (llvmpipe reports
 #     "llvmpipe (LLVM …)").
@@ -113,8 +121,17 @@ define check_run
 	if [ $$status -ne 0 ]; then \
 	   echo "FAIL: $(PROJECT) exited $$status"; exit $$status; \
 	fi; \
-	if echo "$$out" | grep -q 'MESA: error'; then \
-	   echo "FAIL: vortexpipe reported MESA: error (see above)"; exit 1; \
+	if [ "$(EXPECT_STRICT_REFUSAL)" = "1" ]; then \
+	   if ! echo "$$out" | grep -Fq '$(STRICT_REFUSAL_ERROR)'; then \
+	      echo "FAIL: expected STRICT-mode fallback refusal error"; exit 1; \
+	   fi; \
+	   if echo "$$out" | grep 'MESA: error' | grep -Fvq '$(STRICT_REFUSAL_ERROR)'; then \
+	      echo "FAIL: unexpected MESA: error in strict-refusal test (see above)"; exit 1; \
+	   fi; \
+	else \
+	   if echo "$$out" | grep -q 'MESA: error'; then \
+	      echo "FAIL: vortexpipe reported MESA: error (see above)"; exit 1; \
+	   fi; \
 	fi; \
 	if ! echo "$$out" | grep -qi 'device:.*vortex'; then \
 	   echo "FAIL: $(PROJECT) did not report a Vortex device (likely fell back to llvmpipe)"; \

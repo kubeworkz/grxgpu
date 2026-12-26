@@ -60,15 +60,16 @@ void DramModel::step(const Sample& s) {
     rd_valid_ = false;
   }
 
-  if (read_pending_) {
-    if (read_delay_ > 0) {
-      --read_delay_;
+  for (auto& pending : pending_reads_) {
+    if (pending.delay > 0) {
+      --pending.delay;
     }
-    if (read_delay_ == 0) {
-      rd_valid_ = true;
-      rd_data_ = read_block_;
-      read_pending_ = false;
-    }
+  }
+  if (!rd_valid_ && !pending_reads_.empty()
+      && pending_reads_.front().delay == 0) {
+    rd_valid_ = true;
+    rd_data_ = pending_reads_.front().block;
+    pending_reads_.pop_front();
   }
 
   const bool cmd_hs = s.cmd_valid && cmd_ready();
@@ -119,13 +120,9 @@ void DramModel::step(const Sample& s) {
     }
     break;
   case CMD_RD: {
-    if (read_pending_ || rd_valid_) {
-      fail("read accepted while a read response is pending");
-    }
     const auto it = mem_.find(index_of(s.cmd_bank, s.cmd_row, s.cmd_col));
-    read_block_ = it == mem_.end() ? Block{} : it->second;
-    read_pending_ = true;
-    read_delay_ = READ_LATENCY;
+    const Block block = it == mem_.end() ? Block{} : it->second;
+    pending_reads_.push_back(PendingRead{block, READ_LATENCY});
     break;
   }
   case CMD_ACT:

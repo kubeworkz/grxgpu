@@ -8,14 +8,12 @@ ROOT_DIR := $(realpath ../..)
 include $(ROOT_DIR)/config.mk
 
 # --- master list ------------------------------------------------------
-TESTS := compute cflow shmem triangle indexed tristrip cull ubo depth multidraw swom swom_draw3d textured draw3d raytrace rtquery rtquery_id \
-         ssbo instanced mrt ubo_multiset rtquery_anyhit raster_features
+TESTS := compute strict_refuse cflow shmem triangle indexed tristrip cull ubo depth multidraw swom swom_draw3d textured draw3d raytrace rtquery rtquery_id \
+         ssbo instanced mrt ubo_multiset rtquery_anyhit probe14 line_blend raster_features
 
 # --- common exclude list ---------------------------------------------
-# Unsupported on the vortexpipe/simx path:
-#   instanced, mrt, ubo_multiset : render hang
-#   rtquery_anyhit               : any-hit does not cull non-opaque candidates
-EXCLUDE := instanced mrt ubo_multiset rtquery_anyhit
+# All tests are supported on the suite backends.
+EXCLUDE :=
 
 # --- per-backend exclude lists ---------------------------------------
 EXCLUDE_simx   :=

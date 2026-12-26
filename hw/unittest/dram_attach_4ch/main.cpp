@@ -18,12 +18,14 @@
 #include "vl_simulator.h"
 #include "VVX_dram_attach_4ch_top.h"
 #include "VX_config.h"
+#include "VX_types.h"
 
 #include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <type_traits>
+#include <deque>
 #include <unordered_map>
 #include <vector>
 
@@ -211,15 +213,16 @@ public:
     if (rd_valid_ && s.rd_ready) {
       rd_valid_ = false;
     }
-    if (read_pending_) {
-      if (read_delay_ > 0) {
-        --read_delay_;
+    for (auto& pending : pending_reads_) {
+      if (pending.delay > 0) {
+        --pending.delay;
       }
-      if (read_delay_ == 0) {
-        rd_valid_ = true;
-        rd_data_ = read_block_;
-        read_pending_ = false;
-      }
+    }
+    if (!rd_valid_ && !pending_reads_.empty()
+        && pending_reads_.front().delay == 0) {
+      rd_valid_ = true;
+      rd_data_ = pending_reads_.front().block;
+      pending_reads_.pop_front();
     }
 
     if (!(s.cmd_valid && s.cmd_ready)) {
@@ -243,12 +246,8 @@ public:
       break;
     }
     case CMD_RD:
-      if (read_pending_ || rd_valid_) {
-        fail("read accepted while a read response was pending");
-      }
-      read_block_ = block_at(s.cmd_bank, s.cmd_row, s.cmd_col);
-      read_pending_ = true;
-      read_delay_ = READ_LATENCY;
+      pending_reads_.push_back(PendingRead{
+          block_at(s.cmd_bank, s.cmd_row, s.cmd_col), READ_LATENCY});
       break;
     case CMD_ACT:
     case CMD_PRE:
@@ -279,9 +278,11 @@ private:
   std::unordered_map<uint32_t, Block> mem_;
   int train_count_ = 0;
   bool phy_train_done_ = false;
-  bool read_pending_ = false;
-  int read_delay_ = 0;
-  Block read_block_ = {};
+  struct PendingRead {
+    Block block = {};
+    int delay = 0;
+  };
+  std::deque<PendingRead> pending_reads_;
   bool rd_valid_ = false;
   Block rd_data_ = {};
 };
@@ -290,6 +291,8 @@ struct TickResult {
   bool req_ready[2] = {};
   bool rsp_valid[2] = {};
   uint32_t enabled = 0;
+  bool dcr_rsp_valid = false;
+  uint32_t dcr_rsp_data = 0;
 };
 
 struct ExtReq {
@@ -416,6 +419,8 @@ public:
     for (int ch = 0; ch < 4; ++ch) {
       models_[ch].step(samples[ch]);
     }
+    r.dcr_rsp_valid = (sim_->dcr_rsp_valid != 0);
+    r.dcr_rsp_data = static_cast<uint32_t>(sim_->dcr_rsp_data);
     ++cycle_;
     return r;
   }
@@ -481,10 +486,36 @@ public:
     ecc_inject_double_[ch] = is_double;
   }
 
-  void pulse_ecc_clear(int ch) {
-    ecc_clear_[ch] = true;
+  void dcr_write(uint32_t addr, uint32_t data) {
+    drive_dcr_valid_ = true;
+    drive_dcr_rw_ = true;
+    drive_dcr_addr_ = addr;
+    drive_dcr_data_ = data;
     tick();
-    ecc_clear_[ch] = false;
+    drive_dcr_valid_ = false;
+    tick();
+  }
+
+  uint32_t dcr_read(uint32_t addr) {
+    drive_dcr_valid_ = true;
+    drive_dcr_rw_ = false;
+    drive_dcr_addr_ = addr;
+    drive_dcr_data_ = 0;
+    TickResult r = tick();
+    drive_dcr_valid_ = false;
+    for (int i = 0; i < 16 && !r.dcr_rsp_valid; ++i) {
+      r = tick();
+    }
+    check(r.dcr_rsp_valid, "DRAM status DCR read returned no response");
+    tick();
+    return r.dcr_rsp_data;
+  }
+
+  void pulse_ecc_clear(int ch) {
+    dcr_write(VX_DCR_DRAM_STATE_BEGIN
+                  + ch * VX_DCR_DRAM_CH_STRIDE
+                  + VX_DCR_DRAM_CLEAR_OFF,
+              1);
   }
 
 private:
@@ -503,8 +534,11 @@ private:
       ecc_inject_word_[ch] = 0;
       ecc_inject_lane_[ch] = 0;
       ecc_inject_double_[ch] = false;
-      ecc_clear_[ch] = false;
     }
+    drive_dcr_valid_ = false;
+    drive_dcr_rw_ = false;
+    drive_dcr_addr_ = 0;
+    drive_dcr_data_ = 0;
   }
 
   void apply_model_inputs() {
@@ -562,7 +596,6 @@ private:
     uint32_t inject_word = 0;
     uint32_t inject_lane = 0;
     uint32_t inject_double = 0;
-    uint32_t clear_bits = 0;
     for (int ch = 0; ch < 4; ++ch) {
       if (ecc_inject_valid_[ch]) {
         inject_valid |= (1u << ch);
@@ -572,15 +605,16 @@ private:
       if (ecc_inject_double_[ch]) {
         inject_double |= (1u << ch);
       }
-      if (ecc_clear_[ch]) {
-        clear_bits |= (1u << ch);
-      }
     }
     sim_->ecc_inject_valid = inject_valid;
     sim_->ecc_inject_word = inject_word;
     sim_->ecc_inject_lane = inject_lane;
     sim_->ecc_inject_double = inject_double;
-    sim_->ecc_fault_clear = clear_bits;
+
+    sim_->dcr_req_valid = drive_dcr_valid_ ? 1 : 0;
+    sim_->dcr_req_rw = drive_dcr_rw_ ? 1 : 0;
+    sim_->dcr_req_addr = drive_dcr_addr_;
+    sim_->dcr_req_data = drive_dcr_data_;
   }
 
   vl_simulator<Device> sim_;
@@ -604,7 +638,10 @@ private:
   uint8_t ecc_inject_word_[4] = {};
   uint8_t ecc_inject_lane_[4] = {};
   bool ecc_inject_double_[4] = {};
-  bool ecc_clear_[4] = {};
+  bool drive_dcr_valid_ = false;
+  bool drive_dcr_rw_ = false;
+  uint32_t drive_dcr_addr_ = 0;
+  uint32_t drive_dcr_data_ = 0;
 };
 
 uint32_t channel_addr(int channel, uint32_t bank, uint32_t row, uint32_t col) {
@@ -856,6 +893,85 @@ void case_per_channel_ecc_isolation() {
               h.ecc_last_syndrome(2), h.ecc_last_syndrome(3));
 }
 
+uint32_t dcr_dram_reg(int ch, uint32_t off) {
+  return VX_DCR_DRAM_STATE_BEGIN
+         + static_cast<uint32_t>(ch) * VX_DCR_DRAM_CH_STRIDE
+         + off;
+}
+
+void case_dcr_ecc_status() {
+  Harness h;
+  h.startup();
+
+  const uint32_t addr0 = channel_addr(0, 0, 0, 0);
+  const uint32_t addr2 = channel_addr(2, 0, 0, 2);
+  const Block data0 = pattern_block(0x91);
+  const Block data2 = pattern_block(0xa3);
+  h.submit_write(0, addr0, data0, 0x11);
+  h.submit_write(0, addr2, data2, 0x12);
+
+  h.set_ecc_inject(0, true, 2, 13, false);
+  MemRsp r = h.read_sync(0, addr0, 0x21, "DCR status channel 0 read timeout");
+  h.set_ecc_inject(0, false, 0, 0, false);
+  check(block_eq(r.data, data0), "DCR status channel 0 correction failed");
+
+  h.set_ecc_inject(2, true, 4, 19, true);
+  h.read_sync(0, addr2, 0x22, "DCR status channel 2 read timeout");
+  h.set_ecc_inject(2, false, 0, 0, false);
+
+  for (int ch = 0; ch < 4; ++ch) {
+    const uint32_t corr = h.dcr_read(
+        dcr_dram_reg(ch, VX_DCR_DRAM_CORRECTED_OFF));
+    const uint32_t uncorr = h.dcr_read(
+        dcr_dram_reg(ch, VX_DCR_DRAM_UNCORRECTED_OFF));
+    if (ch == 0) {
+      check(corr == 1 && uncorr == 0, "DCR channel 0 counters wrong");
+    } else if (ch == 2) {
+      check(corr == 0 && uncorr == 1, "DCR channel 2 counters wrong");
+    } else {
+      check(corr == 0 && uncorr == 0, "DCR clean channel counters wrong");
+    }
+  }
+
+  const uint32_t fault0 = h.dcr_read(
+      dcr_dram_reg(0, VX_DCR_DRAM_FAULT_OFF));
+  check((fault0 & 1u) != 0 && (fault0 & 2u) == 0,
+        "DCR channel 0 single-bit fault flags wrong");
+  check(((fault0 >> 8) & 0xffu) == h.ecc_last_syndrome(0),
+        "DCR channel 0 syndrome mismatch");
+  const uint32_t fault2 = h.dcr_read(
+      dcr_dram_reg(2, VX_DCR_DRAM_FAULT_OFF));
+  check((fault2 & 3u) == 3u, "DCR channel 2 double-bit fault flags wrong");
+  check(((fault2 >> 8) & 0xffu) == h.ecc_last_syndrome(2),
+        "DCR channel 2 syndrome mismatch");
+  check(h.dcr_read(dcr_dram_reg(1, VX_DCR_DRAM_FAULT_OFF)) == 0
+        && h.dcr_read(dcr_dram_reg(3, VX_DCR_DRAM_FAULT_OFF)) == 0,
+        "DCR clean channel fault flags wrong");
+  check(h.dcr_read(dcr_dram_reg(0, VX_DCR_DRAM_CLEAR_OFF)) == 0,
+        "DCR clear register read was not zero");
+
+  h.dcr_write(dcr_dram_reg(0, VX_DCR_DRAM_CLEAR_OFF), 0);
+  check(h.dcr_read(dcr_dram_reg(0, VX_DCR_DRAM_FAULT_OFF)) == fault0,
+        "DCR clear write of zero changed channel 0 fault state");
+
+  h.dcr_write(dcr_dram_reg(0, VX_DCR_DRAM_CLEAR_OFF), 1);
+  check(h.dcr_read(dcr_dram_reg(0, VX_DCR_DRAM_FAULT_OFF)) == 0,
+        "DCR channel 0 clear did not clear fault state");
+  check(h.dcr_read(dcr_dram_reg(0, VX_DCR_DRAM_CORRECTED_OFF)) == 1
+        && h.dcr_read(dcr_dram_reg(0, VX_DCR_DRAM_UNCORRECTED_OFF)) == 0,
+        "DCR channel 0 clear changed counters");
+  check(h.dcr_read(dcr_dram_reg(2, VX_DCR_DRAM_FAULT_OFF)) == fault2,
+        "DCR channel 0 clear changed channel 2 fault state");
+
+  h.dcr_write(dcr_dram_reg(2, VX_DCR_DRAM_CLEAR_OFF), 1);
+  check(h.dcr_read(dcr_dram_reg(2, VX_DCR_DRAM_FAULT_OFF)) == 0,
+        "DCR channel 2 clear did not clear fault state");
+  check(h.dcr_read(dcr_dram_reg(2, VX_DCR_DRAM_UNCORRECTED_OFF)) == 1,
+        "DCR channel 2 clear changed counters");
+
+  std::printf("four-channel DCR ECC status: ok (ch0=1/0 ch2=0/1, per-channel clear)\n");
+}
+
 void case_channel_tag_mismatch_fails() {
   std::array<bool, 4> raised{};
   Verilated::threadContextp()->fatalOnError(false);
@@ -887,6 +1003,7 @@ void case_channel_tag_mismatch_fails() {
 int main() {
   case_four_channel_decode();
   case_per_channel_ecc_isolation();
+  case_dcr_ecc_status();
   case_channel_tag_mismatch_fails();
   std::printf("PASSED!\n");
   return 0;

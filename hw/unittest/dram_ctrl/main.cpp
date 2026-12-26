@@ -1952,6 +1952,75 @@ void case_ecc_mode_off() {
               static_cast<unsigned long long>(r.cycle));
 }
 
+void case_concurrency_write_merge() {
+  Harness h;
+  h.startup();
+
+  const uint32_t row = 1;
+  Block vals[4];
+  for (int i = 0; i < 4; ++i) {
+    vals[i] = pattern_block(static_cast<uint8_t>(0x20 + i));
+    const uint32_t addr = make_addr(i % NUM_BANKS, row, 0);
+    h.submit_write(addr, vals[i], all_bytes_mask(), static_cast<uint8_t>(i + 1));
+    const auto r = h.read_sync(addr, static_cast<uint8_t>(i + 5));
+    check(block_eq(r.data, vals[i]), "concurrency setup read failed");
+  }
+
+  const uint64_t cmd_base = h.checker().commands().size();
+  const size_t rsp_base = h.response_count();
+  for (int i = 0; i < 4; ++i) {
+    h.submit_read(make_addr(i % NUM_BANKS, row, 0),
+                  static_cast<uint8_t>(i + 1));
+  }
+  const auto rsps = h.collect(rsp_base, 4);
+  for (int i = 0; i < 4; ++i) {
+    const auto* r = find_tag(rsps, static_cast<uint8_t>(i + 1));
+    check(r != nullptr && block_eq(r->data, vals[i]),
+          "concurrent read data or tag mismatch");
+  }
+  const uint64_t first_rsp_cycle = rsps.front().cycle;
+  int early_data_reads = 0;
+  const auto& cmds = h.checker().commands();
+  for (size_t i = cmd_base; i < cmds.size(); ++i) {
+    if (cmds[i].type == CMD_RD && cmds[i].col < DATA_COLS
+        && cmds[i].col < 8 && cmds[i].cycle < first_rsp_cycle) {
+      ++early_data_reads;
+    }
+  }
+  check(early_data_reads >= 2,
+        "multiple reads were not in flight across banks");
+
+  const uint32_t merge_addr = make_addr(1 % NUM_BANKS, 5, 2);
+  const Block wa = pattern_block(0x31);
+  const Block wb = pattern_block(0x32);
+  const Block wc = pattern_block(0x33);
+  const uint64_t be_a = (uint64_t(1) << 32) - 1;
+  const uint64_t be_b = ((uint64_t(1) << 48) - 1) ^ ((uint64_t(1) << 16) - 1);
+  const uint64_t be_c = ~((uint64_t(1) << 48) - 1);
+  Block expected = wa;
+  for (int i = 16; i < 48; ++i) {
+    expected[i] = wb[i];
+  }
+  for (int i = 48; i < 64; ++i) {
+    expected[i] = wc[i];
+  }
+
+  const uint64_t wr_base = h.checker().wr_count();
+  h.submit_write(merge_addr, wa, be_a, 1);
+  h.submit_write(merge_addr, wb, be_b, 2);
+  h.submit_write(merge_addr, wc, be_c, 3);
+  const size_t merge_rsp_base = h.response_count();
+  h.submit_read(merge_addr, 9);
+  const auto merge_rsps = h.collect(merge_rsp_base, 1);
+  check(merge_rsps[0].tag == 9 && block_eq(merge_rsps[0].data, expected),
+        "merged write data mismatch or read bypassed older write");
+  check(h.checker().wr_count() == wr_base + WRITES_PER_BLOCK,
+        "same-block writes were not merged into one block write");
+  std::printf("concurrency/write merge: ok (early reads %d, cycle %llu)\n",
+              early_data_reads,
+              static_cast<unsigned long long>(merge_rsps[0].cycle));
+}
+
 void case_invalid_column_reject() {
   Harness h;
   h.startup();
@@ -2005,6 +2074,7 @@ const CaseEntry kCases[] = {
     {"ecc_mode_off", case_ecc_mode_off},
     {"partial_write_rmw", case_partial_write_rmw},
     {"partial_write_rmw_ecc", case_partial_write_rmw_ecc},
+    {"concurrency_write_merge", case_concurrency_write_merge},
     {"invalid_column_reject", case_invalid_column_reject},
 };
 

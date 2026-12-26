@@ -24,6 +24,7 @@ RTL_PKGS += $(RTL_DIR)/libs/VX_ecc_secded.sv
 RTL_PKGS += $(RTL_DIR)/mem/VX_dram_ctrl.sv
 RTL_PKGS += $(RTL_DIR)/mem/VX_dram_phy_wrapper.sv
 RTL_PKGS += $(RTL_DIR)/mem/VX_dram_attach.sv
+RTL_PKGS += $(RTL_DIR)/mem/VX_dram_status.sv
 
 RTL_INCLUDE := -I$(RTL_DIR)/libs -I$(SRC_DIR)
 

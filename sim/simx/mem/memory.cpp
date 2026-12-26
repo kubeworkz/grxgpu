@@ -33,9 +33,8 @@ using namespace vortex;
 
 class Memory::Impl {
 private:
-	// The platform memory crossbar completes a registered response handshake
-	// at the device boundary. Use the default one-cycle channel transfer for
-	// it; an explicit zero delay would bypass that response register.
+	// The DRAM controller completes requests at the memory crossbar without an
+	// extra registered response stage; send the response with zero delay.
 
 	Memory*   simobject_;
 	Config    config_;
@@ -125,7 +124,7 @@ public:
 		}
 		MemRsp mem_rsp{rsp_args->request.tag, rsp_args->request.hart_id, rsp_args->request.uuid};
 		mem_rsp.data = rsp_args->rsp_data;
-		if (rsp_args->memsim->mem_xbar_->RspIn.at(rsp_args->bank_id).try_send(mem_rsp)) {
+		if (rsp_args->memsim->mem_xbar_->RspIn.at(rsp_args->bank_id).try_send(mem_rsp, 0)) {
 			DT(3, rsp_args->memsim->simobject_->name() << " mem-rsp" << rsp_args->bank_id << ": " << mem_rsp);
 			if (rsp_args->is_ctrl) {
 				--rsp_args->memsim->pending_ctrl_reqs_;
@@ -194,12 +193,13 @@ public:
 					continue;
 				}
 				auto& mem_req = mem_xbar_->ReqOut.at(ch).peek();
-				if (this->is_ctrl_request(mem_req) && dram_ctrl_.can_accept(mem_req.addr)) {
+				if (this->is_ctrl_request(mem_req) && dram_ctrl_.can_accept(mem_req.addr, mem_req.is_write())) {
 					auto req_args = this->prepare_dram_args(mem_req, ch);
 					req_args->is_ctrl = true;
 					ctrl_req_storage[ch].addr = DramCtrlModel::local_addr(mem_req.addr);
 					ctrl_req_storage[ch].is_write = mem_req.is_write();
 					ctrl_req_storage[ch].partial = (mem_req.byteen != ~uint64_t(0));
+					ctrl_req_storage[ch].byteen = mem_req.byteen;
 					ctrl_req_storage[ch].cb = &Memory::Impl::on_dram_complete;
 					ctrl_req_storage[ch].arg = req_args;
 					ctrl_reqs[ch] = &ctrl_req_storage[ch];

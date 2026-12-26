@@ -44,6 +44,7 @@
 #include <ostream>
 #include <list>
 #include <queue>
+#include <deque>
 #include <vector>
 #include <sstream>
 #include <unordered_map>
@@ -277,8 +278,7 @@ public:
   void reset() {
     train_count_ = 0;
     train_done_ = false;
-    read_pending_ = false;
-    read_delay_ = 0;
+    pending_reads_.clear();
     rd_valid_ = false;
     write_commands_ = 0;
     read_commands_ = 0;
@@ -328,15 +328,16 @@ public:
     if (rd_valid_ && s.rd_ready) {
       rd_valid_ = false;
     }
-    if (read_pending_) {
-      if (read_delay_ > 0) {
-        --read_delay_;
+    for (auto& pending : pending_reads_) {
+      if (pending.delay > 0) {
+        --pending.delay;
       }
-      if (read_delay_ == 0) {
-        rd_valid_ = true;
-        rd_data_ = read_block_;
-        read_pending_ = false;
-      }
+    }
+    if (!rd_valid_ && !pending_reads_.empty()
+        && pending_reads_.front().delay == 0) {
+      rd_valid_ = true;
+      rd_data_ = pending_reads_.front().block;
+      pending_reads_.pop_front();
     }
 
     if (!s.cmd_valid || !cmd_ready()) {
@@ -372,15 +373,12 @@ public:
       break;
     }
     case DRAM_CMD_RD: {
-      if (read_pending_ || rd_valid_) {
-        std::cerr << "DRAM_PHY: read accepted while a read response was pending" << std::endl;
-        std::exit(1);
-      }
+      DramBlock block{};
       const uint64_t addr = address_of(s.cmd_bank, s.cmd_row, s.cmd_col);
       if (s.cmd_col == CHECK_COL) {
-        build_check_block(s.cmd_bank, s.cmd_row);
+        build_check_block(s.cmd_bank, s.cmd_row, block);
       } else {
-        read_ram(addr, read_block_);
+        read_ram(addr, block);
       }
       if (ecc_inject_bits_ > 0 && s.cmd_col < DATA_COLS && should_inject()) {
         // Default to a channel-dependent word so a multi-channel mixed case
@@ -393,12 +391,11 @@ public:
             break;
           }
           const int byte_index = word * 8 + (lane >> 3);
-          read_block_[byte_index] ^= static_cast<uint8_t>(1u << (lane & 7));
+          block[byte_index] ^= static_cast<uint8_t>(1u << (lane & 7));
         }
         ecc_inject_bits_ = 0;
       }
-      read_pending_ = true;
-      read_delay_ = READ_LATENCY;
+      pending_reads_.push_back(PendingRead{block, READ_LATENCY});
       ++read_commands_;
       record_access(cycle, s.cmd_col == CHECK_COL);
       break;
@@ -462,8 +459,8 @@ private:
 
   // Host command-processor DMA writes the RAM backing store directly, so
   // derive the inline check column from the current data blocks on read.
-  void build_check_block(int bank, int row) {
-    read_block_.fill(0);
+  void build_check_block(int bank, int row, DramBlock& block) {
+    block.fill(0);
     DramBlock data_block;
     for (int col = 0; col < DATA_COLS; ++col) {
       read_ram(address_of(bank, row, col), data_block);
@@ -472,7 +469,7 @@ private:
         for (int b = 0; b < 8; ++b) {
           data |= static_cast<uint64_t>(data_block[word * 8 + b]) << (8 * b);
         }
-        read_block_[col * 8 + word] = dram_ecc_encode64(data);
+        block[col * 8 + word] = dram_ecc_encode64(data);
       }
     }
   }
@@ -492,11 +489,13 @@ private:
   RAM* ram_ = nullptr;
   int channel_ = 0;
   int channel_bits_ = 0;
+  struct PendingRead {
+    DramBlock block = {};
+    int delay = 0;
+  };
   int train_count_ = 0;
   bool train_done_ = false;
-  bool read_pending_ = false;
-  int read_delay_ = 0;
-  DramBlock read_block_ = {};
+  std::deque<PendingRead> pending_reads_;
   bool rd_valid_ = false;
   DramBlock rd_data_ = {};
   int write_commands_ = 0;

@@ -96,12 +96,9 @@ Scheduler::~Scheduler() {}
 
 void Scheduler::on_reset() {
 #ifdef VX_CFG_EXT_RASTER_ENABLE
-  // Carry each initialized fragment slot's re-entry point across the reset:
-  // the RTL keeps warp_init_mask_r and warp_pcs over a kernel launch, so the
-  // next launch's waves re-enter at their dispatch window, not the prologue.
-  for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w)
-    if (fwd_init_mask_.at(w))
-      fwd_reentry_pc_.at(w) = warps_.at(w).PC - 20;
+  // fwd_init_mask_ and fwd_reentry_pc_ survive the launch reset. The re-entry
+  // PC is captured when a fragment wave retires (setTmask), so KMU launches
+  // that reset the warp PCs cannot overwrite it.
 #endif
   for (auto& warp : warps_) {
     warp.reset();
@@ -345,6 +342,7 @@ bool Scheduler::setTmask(uint32_t wid, const ThreadMask& tmask) {
 #ifdef VX_CFG_EXT_RASTER_ENABLE
     // An injected fragment wave retiring closes one FWD epoch slot.
     if (fwd_is_fragment_[wid]) {
+      fwd_reentry_pc_[wid] = warp.PC - 20;
       fwd_is_fragment_[wid] = false;
       ++fwd_retired_;
     }

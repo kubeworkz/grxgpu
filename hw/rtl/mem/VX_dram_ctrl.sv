@@ -119,6 +119,12 @@ module VX_dram_ctrl #(
     localparam NUM_WORDS  = DATA_WIDTH / WORD_WIDTH;
     localparam DATA_COLS  = 8;
     localparam CHECK_COL  = 8;
+    localparam RD_CTX_DEPTH = 4;
+    localparam RD_IDX_W     = 2;
+    localparam WR_CTX_DEPTH = 4;
+    localparam WR_IDX_W     = 2;
+    localparam RDF_DEPTH    = 8;
+    localparam RDF_IDX_W    = 3;
 
     localparam [2:0] CMD_NOP = 3'd0;
     localparam [2:0] CMD_ACT = 3'd1;
@@ -133,7 +139,7 @@ module VX_dram_ctrl #(
 
     localparam [1:0] AK_QUEUE        = 2'd0;
     localparam [1:0] AK_RD_CHECK     = 2'd1;
-    localparam [1:0] AK_TXN_DATA_WR  = 2'd2;
+    localparam [1:0] AK_WR_DATA      = 2'd2;
     localparam [1:0] AK_WR_CHECK     = 2'd3;
 
     `STATIC_ASSERT(DATA_WIDTH == 512 && ECC_WIDTH == 64,
@@ -230,10 +236,6 @@ module VX_dram_ctrl #(
     reg                 ecc_fault_sticky_r;
     reg                 ecc_fault_uncorr_r;
     reg [7:0]           ecc_last_syndrome_r;
-    reg                 inj_valid_r;
-    reg [2:0]           inj_word_r;
-    reg [6:0]           inj_lane_r;
-    reg                 inj_double_r;
 
     // registered command and write data
     reg                 cmd_valid_r;
@@ -241,33 +243,46 @@ module VX_dram_ctrl #(
     reg [BANK_BITS-1:0] cmd_bank_r;
     reg [ROW_BITS-1:0]  cmd_row_r;
     reg [COL_BITS-1:0]  cmd_col_r;
-    reg [IDX_W-1:0]     cmd_req_idx;
+    reg [RD_IDX_W-1:0]  cmd_ctx_r;
     reg [1:0]           cmd_aux_r;
     reg                 wr_valid_r;
     reg [DATA_WIDTH-1:0] wr_data_r;
     reg [BLOCK_BYTES-1:0] wr_be_r;
-    reg [ECC_WIDTH-1:0] wr_check_r;
 
-    // active read/RMW sequence: 1 wait data RD, 2 wait check RD,
-    // 3 issue check RD, 4 decode/merge.
-    reg [2:0]           rd_stage;
-    reg [BANK_BITS-1:0] rd_bank_r;
-    reg [ROW_BITS-1:0]  rd_row_r;
-    reg [COL_BITS-1:0]  rd_col_r;
-    reg [TAG_WIDTH-1:0] rd_tag_r;
-    reg                 rd_is_rmw_r;
-    reg [DATA_WIDTH-1:0] rd_wdata_r;
-    reg [BLOCK_BYTES-1:0] rd_byteen_r;
-    reg [DATA_WIDTH-1:0] rd_block_r;
-    reg [DATA_WIDTH-1:0] rd_check_block_r;
+    // read contexts: several reads across banks can wait on PHY returns.
+    reg [RD_CTX_DEPTH-1:0] rc_valid;
+    reg [RD_CTX_DEPTH-1:0] rc_need_check;
+    reg [RD_CTX_DEPTH-1:0] rc_got_data;
+    reg [RD_CTX_DEPTH-1:0] rc_got_check;
+    reg [BANK_BITS-1:0] rc_bank [0:RD_CTX_DEPTH-1];
+    reg [ROW_BITS-1:0]  rc_row  [0:RD_CTX_DEPTH-1];
+    reg [COL_BITS-1:0]  rc_col  [0:RD_CTX_DEPTH-1];
+    reg [31:0]          rc_seq  [0:RD_CTX_DEPTH-1];
+    reg [TAG_WIDTH-1:0] rc_tag  [0:RD_CTX_DEPTH-1];
+    reg                 rc_is_rmw [0:RD_CTX_DEPTH-1];
+    reg [DATA_WIDTH-1:0] rc_wdata [0:RD_CTX_DEPTH-1];
+    reg [BLOCK_BYTES-1:0] rc_byteen [0:RD_CTX_DEPTH-1];
+    reg                 rc_inj_valid [0:RD_CTX_DEPTH-1];
+    reg [2:0]           rc_inj_word [0:RD_CTX_DEPTH-1];
+    reg [6:0]           rc_inj_lane [0:RD_CTX_DEPTH-1];
+    reg                 rc_inj_double [0:RD_CTX_DEPTH-1];
+    reg [DATA_WIDTH-1:0] rc_data  [0:RD_CTX_DEPTH-1];
+    reg [DATA_WIDTH-1:0] rc_check [0:RD_CTX_DEPTH-1];
 
-    // active write sequence: 1 issue merged data WR, 2 issue check WR.
-    reg [1:0]           wr_stage;
-    reg [BANK_BITS-1:0] txn_bank_r;
-    reg [ROW_BITS-1:0]  txn_row_r;
-    reg [COL_BITS-1:0]  txn_col_r;
-    reg [DATA_WIDTH-1:0] txn_data_r;
-    reg [ECC_WIDTH-1:0] txn_check_r;
+    // write context FIFO: head issues data WR then check WR before pop.
+    reg [2:0]           wr_count;
+    reg [BANK_BITS-1:0] wr_bank [0:WR_CTX_DEPTH-1];
+    reg [ROW_BITS-1:0]  wr_row  [0:WR_CTX_DEPTH-1];
+    reg [COL_BITS-1:0]  wr_col  [0:WR_CTX_DEPTH-1];
+    reg [31:0]          wr_seq  [0:WR_CTX_DEPTH-1];
+    reg                 wr_phase [0:WR_CTX_DEPTH-1];
+    reg [DATA_WIDTH-1:0] wr_data_ctx [0:WR_CTX_DEPTH-1];
+    reg [ECC_WIDTH-1:0] wr_check_ctx [0:WR_CTX_DEPTH-1];
+
+    // read return FIFO: tracks issued RD commands in PHY return order.
+    reg [3:0]           rdf_count;
+    reg [RD_IDX_W-1:0]  rdf_ctx [0:RDF_DEPTH-1];
+    reg                 rdf_check [0:RDF_DEPTH-1];
 
     // response register
     reg                 rsp_valid_r;
@@ -286,30 +301,99 @@ module VX_dram_ctrl #(
     reg [ROW_BITS-1:0]  sched_row;
     reg [COL_BITS-1:0]  sched_col;
     reg [IDX_W-1:0]     sched_req_idx;
+    reg [RD_IDX_W-1:0]  sched_ctx;
     reg [1:0]           sched_aux;
     reg [DATA_WIDTH-1:0] sched_wdata;
+    reg                 enq_wr_valid;
+    reg [IDX_W-1:0]     enq_wr_idx;
     reg                 free_found;
     reg [IDX_W-1:0]     free_idx;
-
-    wire rd_check_issue_ok = bank_open[rd_bank_r] && (bank_row[rd_bank_r] == rd_row_r)
-        && act_valid[rd_bank_r] && (cyc - act_time[rd_bank_r] >= T_RCD)
-        && (!last_wr_valid || (cyc - last_wr_time >=
-            ((bank_group(rd_bank_r) == bank_group(last_wr_bank)) ? T_WTR_L : T_WTR_S)))
-        && (!last_rd_valid || (cyc - last_rd_time >=
-            ((bank_group(rd_bank_r) == bank_group(last_rd_bank)) ? T_CCD_L : T_CCD_S)))
-        && (rd_is_rmw_r || !rsp_valid_r);
-
-    wire txn_wr_issue_ok = bank_open[txn_bank_r] && (bank_row[txn_bank_r] == txn_row_r)
-        && act_valid[txn_bank_r] && (cyc - act_time[txn_bank_r] >= T_RCD)
-        && (!last_rd_valid || (cyc - last_rd_time >=
-            ((bank_group(txn_bank_r) == bank_group(last_rd_bank)) ? T_RTW_L : T_RTW_S)))
-        && (!last_wr_valid || (cyc - last_wr_time >=
-            ((bank_group(txn_bank_r) == bank_group(last_wr_bank)) ? T_CCD_L : T_CCD_S)));
+    reg                 req_merge_valid;
+    reg [IDX_W-1:0]     req_merge_idx;
 
     wire [DATA_WIDTH-1:0] check_wr_data =
-        {{(DATA_WIDTH-ECC_WIDTH){1'b0}}, txn_check_r} << (txn_col_r * WORD_WIDTH);
+        {{(DATA_WIDTH-ECC_WIDTH){1'b0}}, wr_check_ctx[0]} << (wr_col[0] * WORD_WIDTH);
     wire [BLOCK_BYTES-1:0] check_wr_be =
-        {{(BLOCK_BYTES-8){1'b0}}, 8'hff} << (txn_col_r * 8);
+        {{(BLOCK_BYTES-8){1'b0}}, 8'hff} << (wr_col[0] * 8);
+    wire access_busy = (|rc_valid) || (wr_count != 3'd0) || (rdf_count != 4'd0);
+
+    wire req_col_ok = (req_addr[COL_BITS-1:0] < COL_BITS'(DATA_COLS));
+    wire [COL_BITS-1:0]  req_col_w = req_addr[COL_BITS-1:0];
+    wire [BANK_BITS-1:0] req_bank_w = req_addr[COL_BITS +: BANK_BITS];
+    wire [ROW_BITS-1:0]  req_row_w = req_addr[COL_BITS+BANK_BITS +: ROW_BITS];
+
+    reg dec_sel_valid;
+    reg [RD_IDX_W-1:0] dec_sel_ctx;
+    always_comb begin : g_dec_sel
+        integer di;
+        dec_sel_valid = 1'b0;
+        dec_sel_ctx = '0;
+        for (di = 0; di < RD_CTX_DEPTH; di = di + 1) begin
+            if (!dec_sel_valid && rc_valid[di] && rc_got_data[di]
+                && ((ECC_ENABLE == 0) || rc_got_check[di])) begin
+                dec_sel_valid = 1'b1;
+                dec_sel_ctx = RD_IDX_W'(di);
+            end
+        end
+    end
+    wire dec_ctx_is_rmw = rc_is_rmw[dec_sel_ctx];
+    wire dec_slot_ok = dec_sel_valid
+        && (dec_ctx_is_rmw ? (wr_count < 3'd4) : (!rsp_valid_r || rsp_ready));
+    wire dec_fire = dec_slot_ok;
+    wire dec_rmw_fire = dec_fire && dec_ctx_is_rmw;
+
+    always_comb begin : g_req_merge
+        integer mi;
+        integer mj;
+        reg newer;
+        reg [31:0] best_seq;
+        req_merge_valid = 1'b0;
+        req_merge_idx = '0;
+        best_seq = 32'd0;
+        newer = 1'b0;
+        if (req_valid && req_write && req_col_ok) begin
+            for (mi = 0; mi < REQ_DEPTH; mi = mi + 1) begin
+                if (q_valid[mi] && q_write[mi]
+                    && (q_bank[mi] == req_bank_w)
+                    && (q_row[mi] == req_row_w)
+                    && (q_col[mi] == req_col_w)) begin
+                    newer = 1'b0;
+                    for (mj = 0; mj < REQ_DEPTH; mj = mj + 1) begin
+                        if (q_valid[mj]
+                            && (q_bank[mj] == req_bank_w)
+                            && (q_row[mj] == req_row_w)
+                            && (q_col[mj] == req_col_w)
+                            && (q_seq[mj] > q_seq[mi])) begin
+                            newer = 1'b1;
+                        end
+                    end
+                    for (mj = 0; mj < RD_CTX_DEPTH; mj = mj + 1) begin
+                        if (rc_valid[mj]
+                            && (rc_bank[mj] == req_bank_w)
+                            && (rc_row[mj] == req_row_w)
+                            && (rc_col[mj] == req_col_w)
+                            && (rc_seq[mj] > q_seq[mi])) begin
+                            newer = 1'b1;
+                        end
+                    end
+                    for (mj = 0; mj < WR_CTX_DEPTH; mj = mj + 1) begin
+                        if ((mj < wr_count)
+                            && (wr_bank[mj] == req_bank_w)
+                            && (wr_row[mj] == req_row_w)
+                            && (wr_col[mj] == req_col_w)
+                            && (wr_seq[mj] > q_seq[mi])) begin
+                            newer = 1'b1;
+                        end
+                    end
+                    if (!newer && (!req_merge_valid || (q_seq[mi] > best_seq))) begin
+                        req_merge_valid = 1'b1;
+                        req_merge_idx = IDX_W'(mi);
+                        best_seq = q_seq[mi];
+                    end
+                end
+            end
+        end
+    end
 
     always_comb begin : g_sched
         integer i;
@@ -346,6 +430,14 @@ module VX_dram_ctrl #(
         reg [BANK_BITS-1:0] ref_bank;
         reg pre_ok;
         reg ref_ok;
+        reg any_need_check;
+        reg check_found;
+        reg rd_free_found;
+        reg [RD_IDX_W-1:0] rd_free_idx;
+        reg bank_ctx_busy;
+        reg req_blocks_pick;
+        integer k;
+        integer c;
 
         blocked = 1'b0;
         drain_mode = 1'b0;
@@ -383,11 +475,20 @@ module VX_dram_ctrl #(
         sched_row = '0;
         sched_col = '0;
         sched_req_idx = '0;
+        sched_ctx = '0;
         sched_aux = AK_QUEUE;
         sched_wdata = '0;
+        enq_wr_valid = 1'b0;
+        enq_wr_idx = '0;
 
         free_found = 1'b0;
         free_idx = '0;
+        rd_free_found = 1'b0;
+        rd_free_idx = '0;
+        any_need_check = 1'b0;
+        check_found = 1'b0;
+        bank_ctx_busy = 1'b0;
+        req_blocks_pick = 1'b0;
         write_count = 0;
         for (i = 0; i < REQ_DEPTH; i = i + 1) begin
             if (!q_valid[i] && !free_found) begin
@@ -407,6 +508,20 @@ module VX_dram_ctrl #(
                         && (q_bank[j] == q_bank[i])
                         && (q_row[j] == q_row[i])
                         && (q_col[j] == q_col[i])) begin
+                        blocked = 1'b1;
+                    end
+                end
+                for (j = 0; j < RD_CTX_DEPTH; j = j + 1) begin
+                    if (rc_valid[j] && (rc_bank[j] == q_bank[i])
+                        && (rc_row[j] == q_row[i])
+                        && (rc_col[j] == q_col[i])) begin
+                        blocked = 1'b1;
+                    end
+                end
+                for (j = 0; j < WR_CTX_DEPTH; j = j + 1) begin
+                    if ((j < wr_count) && (wr_bank[j] == q_bank[i])
+                        && (wr_row[j] == q_row[i])
+                        && (wr_col[j] == q_col[i])) begin
                         blocked = 1'b1;
                     end
                 end
@@ -467,37 +582,75 @@ module VX_dram_ctrl #(
         pick_partial = (q_byteen[pick_idx] != {BLOCK_BYTES{1'b1}});
         pick_group = BANK_BITS'(bank_group(pick_bank));
 
+        for (k = 0; k < RD_CTX_DEPTH; k = k + 1) begin
+            if (rc_valid[k] && rc_need_check[k]) begin
+                any_need_check = 1'b1;
+            end
+            if (!rd_free_found && !rc_valid[k]) begin
+                rd_free_found = 1'b1;
+                rd_free_idx = RD_IDX_W'(k);
+            end
+        end
+        for (c = 0; c < RD_CTX_DEPTH; c = c + 1) begin
+            if (rc_valid[c] && (rc_bank[c] == pick_bank)) begin
+                bank_ctx_busy = 1'b1;
+            end
+        end
+        for (c = 0; c < WR_CTX_DEPTH; c = c + 1) begin
+            if ((c < wr_count) && (wr_bank[c] == pick_bank)) begin
+                bank_ctx_busy = 1'b1;
+            end
+        end
+        req_blocks_pick = req_valid && req_write && req_col_ok
+            && req_merge_valid && (req_merge_idx == pick_idx);
+
         if (state == ST_INIT && !cmd_valid_r) begin
             sched_valid = 1'b1;
             sched_type = CMD_REF;
         end else if (state == ST_RUN && !cmd_valid_r) begin
-            if (rd_stage == 3'd3) begin
-                if (rd_check_issue_ok) begin
-                    sched_valid = 1'b1;
-                    sched_type = CMD_RD;
-                    sched_bank = rd_bank_r;
-                    sched_row = rd_row_r;
-                    sched_col = COL_BITS'(CHECK_COL);
-                    sched_aux = AK_RD_CHECK;
+            if (any_need_check) begin
+                for (k = 0; k < RD_CTX_DEPTH; k = k + 1) begin
+                    if (!check_found && (rdf_count < 4'd8)
+                        && rc_valid[k] && rc_need_check[k]
+                        && bank_open[rc_bank[k]] && (bank_row[rc_bank[k]] == rc_row[k])
+                        && act_valid[rc_bank[k]] && (cyc - act_time[rc_bank[k]] >= T_RCD)
+                        && (!last_wr_valid || (cyc - last_wr_time >=
+                            ((bank_group(rc_bank[k]) == bank_group(last_wr_bank)) ? T_WTR_L : T_WTR_S)))
+                        && (!last_rd_valid || (cyc - last_rd_time >=
+                            ((bank_group(rc_bank[k]) == bank_group(last_rd_bank)) ? T_CCD_L : T_CCD_S)))) begin
+                        check_found = 1'b1;
+                        sched_valid = 1'b1;
+                        sched_type = CMD_RD;
+                        sched_bank = rc_bank[k];
+                        sched_row = rc_row[k];
+                        sched_col = COL_BITS'(CHECK_COL);
+                        sched_ctx = RD_IDX_W'(k);
+                        sched_aux = AK_RD_CHECK;
+                    end
                 end
-            end else if (wr_stage != 2'd0) begin
-                if (txn_wr_issue_ok) begin
+            end else if (wr_count != 3'd0) begin
+                if (bank_open[wr_bank[0]] && (bank_row[wr_bank[0]] == wr_row[0])
+                    && act_valid[wr_bank[0]] && (cyc - act_time[wr_bank[0]] >= T_RCD)
+                    && (!last_rd_valid || (cyc - last_rd_time >=
+                        ((bank_group(wr_bank[0]) == bank_group(last_rd_bank)) ? T_RTW_L : T_RTW_S)))
+                    && (!last_wr_valid || (cyc - last_wr_time >=
+                        ((bank_group(wr_bank[0]) == bank_group(last_wr_bank)) ? T_CCD_L : T_CCD_S)))) begin
                     sched_valid = 1'b1;
                     sched_type = CMD_WR;
-                    sched_bank = txn_bank_r;
-                    sched_row = txn_row_r;
-                    if (wr_stage == 2'd1) begin
-                        sched_col = txn_col_r;
-                        sched_aux = AK_TXN_DATA_WR;
-                        sched_wdata = txn_data_r;
+                    sched_bank = wr_bank[0];
+                    sched_row = wr_row[0];
+                    if (!wr_phase[0]) begin
+                        sched_col = wr_col[0];
+                        sched_aux = AK_WR_DATA;
+                        sched_wdata = wr_data_ctx[0];
                     end else begin
                         sched_col = COL_BITS'(CHECK_COL);
                         sched_aux = AK_WR_CHECK;
                         sched_wdata = check_wr_data;
                     end
                 end
-            end else if ((rd_stage == 3'd0) && (wr_stage == 2'd0)) begin
-                if (refresh_pending_r) begin
+            end else if (refresh_pending_r) begin
+                if (!access_busy) begin
                     ref_bank_found = 1'b0;
                     ref_bank = '0;
                     for (b = 0; b < NUM_BANKS; b = b + 1) begin
@@ -527,88 +680,90 @@ module VX_dram_ctrl #(
                             sched_type = CMD_REF;
                         end
                     end
-                end else if (pick_valid) begin
-                    if (bank_open[pick_bank]) begin
-                        if (bank_row[pick_bank] == pick_row) begin
-                            if (pick_write && !pick_partial) begin
-                                if (act_valid[pick_bank] && (cyc - act_time[pick_bank] >= T_RCD)
-                                    && (!last_rd_valid || (cyc - last_rd_time >=
-                                        ((pick_group == BANK_BITS'(bank_group(last_rd_bank))) ? T_RTW_L : T_RTW_S)))
-                                    && (!last_wr_valid || (cyc - last_wr_time >=
-                                        ((pick_group == BANK_BITS'(bank_group(last_wr_bank))) ? T_CCD_L : T_CCD_S)))) begin
-                                    sched_valid = 1'b1;
-                                    sched_type = CMD_WR;
-                                    sched_bank = pick_bank;
-                                    sched_row = pick_row;
-                                    sched_col = pick_col;
-                                    sched_req_idx = pick_idx;
-                                    sched_aux = AK_QUEUE;
-                                    sched_wdata = q_wdata[pick_idx];
-                                end
-                            end else begin
-                                if (!rsp_valid_r && act_valid[pick_bank]
-                                    && (cyc - act_time[pick_bank] >= T_RCD)
-                                    && (!last_wr_valid || (cyc - last_wr_time >=
-                                        ((pick_group == BANK_BITS'(bank_group(last_wr_bank))) ? T_WTR_L : T_WTR_S)))
-                                    && (!last_rd_valid || (cyc - last_rd_time >=
-                                        ((pick_group == BANK_BITS'(bank_group(last_rd_bank))) ? T_CCD_L : T_CCD_S)))) begin
-                                    sched_valid = 1'b1;
-                                    sched_type = CMD_RD;
-                                    sched_bank = pick_bank;
-                                    sched_row = pick_row;
-                                    sched_col = pick_col;
-                                    sched_req_idx = pick_idx;
-                                    sched_aux = AK_QUEUE;
-                                end
+                end
+            end else if (pick_valid) begin
+                if (bank_open[pick_bank]) begin
+                    if (bank_row[pick_bank] == pick_row) begin
+                        if (pick_write && !pick_partial) begin
+                            if (!req_blocks_pick && !dec_rmw_fire
+                                && (wr_count < 3'd4)
+                                && act_valid[pick_bank] && (cyc - act_time[pick_bank] >= T_RCD)
+                                && (!last_rd_valid || (cyc - last_rd_time >=
+                                    ((pick_group == BANK_BITS'(bank_group(last_rd_bank))) ? T_RTW_L : T_RTW_S)))
+                                && (!last_wr_valid || (cyc - last_wr_time >=
+                                    ((pick_group == BANK_BITS'(bank_group(last_wr_bank))) ? T_CCD_L : T_CCD_S)))) begin
+                                enq_wr_valid = 1'b1;
+                                enq_wr_idx = pick_idx;
                             end
                         end else begin
-                            if (act_valid[pick_bank] && (cyc - act_time[pick_bank] >= T_RAS)
-                                && (!rd_bank_valid[pick_bank] || (cyc - rd_bank_time[pick_bank] >= T_RTP))
-                                && (!wr_bank_valid[pick_bank] || (cyc - wr_bank_time[pick_bank] >= T_WR))) begin
+                            if (!req_blocks_pick && rd_free_found && (rdf_count < 4'd8)
+                                && act_valid[pick_bank]
+                                && (cyc - act_time[pick_bank] >= T_RCD)
+                                && (!last_wr_valid || (cyc - last_wr_time >=
+                                    ((pick_group == BANK_BITS'(bank_group(last_wr_bank))) ? T_WTR_L : T_WTR_S)))
+                                && (!last_rd_valid || (cyc - last_rd_time >=
+                                    ((pick_group == BANK_BITS'(bank_group(last_rd_bank))) ? T_CCD_L : T_CCD_S)))) begin
                                 sched_valid = 1'b1;
-                                sched_type = CMD_PRE;
+                                sched_type = CMD_RD;
                                 sched_bank = pick_bank;
+                                sched_row = pick_row;
+                                sched_col = pick_col;
+                                sched_req_idx = pick_idx;
+                                sched_ctx = rd_free_idx;
+                                sched_aux = AK_QUEUE;
                             end
                         end
                     end else begin
-                        if ((!pre_valid[pick_bank] || (cyc - pre_time[pick_bank] >= T_RP))
-                            && (!act_valid[pick_bank] || (cyc - act_time[pick_bank] >= T_RC))
-                            && (!last_ref_valid || (cyc - last_ref_time >= T_RFC))
-                            && (!last_act_valid || (cyc - last_act_time >=
-                                ((pick_group == BANK_BITS'(bank_group(last_act_bank))) ? T_RRD_L : T_RRD_S)))
-                            && (!act_hist_valid[3] || (cyc - act_hist_time[3] >= T_FAW))) begin
+                        if (!bank_ctx_busy
+                            && act_valid[pick_bank] && (cyc - act_time[pick_bank] >= T_RAS)
+                            && (!rd_bank_valid[pick_bank] || (cyc - rd_bank_time[pick_bank] >= T_RTP))
+                            && (!wr_bank_valid[pick_bank] || (cyc - wr_bank_time[pick_bank] >= T_WR))) begin
                             sched_valid = 1'b1;
-                            sched_type = CMD_ACT;
+                            sched_type = CMD_PRE;
                             sched_bank = pick_bank;
-                            sched_row = pick_row;
                         end
+                    end
+                end else begin
+                    if ((!pre_valid[pick_bank] || (cyc - pre_time[pick_bank] >= T_RP))
+                        && (!act_valid[pick_bank] || (cyc - act_time[pick_bank] >= T_RC))
+                        && (!last_ref_valid || (cyc - last_ref_time >= T_RFC))
+                        && (!last_act_valid || (cyc - last_act_time >=
+                            ((pick_group == BANK_BITS'(bank_group(last_act_bank))) ? T_RRD_L : T_RRD_S)))
+                        && (!act_hist_valid[3] || (cyc - act_hist_time[3] >= T_FAW))) begin
+                        sched_valid = 1'b1;
+                        sched_type = CMD_ACT;
+                        sched_bank = pick_bank;
+                        sched_row = pick_row;
                     end
                 end
             end
         end
     end
 
-    // Check bytes are selected from the reserved check-block entry for the
-    // active data column.
+    // Decode one ready read context per cycle. Its check bytes come from the
+    // reserved check-block entry for its data column.
+    wire [COL_BITS-1:0] dec_col_w = rc_col[dec_sel_ctx];
     wire [ECC_WIDTH-1:0] rd_check_entry =
-        rd_check_block_r[rd_col_r * WORD_WIDTH +: ECC_WIDTH];
+        rc_check[dec_sel_ctx][dec_col_w * WORD_WIDTH +: ECC_WIDTH];
+    wire [DATA_WIDTH-1:0] dec_block_mux = rc_data[dec_sel_ctx];
     wire [DATA_WIDTH-1:0] dec_cor_data;
-    wire [DATA_WIDTH-1:0] rd_base_data = (ECC_ENABLE != 0) ? dec_cor_data : rd_block_r;
+    wire [DATA_WIDTH-1:0] rd_base_data =
+        (ECC_ENABLE != 0) ? dec_cor_data : dec_block_mux;
 
     reg [DATA_WIDTH-1:0] merged_data;
     always_comb begin : g_merge
         integer bi;
         for (bi = 0; bi < BLOCK_BYTES; bi = bi + 1) begin
-            if (rd_byteen_r[bi]) begin
-                merged_data[bi*8 +: 8] = rd_wdata_r[bi*8 +: 8];
+            if (rc_byteen[dec_sel_ctx][bi]) begin
+                merged_data[bi*8 +: 8] = rc_wdata[dec_sel_ctx][bi*8 +: 8];
             end else begin
                 merged_data[bi*8 +: 8] = rd_base_data[bi*8 +: 8];
             end
         end
     end
 
-    wire [DATA_WIDTH-1:0] enc_data = ((rd_stage == 3'd4) && rd_is_rmw_r)
-                                     ? merged_data : sched_wdata;
+    wire [DATA_WIDTH-1:0] enc_data = dec_rmw_fire
+                                     ? merged_data : q_wdata[enq_wr_idx];
     wire [ECC_WIDTH-1:0]  enc_check;
     wire [ECC_WIDTH-1:0]  dec_syndrome;
     wire [NUM_WORDS-1:0]  dec_corr_vec;
@@ -622,7 +777,7 @@ module VX_dram_ctrl #(
             ) ecc_secded (
                 .data_in       (enc_data[gw*WORD_WIDTH +: WORD_WIDTH]),
                 .check_out     (enc_check[gw*WORD_ECC +: WORD_ECC]),
-                .dec_data      (rd_block_r[gw*WORD_WIDTH +: WORD_WIDTH]),
+                .dec_data      (dec_block_mux[gw*WORD_WIDTH +: WORD_WIDTH]),
                 .dec_check     (rd_check_entry[gw*WORD_ECC +: WORD_ECC]),
                 .cor_data      (dec_cor_data[gw*WORD_WIDTH +: WORD_WIDTH]),
                 .syndrome      (dec_syndrome[gw*WORD_ECC +: WORD_ECC]),
@@ -659,8 +814,8 @@ module VX_dram_ctrl #(
     assign train_req = (state == ST_TRAIN);
     assign enabled = (state == ST_RUN);
 
-    wire req_col_ok = (req_addr[COL_BITS-1:0] < COL_BITS'(DATA_COLS));
-    assign req_ready = (state == ST_RUN) && free_found && req_col_ok && !refresh_pending_r;
+    assign req_ready = (state == ST_RUN) && (free_found || req_merge_valid)
+        && req_col_ok && !refresh_pending_r;
     assign rsp_valid = rsp_valid_r;
     assign rsp_rdata = rsp_data_r;
     assign rsp_tag = rsp_tag_r;
@@ -677,10 +832,10 @@ module VX_dram_ctrl #(
     assign wr_data = wr_data_r;
     assign wr_be = wr_be_r;
 
-    assign rd_ready = (rd_stage == 3'd1) || (rd_stage == 3'd2);
+    assign rd_ready = (rdf_count != 4'd0);
 
     assign refresh_pending = refresh_pending_r;
-    assign refresh_active = refresh_pending_r && (rd_stage == 3'd0) && (wr_stage == 2'd0);
+    assign refresh_active = refresh_pending_r && !access_busy;
     assign ecc_corrected_count = corr_count_r;
     assign ecc_uncorrected_count = uncorr_count_r;
     assign ecc_fault_sticky = ecc_fault_sticky_r;
@@ -689,6 +844,24 @@ module VX_dram_ctrl #(
 
     wire cmd_fire = cmd_valid_r && cmd_ready
         && ((cmd_type_r != CMD_WR) || (wr_valid_r && wr_ready));
+    wire rdf_pop = rd_valid && rd_ready;
+    wire rdf_push = cmd_fire && (cmd_type_r == CMD_RD);
+    wire wr_pop_event = cmd_fire && (cmd_type_r == CMD_WR)
+        && ((cmd_aux_r == AK_WR_CHECK)
+            || ((cmd_aux_r == AK_WR_DATA) && (ECC_ENABLE == 0)));
+    wire dec_rmw_push = dec_rmw_fire && !resolved_uncorr;
+    wire enq_wr_fire = !cmd_valid_r && enq_wr_valid;
+    wire wr_push = dec_rmw_push || enq_wr_fire;
+    wire [BANK_BITS-1:0] wr_push_bank = dec_rmw_push ? rc_bank[dec_sel_ctx]
+                                                     : q_bank[enq_wr_idx];
+    wire [ROW_BITS-1:0] wr_push_row = dec_rmw_push ? rc_row[dec_sel_ctx]
+                                                   : q_row[enq_wr_idx];
+    wire [COL_BITS-1:0] wr_push_col = dec_rmw_push ? rc_col[dec_sel_ctx]
+                                                   : q_col[enq_wr_idx];
+    wire [31:0] wr_push_seq = dec_rmw_push ? rc_seq[dec_sel_ctx]
+                                           : q_seq[enq_wr_idx];
+    wire [DATA_WIDTH-1:0] wr_push_data = dec_rmw_push ? merged_data
+                                                     : q_wdata[enq_wr_idx];
 
     always_ff @(posedge clk) begin : g_seq
         if (reset) begin
@@ -720,28 +893,17 @@ module VX_dram_ctrl #(
             cmd_bank_r <= '0;
             cmd_row_r <= '0;
             cmd_col_r <= '0;
-            cmd_req_idx <= '0;
+            cmd_ctx_r <= '0;
             cmd_aux_r <= AK_QUEUE;
             wr_valid_r <= 1'b0;
             wr_data_r <= '0;
             wr_be_r <= '0;
-            wr_check_r <= '0;
-            rd_stage <= 3'd0;
-            rd_bank_r <= '0;
-            rd_row_r <= '0;
-            rd_col_r <= '0;
-            rd_tag_r <= '0;
-            rd_is_rmw_r <= 1'b0;
-            rd_wdata_r <= '0;
-            rd_byteen_r <= '0;
-            rd_block_r <= '0;
-            rd_check_block_r <= '0;
-            wr_stage <= 2'd0;
-            txn_bank_r <= '0;
-            txn_row_r <= '0;
-            txn_col_r <= '0;
-            txn_data_r <= '0;
-            txn_check_r <= '0;
+            rc_valid <= '0;
+            rc_need_check <= '0;
+            rc_got_data <= '0;
+            rc_got_check <= '0;
+            wr_count <= 3'd0;
+            rdf_count <= 4'd0;
             rsp_valid_r <= 1'b0;
             rsp_data_r <= '0;
             rsp_tag_r <= '0;
@@ -752,10 +914,35 @@ module VX_dram_ctrl #(
             ecc_fault_sticky_r <= 1'b0;
             ecc_fault_uncorr_r <= 1'b0;
             ecc_last_syndrome_r <= 8'd0;
-            inj_valid_r <= 1'b0;
-            inj_word_r <= 3'd0;
-            inj_lane_r <= 7'd0;
-            inj_double_r <= 1'b0;
+            for (integer i = 0; i < RD_CTX_DEPTH; i = i + 1) begin
+                rc_bank[i] <= '0;
+                rc_row[i] <= '0;
+                rc_col[i] <= '0;
+                rc_seq[i] <= 32'd0;
+                rc_tag[i] <= '0;
+                rc_is_rmw[i] <= 1'b0;
+                rc_wdata[i] <= '0;
+                rc_byteen[i] <= '0;
+                rc_inj_valid[i] <= 1'b0;
+                rc_inj_word[i] <= 3'd0;
+                rc_inj_lane[i] <= 7'd0;
+                rc_inj_double[i] <= 1'b0;
+                rc_data[i] <= '0;
+                rc_check[i] <= '0;
+            end
+            for (integer w = 0; w < WR_CTX_DEPTH; w = w + 1) begin
+                wr_bank[w] <= '0;
+                wr_row[w] <= '0;
+                wr_col[w] <= '0;
+                wr_seq[w] <= 32'd0;
+                wr_phase[w] <= 1'b0;
+                wr_data_ctx[w] <= '0;
+                wr_check_ctx[w] <= '0;
+            end
+            for (integer r = 0; r < RDF_DEPTH; r = r + 1) begin
+                rdf_ctx[r] <= '0;
+                rdf_check[r] <= 1'b0;
+            end
             for (integer i = 0; i < REQ_DEPTH; i = i + 1) begin
                 q_bank[i] <= '0;
                 q_row[i] <= '0;
@@ -792,9 +979,38 @@ module VX_dram_ctrl #(
                 rsp_valid_r <= 1'b0;
             end
 
-            // Read response pipeline: first data block, then check block,
-            // then decode/merge.
-            if (rd_stage == 3'd4) begin
+            // PHY read returns are ordered by the read-return FIFO.
+            if (rdf_pop) begin
+                if (!rdf_check[0]) begin
+                    if (rc_inj_valid[rdf_ctx[0]]) begin
+                        rc_data[rdf_ctx[0]] <= inject_data_lane(
+                            inject_data_lane(rd_data, rc_inj_word[rdf_ctx[0]],
+                                             rc_inj_lane[rdf_ctx[0]]),
+                            rc_inj_word[rdf_ctx[0]],
+                            rc_inj_double[rdf_ctx[0]]
+                                ? inject_second_lane(rc_inj_lane[rdf_ctx[0]]) : 7'd127);
+                    end else begin
+                        rc_data[rdf_ctx[0]] <= rd_data;
+                    end
+                    rc_got_data[rdf_ctx[0]] <= 1'b1;
+                end else begin
+                    if (rc_inj_valid[rdf_ctx[0]]) begin
+                        rc_check[rdf_ctx[0]] <= inject_check_lane(
+                            inject_check_lane(rd_data, rc_col[rdf_ctx[0]],
+                                              rc_inj_word[rdf_ctx[0]],
+                                              rc_inj_lane[rdf_ctx[0]]),
+                            rc_col[rdf_ctx[0]],
+                            rc_inj_word[rdf_ctx[0]],
+                            rc_inj_double[rdf_ctx[0]]
+                                ? inject_second_lane(rc_inj_lane[rdf_ctx[0]]) : 7'd127);
+                    end else begin
+                        rc_check[rdf_ctx[0]] <= rd_data;
+                    end
+                    rc_got_check[rdf_ctx[0]] <= 1'b1;
+                end
+            end
+
+            if (dec_fire) begin
                 if (resolved_corr) begin
                     corr_count_r <= corr_count_r + 32'd1;
                     ecc_fault_sticky_r <= 1'b1;
@@ -806,46 +1022,17 @@ module VX_dram_ctrl #(
                     ecc_fault_uncorr_r <= 1'b1;
                     ecc_last_syndrome_r <= error_syndrome;
                 end
-                if (rd_is_rmw_r) begin
-                    if (!resolved_uncorr) begin
-                        txn_bank_r <= rd_bank_r;
-                        txn_row_r <= rd_row_r;
-                        txn_col_r <= rd_col_r;
-                        txn_data_r <= merged_data;
-                        txn_check_r <= enc_check;
-                        wr_stage <= 2'd1;
-                    end
-                end else begin
+                if (!dec_ctx_is_rmw) begin
                     rsp_valid_r <= 1'b1;
                     rsp_data_r <= rd_base_data;
-                    rsp_tag_r <= rd_tag_r;
+                    rsp_tag_r <= rc_tag[dec_sel_ctx];
                     rsp_corr_r <= resolved_corr;
                     rsp_uncorr_r <= resolved_uncorr;
                 end
-                rd_stage <= 3'd0;
-            end else if (rd_ready && rd_valid) begin
-                if (rd_stage == 3'd1) begin
-                    if (inj_valid_r) begin
-                        rd_block_r <= inject_data_lane(
-                            inject_data_lane(rd_data, inj_word_r, inj_lane_r),
-                            inj_word_r,
-                            inj_double_r ? inject_second_lane(inj_lane_r) : 7'd127);
-                    end else begin
-                        rd_block_r <= rd_data;
-                    end
-                    rd_stage <= (ECC_ENABLE != 0) ? 3'd3 : 3'd4;
-                end else if (rd_stage == 3'd2) begin
-                    if (inj_valid_r) begin
-                        rd_check_block_r <= inject_check_lane(
-                            inject_check_lane(rd_data, rd_col_r, inj_word_r, inj_lane_r),
-                            rd_col_r,
-                            inj_word_r,
-                            inj_double_r ? inject_second_lane(inj_lane_r) : 7'd127);
-                    end else begin
-                        rd_check_block_r <= rd_data;
-                    end
-                    rd_stage <= 3'd4;
-                end
+                rc_valid[dec_sel_ctx] <= 1'b0;
+                rc_need_check[dec_sel_ctx] <= 1'b0;
+                rc_got_data[dec_sel_ctx] <= 1'b0;
+                rc_got_check[dec_sel_ctx] <= 1'b0;
             end
 
             if (cmd_fire) begin
@@ -878,21 +1065,13 @@ module VX_dram_ctrl #(
                         rd_bank_valid[cmd_bank_r] <= 1'b1;
                         rd_bank_time[cmd_bank_r] <= cyc;
                         if (cmd_aux_r == AK_RD_CHECK) begin
-                            rd_stage <= 3'd2;
+                            rc_need_check[cmd_ctx_r] <= 1'b0;
                         end else begin
-                            q_valid[cmd_req_idx] <= 1'b0;
-                            rd_is_rmw_r <= q_write[cmd_req_idx];
-                            rd_bank_r <= cmd_bank_r;
-                            rd_row_r <= cmd_row_r;
-                            rd_col_r <= cmd_col_r;
-                            rd_tag_r <= q_tag[cmd_req_idx];
-                            rd_wdata_r <= q_wdata[cmd_req_idx];
-                            rd_byteen_r <= q_byteen[cmd_req_idx];
-                            rd_stage <= 3'd1;
-                            inj_valid_r <= inject_active;
-                            inj_word_r <= ecc_inject_word;
-                            inj_lane_r <= ecc_inject_lane;
-                            inj_double_r <= ecc_inject_double;
+                            rc_need_check[cmd_ctx_r] <= (ECC_ENABLE != 0);
+                            rc_inj_valid[cmd_ctx_r] <= inject_active;
+                            rc_inj_word[cmd_ctx_r] <= ecc_inject_word;
+                            rc_inj_lane[cmd_ctx_r] <= ecc_inject_lane;
+                            rc_inj_double[cmd_ctx_r] <= ecc_inject_double;
                         end
                     end
                     CMD_WR: begin
@@ -901,17 +1080,8 @@ module VX_dram_ctrl #(
                         last_wr_bank <= cmd_bank_r;
                         wr_bank_valid[cmd_bank_r] <= 1'b1;
                         wr_bank_time[cmd_bank_r] <= cyc;
-                        if (cmd_aux_r == AK_WR_CHECK) begin
-                            wr_stage <= 2'd0;
-                        end else if (cmd_aux_r == AK_TXN_DATA_WR) begin
-                            wr_stage <= (ECC_ENABLE != 0) ? 2'd2 : 2'd0;
-                        end else begin
-                            q_valid[cmd_req_idx] <= 1'b0;
-                            txn_bank_r <= cmd_bank_r;
-                            txn_row_r <= cmd_row_r;
-                            txn_col_r <= cmd_col_r;
-                            txn_check_r <= wr_check_r;
-                            wr_stage <= (ECC_ENABLE != 0) ? 2'd2 : 2'd0;
+                        if ((cmd_aux_r == AK_WR_DATA) && (ECC_ENABLE != 0)) begin
+                            wr_phase[0] <= 1'b1;
                         end
                     end
                     CMD_REF: begin
@@ -928,21 +1098,94 @@ module VX_dram_ctrl #(
                 endcase
             end
 
+            if (rdf_pop && rdf_push) begin
+                for (integer r = 0; r < RDF_DEPTH - 1; r = r + 1) begin
+                    rdf_ctx[r] <= rdf_ctx[r + 1];
+                    rdf_check[r] <= rdf_check[r + 1];
+                end
+                rdf_ctx[RDF_IDX_W'(rdf_count - 4'd1)] <= cmd_ctx_r;
+                rdf_check[RDF_IDX_W'(rdf_count - 4'd1)] <= (cmd_aux_r == AK_RD_CHECK);
+                rdf_count <= rdf_count;
+            end else if (rdf_pop) begin
+                for (integer r = 0; r < RDF_DEPTH - 1; r = r + 1) begin
+                    rdf_ctx[r] <= rdf_ctx[r + 1];
+                    rdf_check[r] <= rdf_check[r + 1];
+                end
+                rdf_count <= rdf_count - 4'd1;
+            end else if (rdf_push) begin
+                rdf_ctx[RDF_IDX_W'(rdf_count)] <= cmd_ctx_r;
+                rdf_check[RDF_IDX_W'(rdf_count)] <= (cmd_aux_r == AK_RD_CHECK);
+                rdf_count <= rdf_count + 4'd1;
+            end
+
+            if (wr_pop_event && wr_push) begin
+                for (integer w = 0; w < WR_CTX_DEPTH - 1; w = w + 1) begin
+                    wr_bank[w] <= wr_bank[w + 1];
+                    wr_row[w] <= wr_row[w + 1];
+                    wr_col[w] <= wr_col[w + 1];
+                    wr_seq[w] <= wr_seq[w + 1];
+                    wr_phase[w] <= wr_phase[w + 1];
+                    wr_data_ctx[w] <= wr_data_ctx[w + 1];
+                    wr_check_ctx[w] <= wr_check_ctx[w + 1];
+                end
+                wr_bank[WR_IDX_W'(wr_count - 3'd1)] <= wr_push_bank;
+                wr_row[WR_IDX_W'(wr_count - 3'd1)] <= wr_push_row;
+                wr_col[WR_IDX_W'(wr_count - 3'd1)] <= wr_push_col;
+                wr_seq[WR_IDX_W'(wr_count - 3'd1)] <= wr_push_seq;
+                wr_phase[WR_IDX_W'(wr_count - 3'd1)] <= 1'b0;
+                wr_data_ctx[WR_IDX_W'(wr_count - 3'd1)] <= wr_push_data;
+                wr_check_ctx[WR_IDX_W'(wr_count - 3'd1)] <= enc_check;
+                wr_count <= wr_count;
+            end else if (wr_pop_event) begin
+                for (integer w = 0; w < WR_CTX_DEPTH - 1; w = w + 1) begin
+                    wr_bank[w] <= wr_bank[w + 1];
+                    wr_row[w] <= wr_row[w + 1];
+                    wr_col[w] <= wr_col[w + 1];
+                    wr_seq[w] <= wr_seq[w + 1];
+                    wr_phase[w] <= wr_phase[w + 1];
+                    wr_data_ctx[w] <= wr_data_ctx[w + 1];
+                    wr_check_ctx[w] <= wr_check_ctx[w + 1];
+                end
+                wr_count <= wr_count - 3'd1;
+            end else if (wr_push) begin
+                wr_bank[WR_IDX_W'(wr_count)] <= wr_push_bank;
+                wr_row[WR_IDX_W'(wr_count)] <= wr_push_row;
+                wr_col[WR_IDX_W'(wr_count)] <= wr_push_col;
+                wr_seq[WR_IDX_W'(wr_count)] <= wr_push_seq;
+                wr_phase[WR_IDX_W'(wr_count)] <= 1'b0;
+                wr_data_ctx[WR_IDX_W'(wr_count)] <= wr_push_data;
+                wr_check_ctx[WR_IDX_W'(wr_count)] <= enc_check;
+                wr_count <= wr_count + 3'd1;
+            end
+
             if (state == ST_TRAIN && train_done) begin
                 state <= ST_INIT;
             end
 
             if (req_valid && req_ready) begin
-                q_valid[free_idx] <= 1'b1;
-                q_write[free_idx] <= req_write;
-                q_bank[free_idx] <= req_addr[COL_BITS +: BANK_BITS];
-                q_col[free_idx] <= req_addr[COL_BITS-1:0];
-                q_row[free_idx] <= req_addr[COL_BITS+BANK_BITS +: ROW_BITS];
-                q_wdata[free_idx] <= req_wdata;
-                q_byteen[free_idx] <= req_byteen;
-                q_tag[free_idx] <= req_tag;
-                q_seq[free_idx] <= seq_next;
+                if (req_merge_valid) begin
+                    for (integer bi = 0; bi < BLOCK_BYTES; bi = bi + 1) begin
+                        if (req_byteen[bi]) begin
+                            q_wdata[req_merge_idx][bi*8 +: 8] <= req_wdata[bi*8 +: 8];
+                            q_byteen[req_merge_idx][bi] <= 1'b1;
+                        end
+                    end
+                end else begin
+                    q_valid[free_idx] <= 1'b1;
+                    q_write[free_idx] <= req_write;
+                    q_bank[free_idx] <= req_bank_w;
+                    q_col[free_idx] <= req_col_w;
+                    q_row[free_idx] <= req_row_w;
+                    q_wdata[free_idx] <= req_wdata;
+                    q_byteen[free_idx] <= req_byteen;
+                    q_tag[free_idx] <= req_tag;
+                    q_seq[free_idx] <= seq_next;
+                end
                 seq_next <= seq_next + 32'd1;
+            end
+
+            if (enq_wr_fire) begin
+                q_valid[enq_wr_idx] <= 1'b0;
             end
 
             if (!cmd_valid_r && sched_valid) begin
@@ -951,7 +1194,7 @@ module VX_dram_ctrl #(
                 cmd_bank_r <= sched_bank;
                 cmd_row_r <= sched_row;
                 cmd_col_r <= sched_col;
-                cmd_req_idx <= sched_req_idx;
+                cmd_ctx_r <= sched_ctx;
                 cmd_aux_r <= sched_aux;
                 wr_valid_r <= (sched_type == CMD_WR);
                 wr_data_r <= sched_wdata;
@@ -964,7 +1207,21 @@ module VX_dram_ctrl #(
                 end else begin
                     wr_be_r <= '0;
                 end
-                wr_check_r <= enc_check;
+                if ((sched_type == CMD_RD) && (sched_aux == AK_QUEUE)) begin
+                    rc_valid[sched_ctx] <= 1'b1;
+                    rc_need_check[sched_ctx] <= 1'b0;
+                    rc_got_data[sched_ctx] <= 1'b0;
+                    rc_got_check[sched_ctx] <= 1'b0;
+                    rc_bank[sched_ctx] <= q_bank[sched_req_idx];
+                    rc_row[sched_ctx] <= q_row[sched_req_idx];
+                    rc_col[sched_ctx] <= q_col[sched_req_idx];
+                    rc_seq[sched_ctx] <= q_seq[sched_req_idx];
+                    rc_tag[sched_ctx] <= q_tag[sched_req_idx];
+                    rc_is_rmw[sched_ctx] <= q_write[sched_req_idx];
+                    rc_wdata[sched_ctx] <= q_wdata[sched_req_idx];
+                    rc_byteen[sched_ctx] <= q_byteen[sched_req_idx];
+                    q_valid[sched_req_idx] <= 1'b0;
+                end
             end
         end
     end

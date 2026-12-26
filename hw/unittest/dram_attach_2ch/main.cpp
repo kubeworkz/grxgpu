@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <type_traits>
+#include <deque>
 #include <unordered_map>
 #include <vector>
 
@@ -212,15 +213,16 @@ public:
     if (rd_valid_ && s.rd_ready) {
       rd_valid_ = false;
     }
-    if (read_pending_) {
-      if (read_delay_ > 0) {
-        --read_delay_;
+    for (auto& pending : pending_reads_) {
+      if (pending.delay > 0) {
+        --pending.delay;
       }
-      if (read_delay_ == 0) {
-        rd_valid_ = true;
-        rd_data_ = read_block_;
-        read_pending_ = false;
-      }
+    }
+    if (!rd_valid_ && !pending_reads_.empty()
+        && pending_reads_.front().delay == 0) {
+      rd_valid_ = true;
+      rd_data_ = pending_reads_.front().block;
+      pending_reads_.pop_front();
     }
 
     if (!(s.cmd_valid && s.cmd_ready)) {
@@ -244,12 +246,8 @@ public:
       break;
     }
     case CMD_RD:
-      if (read_pending_ || rd_valid_) {
-        fail("read accepted while a read response was pending");
-      }
-      read_block_ = block_at(s.cmd_bank, s.cmd_row, s.cmd_col);
-      read_pending_ = true;
-      read_delay_ = READ_LATENCY;
+      pending_reads_.push_back(PendingRead{
+          block_at(s.cmd_bank, s.cmd_row, s.cmd_col), READ_LATENCY});
       break;
     case CMD_ACT:
     case CMD_PRE:
@@ -280,9 +278,11 @@ private:
   std::unordered_map<uint32_t, Block> mem_;
   int train_count_ = 0;
   bool phy_train_done_ = false;
-  bool read_pending_ = false;
-  int read_delay_ = 0;
-  Block read_block_ = {};
+  struct PendingRead {
+    Block block = {};
+    int delay = 0;
+  };
+  std::deque<PendingRead> pending_reads_;
   bool rd_valid_ = false;
   Block rd_data_ = {};
 };

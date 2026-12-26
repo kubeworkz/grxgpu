@@ -17,7 +17,9 @@
 #include "types.h"
 #include <VX_types.h>
 
+#include <algorithm>
 #include <cstdlib>
+#include <cstdio>
 #include <execinfo.h>
 
 using namespace vortex;
@@ -64,6 +66,9 @@ ProcessorImpl::ProcessorImpl()
 
   // Route KMU CTAs after the cores tick, matching the RTL arbiter output buffer.
   kmu_router_ = KmuRouter::Create("kmu_router", kmu_.get());
+
+  this->init_tick_prefixes_();
+  kmu_->set_cta_ready_hook([this](uint32_t core_id) { this->wake_core_socket_(core_id); });
 
   // create L3 cache; when L3 is enabled it is the LLC, otherwise it is a
   // transparent bypass arbiter and the L2 (or L1) is the LLC.
@@ -146,6 +151,9 @@ ProcessorImpl::ProcessorImpl()
             << ", num_barriers=" << VX_CFG_NUM_BARRIERS
             << std::endl;
 #endif
+  // Park all clusters and sockets until a launch arms the ones it needs.
+  this->set_all_disabled_();
+
   // reset the device
   this->reset();
 }
@@ -163,10 +171,24 @@ void ProcessorImpl::flush_caches() {
   // Cache hierarchy is drained inside-out: issue all L1 flush_begin() calls
   // up-front so icache, dcache, and graphics caches flush in parallel, then
   // tick until all surfaces report flush_done().
+  //
+  // Only clusters that ran a CTA since the last reset can hold dirty lines;
+  // parked clusters were reset empty and are skipped. Enable every socket of
+  // an active cluster so its cluster-wide L1 flush walk can complete.
+  for (size_t c = 0; c < clusters_.size(); ++c) {
+    if (!active_clusters_.at(c)) continue;
+    const size_t sockets_per_cluster = active_sockets_.at(c).size();
+    for (size_t s = 0; s < sockets_per_cluster; ++s) {
+      SimPlatform::instance().set_tick_enabled_prefix(
+          socket_prefixes_.at(c * sockets_per_cluster + s), true);
+    }
+  }
 
   // L1 surfaces: dcache + icache + graphics caches.
   // Write-through surfaces early-exit in Cache::flush_begin().
-  for (auto& cluster : clusters_) {
+  for (size_t c = 0; c < clusters_.size(); ++c) {
+    if (!active_clusters_.at(c)) continue;
+    auto& cluster = clusters_.at(c);
     cluster->dcache_flush_begin();
     cluster->icache_flush_begin();
 #ifdef VX_CFG_EXT_TEX_ENABLE
@@ -184,7 +206,9 @@ void ProcessorImpl::flush_caches() {
   }
   while (true) {
     bool all_done = true;
-    for (auto& cluster : clusters_) {
+    for (size_t c = 0; c < clusters_.size(); ++c) {
+      if (!active_clusters_.at(c)) continue;
+      auto& cluster = clusters_.at(c);
       if (!cluster->dcache_flush_done()) { all_done = false; break; }
       if (!cluster->icache_flush_done()) { all_done = false; break; }
 #ifdef VX_CFG_EXT_TEX_ENABLE
@@ -206,13 +230,15 @@ void ProcessorImpl::flush_caches() {
   }
 
   // L2 caches.
-  for (auto& cluster : clusters_) {
-    cluster->l2_flush_begin();
+  for (size_t c = 0; c < clusters_.size(); ++c) {
+    if (!active_clusters_.at(c)) continue;
+    clusters_.at(c)->l2_flush_begin();
   }
   while (true) {
     bool all_done = true;
-    for (auto& cluster : clusters_) {
-      if (!cluster->l2_flush_done()) { all_done = false; break; }
+    for (size_t c = 0; c < clusters_.size(); ++c) {
+      if (!active_clusters_.at(c)) continue;
+      if (!clusters_.at(c)->l2_flush_done()) { all_done = false; break; }
     }
     if (all_done && SimChannelBase::inflight_count() == 0)
       break;
@@ -224,10 +250,18 @@ void ProcessorImpl::flush_caches() {
   while (!l3cache_->flush_done() || SimChannelBase::inflight_count() != 0) {
     SimPlatform::instance().tick();
   }
+
+  // Park the clusters again: host DCR programming ticks the platform two
+  // cycles per write and does not need any core or socket to tick.
+  this->set_all_disabled_();
 }
 
 int ProcessorImpl::run() {
   this->launch_reset();
+  // A KMU-walked grid only ticks the sockets and clusters that receive CTAs;
+  // a delegated (grid-less) launch uses the raster engines and their fragment
+  // dispatch, so keep every socket ticking there.
+  this->set_launch_tick_gating_(kmu_->launch_delegated());
   kmu_->start();
   this->forward_delegated_launch();
 
@@ -251,6 +285,8 @@ int ProcessorImpl::run() {
     perf_mem_latency_ += perf_mem_pending_reads_;
   } while (!done);
 
+  // Keep the launch's gating state: flush_caches() only flushes the surfaces
+  // this launch could have touched.
   return exitcode;
 }
 
@@ -311,6 +347,7 @@ bool ProcessorImpl::cycle() {
   // kernel launch re-dispatches.
   if (!is_cycle_initialized_) {
     this->launch_reset();
+    this->set_launch_tick_gating_(kmu_->launch_delegated());
     kmu_->start();
     this->forward_delegated_launch();
     is_cycle_initialized_ = true;
@@ -321,6 +358,11 @@ bool ProcessorImpl::cycle() {
 }
 
 int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {
+  if (addr >= VX_DCR_DRAM_STATE_BEGIN && addr < VX_DCR_DRAM_STATE_END) {
+    // SimX has no inline ECC fault source, so the DRAM status block is read as
+    // zero; accept fault-clear writes without changing modeled state.
+    return 0;
+  }
   // KMU DCRs route to the KMU and are not broadcast to cores.
   bool is_kmu_dcr = (addr >= VX_DCR_KMU_STATE_BEGIN && addr < VX_DCR_KMU_STATE_END);
   if (is_kmu_dcr) {
@@ -341,11 +383,19 @@ int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {
 }
 
 int ProcessorImpl::dcr_read(uint32_t addr, uint32_t tag, uint32_t* value) {
+  if (addr >= VX_DCR_DRAM_STATE_BEGIN && addr < VX_DCR_DRAM_STATE_END) {
+    *value = 0;
+    return 0;
+  }
   if (addr == VX_DCR_BASE_CACHE_FLUSH) {
     // Drain dirty cache lines to DRAM before the host reads back results.
     // After flush_caches() returns every dirty line has reached memsim_'s
-    // backing RAM.
-    this->flush_caches();
+    // backing RAM. flush_caches() sweeps the whole device, while the CP
+    // issues one DCR read per core id; flush once for the first core of the
+    // sweep instead of repeating the full walk for every core.
+    if (tag == 0) {
+      this->flush_caches();
+    }
     *value = 0;
     return 0;
   }
@@ -360,6 +410,85 @@ int ProcessorImpl::dcr_read(uint32_t addr, uint32_t tag, uint32_t* value) {
 Core* ProcessorImpl::get_first_core() const {
   if (clusters_.empty()) return nullptr;
   return clusters_.at(0)->get_core(0);
+}
+
+void ProcessorImpl::init_tick_prefixes_() {
+  const uint32_t cores_per_socket = VX_CFG_SOCKET_SIZE;
+  const uint32_t sockets_per_cluster = VX_CFG_NUM_CORES / cores_per_socket;
+  socket_prefixes_.clear();
+  cluster_prefixes_.clear();
+  cluster_socket_excl_prefixes_.clear();
+  active_clusters_.assign(VX_CFG_NUM_CLUSTERS, 0);
+  active_sockets_.assign(VX_CFG_NUM_CLUSTERS,
+                         std::vector<uint8_t>(sockets_per_cluster, 0));
+  char buf[64];
+  for (uint32_t c = 0; c < VX_CFG_NUM_CLUSTERS; ++c) {
+    snprintf(buf, sizeof(buf), "cluster%u", c);
+    cluster_prefixes_.emplace_back(buf);
+    snprintf(buf, sizeof(buf), "cluster%u-socket", c);
+    cluster_socket_excl_prefixes_.emplace_back(buf);
+    for (uint32_t s = 0; s < sockets_per_cluster; ++s) {
+      snprintf(buf, sizeof(buf), "cluster%u-socket%u", c, s);
+      socket_prefixes_.emplace_back(buf);
+    }
+  }
+}
+
+void ProcessorImpl::set_all_sockets_enabled_(bool enabled) {
+  for (const auto& prefix : socket_prefixes_) {
+    SimPlatform::instance().set_tick_enabled_prefix(prefix, enabled);
+  }
+}
+
+void ProcessorImpl::set_all_clusters_enabled_(bool enabled) {
+  for (size_t c = 0; c < cluster_prefixes_.size(); ++c) {
+    SimPlatform::instance().set_tick_enabled_prefix(
+        cluster_prefixes_[c], enabled, cluster_socket_excl_prefixes_[c]);
+  }
+}
+
+void ProcessorImpl::set_all_disabled_() {
+  this->set_all_sockets_enabled_(false);
+  this->set_all_clusters_enabled_(false);
+  std::fill(active_clusters_.begin(), active_clusters_.end(), 0);
+  for (auto& sockets : active_sockets_) {
+    std::fill(sockets.begin(), sockets.end(), 0);
+  }
+}
+
+void ProcessorImpl::set_launch_tick_gating_(bool delegated) {
+  this->set_all_disabled_();
+  if (delegated) {
+    this->set_all_sockets_enabled_(true);
+    this->set_all_clusters_enabled_(true);
+    std::fill(active_clusters_.begin(), active_clusters_.end(), 1);
+    for (auto& sockets : active_sockets_) {
+      std::fill(sockets.begin(), sockets.end(), 1);
+    }
+  }
+}
+
+void ProcessorImpl::wake_core_socket_(uint32_t core_id) {
+  const uint32_t sockets_per_cluster = VX_CFG_NUM_CORES / VX_CFG_SOCKET_SIZE;
+  const uint32_t cluster_id = core_id / VX_CFG_NUM_CORES;
+  const uint32_t socket_in_cluster =
+      (core_id % VX_CFG_NUM_CORES) / VX_CFG_SOCKET_SIZE;
+  if (cluster_id >= cluster_prefixes_.size()) return;
+  if (socket_in_cluster < active_sockets_[cluster_id].size() &&
+      active_sockets_[cluster_id][socket_in_cluster]) {
+    return;  // this socket and its cluster are already awake
+  }
+  const size_t idx = size_t(cluster_id) * sockets_per_cluster + socket_in_cluster;
+  if (idx < socket_prefixes_.size()) {
+    SimPlatform::instance().set_tick_enabled_prefix(socket_prefixes_[idx], true);
+  }
+  SimPlatform::instance().set_tick_enabled_prefix(
+      cluster_prefixes_[cluster_id], true,
+      cluster_socket_excl_prefixes_[cluster_id]);
+  active_clusters_[cluster_id] = 1;
+  if (socket_in_cluster < active_sockets_[cluster_id].size()) {
+    active_sockets_[cluster_id][socket_in_cluster] = 1;
+  }
 }
 
 bool ProcessorImpl::any_running() const {
