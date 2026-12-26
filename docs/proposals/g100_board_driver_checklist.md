@@ -25,8 +25,10 @@ timing and D-16 check table in §18, the PHY/DRAM vendor confirmation request
 in §19, and the regulator and reset supervisor timing request in §20.
 **Update 2026-12-26 (D-38):** Added the draft rail current budget in §21 for
 core, 3.3 V, PHY control and LPDDR5 rails, the vendor/PDK power confirmation
-request in §22, and the draft board input power tree in §23. No rail voltage,
-input supply, regulator, supervisor, PHY or DRAM is selected.
+request in §22, and the draft board input power tree in §23.
+**Update 2026-12-26 (D-42):** Added draft regulator and supervisor selection
+criteria in §24 from §21 loads and §18/§20 timing. No rail voltage, input
+supply, regulator, supervisor, PHY or DRAM is selected.
 **Scope:** the IO-6 output of the
 [Electrical I/O and Memory Integration Plan](g100_memory_controller_and_io_driver_plan.md):
 a checklist for the board-level driver and support parts around the first
@@ -337,7 +339,8 @@ Mark each line **Pass**, **Fail** or **Open**.
 points from public vendor data. They are not selected, approved, ordered or
 committed. Verify the exact order code, latest datasheet, availability, second
 source, thermal rating and cost before any selection. This table does not
-close D-42 or any other decision-register row.
+close D-42 or any other decision-register row. The D-42 selection criteria are
+in §24; no part is selected there.
 
 | Ref | Block and requirement | Candidate examples (evaluate only) | Open dependencies | Sources (checked 2026-12-26) |
 |---|---|---|---|---|
@@ -846,7 +849,8 @@ is the sizing case for the common board power tree.
 
 - Use the **four-channel rail budget plus 25% current margin** as the default
   regulator load. Use the two-channel column only for a bring-up build that
-  cannot be populated for four channels.
+  cannot be populated for four channels. D-42 regulator selection criteria are
+  in §24.
 - The board input power must cover 12.42 W at the rail loads plus regulator
   losses, or 12.87 W with VDD2L. The draft input power tree, input power and
   input current examples are in §23. Input voltage, connector, protection and
@@ -1054,9 +1058,9 @@ D-42. Do not use the 12 V or 5 V rows as a voltage selection.
 2. Final rail voltages and loads from D-02, D-08, D-28, D-31 and §22 vendor
    answers.
 3. Regulator topology, efficiency, PMIC bias needs, thermal placement and
-   second sources under D-42.
+   second sources under D-42. Selection criteria are in §24.
 4. Whether core and PHY control share one regulator (D-08) and whether an
-   integrated PMIC supplies the LPDDR5 rails (D-42).
+   integrated PMIC supplies the LPDDR5 rails (D-42). Criteria are in §24.
 5. Input and branch capacitor selection, decoupling and IR-drop analysis under
    D-37 and D-42.
 6. First-board measurement of input current, branch current and efficiency to
@@ -1065,3 +1069,92 @@ D-42. Do not use the 12 V or 5 V rows as a voltage selection.
 D-38 closes only when the §22 load data and §23 input values are confirmed and
 the resulting tree fits the 10 W die envelope and board input limits. No part
 is selected by this tree.
+
+---
+
+## 24. D-42 draft regulator and supervisor selection criteria (2026-12-26)
+
+**Status:** Draft selection criteria for D-42 evaluation only. No regulator,
+PMIC or supervisor part is selected, approved, ordered or committed. These
+criteria use the §21 rail load budget, the §23 input power tree, the §18 rail
+sequence and the §16/§20 reset and timing requirements. Candidate families in
+§13 are reference examples only.
+
+### 24.1 Regulator rail targets
+
+Each regulator branch must meet its load and timing target in this table before
+it can be preferred for D-42.
+
+| Rail or branch | Rail budget (A / W) | 25% sizing current (A) | Voltage input | Required sequence and power-good target | Specific selection checks | Open input |
+|---|---:|---:|---|---|---|---|
+| 3.3 V board I/O | 0.30 A / 0.99 W | 0.38 A | 3.3 V | First rail up; PG_3V3 is `t0`; last rail down | Low-noise supply for clock, JTAG buffer, supervisor and pad ring; board share 0.18 A; supplies supervisor and control logic | D-41 input, D-42 parts |
+| Core | 5.50 A / 5.50 W | 6.88 A at 1.0 V; 8.59 A at 0.8 V | TBD (planning 1.0 V) | PG_CORE by `t0` + 20 ms | High-current load step and remote sense check; output current at final D-02 voltage; can share regulator with PHY control only if D-08 allows | D-02 core voltage, D-37 IR drop |
+| PHY control | 1.20 A / 1.20 W | 1.50 A | TBD (planning 1.0 V) | PG_PHY by `t0` + 35 ms | Low-noise PHY supply; confirm PHY power and control rail; two-channel budget 0.80 A | D-08, D-31 |
+| LPDDR5 VDD1 | 1.00 A / 1.80 W | 1.25 A | 1.8 V nominal | PG_VDD1 by `t0` + 50 ms | DRAM plus PHY load; tight voltage tolerance; transient check at 6400 MT/s | D-28, D-31 |
+| LPDDR5 VDD2H | 1.60 A / 1.68 W | 2.00 A | 1.05 V nominal | PG_VDD2H by `t0` + 65 ms | DRAM plus PHY load; if VDD2L is used, VDDQ waits for PG_VDD2L; tight tolerance | D-28, D-31 |
+| LPDDR5 VDD2L (optional) | 0.50 A / 0.45 W | 0.63 A | 0.9 V nominal | PG_VDD2L by `t0` + 80 ms when used | Only if D-28 selects dual-VDD2 DRAM; separate or combined PGOOD with VDD2H must still gate VDDQ release | D-28, D-34 |
+| LPDDR5 VDDQ | 2.50 A / 1.25 W | 3.13 A | 0.5 V nominal | PG_VDDQ by `t0` + 80 ms without VDD2L, or `t0` + 95 ms with VDD2L | DRAM and PHY I/O load; fast load step and tight tolerance; supports 6400 MT/s bursts | D-28, D-31, D-37 |
+
+All power-good signals and `CLK_OK` must be high by `t0` + 100 ms, then the
+200 ms timer starts only at `ALL_GOOD`. The 5 ms spacing is measured from the
+prior power-good rise to the next enable. These timing rules are in §18 and
+§20.
+
+### 24.2 Common regulator selection criteria
+
+| ID | Criterion | Pass condition | Evidence requested |
+|---|---|---|---|
+| REG-1 | Input voltage and bias | Rated input range covers the final D-41 `VIN` minimum, maximum, tolerance, ripple and transients. Input power planning is 18.26 W base and 18.93 W with VDD2L at 85% efficiency; input current examples are 1.52 A at 12 V or 3.65 A at 5 V base, and 1.58 A at 12 V or 3.79 A at 5 V with VDD2L. Check 1.69 A at 10.8 V and 3.85 A at 4.75 V for low-line current. Any PMIC bias or 5 V branch must be listed and included in the §23 tree. | Correct operation and thermal data at minimum and maximum input; inrush and UVLO data; bias current and recommended circuit. |
+| REG-2 | Output current and margin | Rated output current is at least the 25% sizing current for the rail in §21.1 at maximum temperature and worst input. For core, use the final D-02 voltage: 6.88 A at 1.0 V or 8.59 A at 0.8 V. If core and PHY control share a regulator, check the combined load (8.38 A at 1.0 V planning) and recheck at the final voltages. | Datasheet current rating, thermal derating curve, current limit and test conditions; calculation at the final rail voltage. |
+| REG-3 | Output voltage, tolerance and sense | Supports the final rail voltage and tolerance from D-02, D-08 and D-28. If fixed-output parts are considered, the exact option must match the final voltage. Check remote sense and IR-drop margin for core and DRAM rails under D-37. | Output voltage table, tolerance over temperature and load, line/load regulation, remote-sense guidance and layout requirement. |
+| REG-4 | Power-good threshold and behavior | Rising and falling thresholds, accuracy, hysteresis, deglitch delay and propagation meet §20 T3. PGOOD asserts only when the rail is in regulation. PG_VDDQ is covered, and PG_VDD2L is separate when VDD2L is used or combined only if the combined signal still causes reset on a VDD2L fault. State output type, pull-up rail and brownout/disable behavior. | PGOOD electrical table, threshold and hysteresis data, filter time, state at VDD = 0 V and during ramp, and behavior when disabled or overloaded. |
+| REG-5 | Enable, sequence and timing | Enable polarity and floating state are safe. Enables follow the §18 order and 5 ms spacing. PGOOD targets meet §18.2 and §24.1 over corners at the §21 load, all power-good and `CLK_OK` meet `t0` + 100 ms, and the supervisor can hold reset for 200 ms from `ALL_GOOD`. Power-down follows the §18.4 reverse order with discharge and 20 ms PGOOD-low timeout. | Enable/PGOOD timing table at full load, soft-start data, min/max over temperature and input, discharge timing, fault/retry behavior and reference sequence circuit. |
+| REG-6 | Soft-start, inrush and transient response | Soft-start is monotonic, limits inrush into the §23 input protection, and works with pre-bias. Load-step, ripple, overshoot and loop stability meet the D-37 target and §22 L9 data. The rail stays within the G100 or DRAM voltage limit during startup, load step and fault recovery. | Soft-start and inrush data, load-step and ripple graphs, loop stability over the recommended output capacitor range, and startup current profile. |
+| REG-7 | Thermal, fault and board fit | Thermal dissipation at full load and maximum ambient fits the board thermal budget. Check package, height, footprint, thermal pad, overcurrent, short-circuit, thermal shutdown, reverse-current protection and output discharge. Disabled or unpowered branches must not back-feed another rail or drive a G100 pin above its rail. | Thermal resistance and derating data, efficiency curve, protection table, pin leakage and back-feed data, package drawing and placement guidance. |
+| REG-8 | Rail grouping and PMIC options | A shared core/PHY regulator is allowed only if D-08 confirms it. An integrated PMIC is allowed only if each rail still has its own power-good or an equivalent fault path, optional VDD2L is handled, input bias is in §23, and the §18 order and 100 ms/200 ms timing still pass. | PMIC block diagram, rail/PGOOD table, enable sequence, fault latch/retry behavior, input bias current and vendor timing data. |
+| REG-9 | Evidence and vendor confirmation | Vendor answers §20 T1-T12 and §22 L1-L12. Timing, current rating and thresholds are guaranteed over voltage, load and temperature corners. Every critical criterion is Pass or has a named owner and closure plan. | Datasheet revision, corner tables, reference schematic, errata list and vendor response; no critical item left unowned. |
+| REG-10 | Lifecycle, second source and commercial | Part is active or has a documented lifecycle plan. Record second source or single-source risk, package availability, lead time and cost before selection. This criterion does not place an order. | Product lifecycle page, availability statement, second-source comparison and commercial record. |
+
+### 24.3 Supervisor selection criteria
+
+| ID | Criterion | Pass condition | Evidence requested |
+|---|---|---|---|
+| SUP-1 | Reset polarity and output | The G100 `reset` pin is active-high. The supervisor output or its polarity stage must drive high to assert and low to release. Active-low supervisor output is allowed only with a defined, fail-safe polarity stage. State output type, drive strength, high/low levels, leakage and pull-up rail. | Output table, external polarity stage schematic if needed, and probe plan at the G100 pin. |
+| SUP-2 | Supply, threshold and monitoring | Powered from the 3.3 V board rail over the D-41 tolerance. Confirm threshold accuracy, hysteresis and transient immunity. Must accept the §18 `RAILS_GOOD` condition: PG_CORE, PG_PHY, PG_VDD1, PG_VDD2H, optional PG_VDD2L, PG_VDDQ and CLK_OK, or provide inputs to gate them. | Threshold table, supply range, input thresholds, hysteresis, transient data and recommended gate circuit. |
+| SUP-3 | Release delay | Guaranteed minimum delay is **200 ms or more** from `ALL_GOOD` over supply, temperature and load corners. The 10 ms option is not acceptable. Delay starts only when `RAILS_GOOD`, `boot_en=1`, manual reset is released and no fault is latched. Any drop restarts the timer from zero. Reset must stay asserted indefinitely while the timer is held. | Delay min/typ/max table, tolerance, timer restart data, start condition truth table and test evidence. |
+| SUP-4 | Assertion and propagation | Once PG_3V3 is valid, reset asserts high within **1 ms** when any required PG is low, CLK_OK is low, `boot_en=0`, manual reset is active or a fault is latched. Any runtime PG or clock drop asserts reset within 1 ms at the die pin, including polarity-stage delay. State minimum pulse width and brownout/glitch behavior; no false release or chatter. | Propagation delay table at final load, output rise/fall, minimum pulse width, brownout response, glitch data and timing diagram. |
+| SUP-5 | Manual reset | Provides a debounced button or header input for bring-up. Press and hold asserts reset high within 1 ms after PG_3V3 is valid and holds it while pressed. Release starts the 200 ms timer. State input threshold, internal pull-up or pull-down, filter time, open-input behavior and ESD protection. | Manual-reset electrical table, timing diagram, recommended RC/switch/ESD circuit and pin behavior. |
+| SUP-6 | Power-off, ramp and back-drive | Before 3.3 V is valid, reset path is high-Z or low and must not back-drive G100. With supervisor VDD at 0 V, slow ramp, brownout or power-down, output leakage must not drive reset above the 3.3 V rail or back-power any rail. No false release pulse while rails ramp. The polarity stage must fail safe. | VDD = 0 V truth table, output leakage and maximum pin current, slow-ramp behavior, power-off timing diagram and polarity-stage schematic. |
+| SUP-7 | Timer gate and fault latch | Confirm how the timer starts only at `ALL_GOOD` using open-drain AND of power-good signals, CLK_OK, `boot_en=1`, manual reset release and fault state. Holding manual reset or `boot_en=0` must hold reset and must not latch a sequence fault. A real PG drop or clock loss must latch a fault and restart the timer. State how the fault is cleared. | Gate truth table, timer start/restart diagram, fault latch diagram, recommended external logic and open-input behavior. |
+| SUP-8 | Sequence and boot interaction | Supervisor is powered from the 3.3 V rail that comes first and stays up last. It holds reset high while other rails ramp, through optional VDD2L if used, and during the commanded power-down order. It must not release reset before `ALL_GOOD` has held for 200 ms. | Timing check against §18.2-§18.4 and §20 T8-T10, including optional VDD2L and commanded power-down. |
+| SUP-9 | Board load, I/O and test access | Supervisor plus polarity stage supply current must fit the §21 3.3 V board allowance (5 mA supervisor share). If it is higher, update the §21 board load and §23 input tree before selection. Output drive and input thresholds must match the G100 3.3 V CMOS reset input. Provide reset and manual-reset test points. Confirm temperature, package, ESD and latch-up ratings. | Supply current, output drive, input thresholds, package/thermal data, ESD/latch-up statement and test-point plan. |
+| SUP-10 | Timing evidence and vendor confirmation | Vendor answers §17 V1-V7 and §20 T7-T11. Delay, propagation, threshold and leakage limits are guaranteed over voltage, temperature and load corners. List exact order codes/options, reference circuits and errata. No critical criterion may be Fail or unowned Open. | Datasheet revision, corner timing tables, reference schematic, errata list and vendor response. |
+| SUP-11 | Lifecycle, second source and commercial | Part is active or has a documented lifecycle plan. Record second source or single-source risk, package availability, lead time and cost before selection. This criterion does not place an order. | Lifecycle page, availability statement, second-source comparison and commercial record. |
+
+### 24.4 Selection rule and D-42 evidence
+
+- **Pass/Fail/Open:** score each regulator rail and the supervisor against
+  REG-1 to REG-10 and SUP-1 to SUP-11. A **Fail** removes that candidate for that
+  role. An **Open** is allowed only with an owner, evidence plan and date. All
+  critical criteria must pass before a preferred candidate is proposed; no part
+  is selected by this section.
+- **Load and timing evidence:** use §21 four-channel budget plus 25% current
+  margin as the default load; confirm two-channel loads if the candidate is
+  only for bring-up. Use §18 timing and §20 timing answers as the pass target.
+  Use §22 answers for activity-based power and final rail currents.
+- **Input evidence:** use §23 input power and current examples and the final
+  D-41 input voltage. Apply 25% input sizing margin once. Confirm inrush,
+  connector/fuse and protection limits before selection.
+- **Conditional choices:** core/PHY shared regulator (D-08), integrated LPDDR5
+  PMIC (D-08/D-28), and optional VDD2L (D-28/D-34) are evaluation options only.
+  They must pass the same load, PGOOD, sequence and timing criteria.
+- **D-42 closure record:** the choice must include one criteria matrix per rail
+  and supervisor, vendor responses to §17, §19, §20 and §22, second-source and
+  lifecycle status, thermal placement, and updated §21/§23 values if the
+  evidence changes any load. No order is placed by D-42.
+
+**D-42 open inputs before selection:** final core voltage and power (D-02), PHY
+control rail and PHY loads (D-08, D-31), DRAM part and VDD2L need (D-28), input
+voltage and connector (D-41), ripple/IR-drop targets (D-37), supply current for
+the clock/JTAG/supervisor board load (D-44), and vendor answers in §17, §19,
+§20 and §22. No part is selected here.
