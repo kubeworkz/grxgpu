@@ -14,6 +14,24 @@ GRXGPU extends Vortex's RISC-V ISA with GPU-native instructions: WGMMA for dense
 - **Memory**: per-core LMEM, optional L1/L2/L3 caches, DSMEM for cross-core communication
 - **Command Processor**: hardware-accelerated kernel dispatch and management
 
+## Memory Controller and Board Electrical Path
+
+The G100 memory path is planned around LPDDR5 x16 at 6400 MT/s. The four-channel product target has a peak bandwidth of 51.2 GB/s. Two-channel bring-up has a peak of 25.6 GB/s. DDR4 x16 at 3200 MT/s is the fallback. The controller uses the 400 MHz core clock and a 4:1 gearbox to the 1600 MHz command clock (CK). The memory PHY is a supplier block, not part of this RTL. It handles the 3200 MHz write clock (WCK), pin drive, termination and training. See the [Path B memory controller proposal](docs/proposals/dram_path_b.md).
+
+The controller design includes:
+
+- Request queue, per-bank command queues, first-ready first-come-first-served (FR-FCFS) scheduling with open-row policy, read/write turnaround, and a write buffer with a drain threshold
+- All-bank refresh, an init and training sequence, and a standard command and data interface to the PHY
+- Inline single-error correction and double-error detection (SECDED) ECC on 64 B blocks. Each 64-bit word has 8 check bits. Partial writes first read the block, then write it back.
+- Per-channel corrected and uncorrected counters, sticky fault flags and error syndrome status. Software reads and clears this status through top-level control registers. See the [DRAM ECC reporting design](docs/designs/dram_ecc_reporting.md).
+- Channel decode with independent channel tags, responses, refresh and ECC state. Two-channel bring-up is the first step. See the [two-channel LPDDR5 plan](docs/proposals/memory_l1_two_channel_lpddr5_plan.md).
+
+The bonded-memory package is planned as a 19 x 19 mm, 0.8 mm pitch flip-chip ball grid array (BGA) with 364 active balls. The provisional budget is 151 signal balls and 213 power/ground balls. Two-channel bring-up leaves channels 2 and 3 unbonded. T0-A keeps its existing JTAG and test-SRAM package, with no memory pins bonded. See [Physical Memory Path Selection](docs/proposals/g100_physical_memory_path_selection.md).
+
+The board electrical path is still a draft for review. It uses a 3.3 V control group and a 400 MHz low-voltage differential signaling (LVDS) clock on `clk`/`clk_n`. The G100 reset pin is active-high. The reset supervisor must hold reset for at least 200 ms after all rails and the clock are valid. The board also needs a JTAG buffer or level shifter, voltage regulators for the core, 3.3 V I/O, PHY control and LPDDR5 rails, decoupling capacitors, and test points. The draft rail order is 3.3 V, core, PHY control, VDD1, VDD2H, optional VDD2L, then VDDQ. See the [Electrical I/O and driver plan](docs/proposals/g100_memory_controller_and_io_driver_plan.md), [electrical interface spec](docs/proposals/g100_electrical_interface_spec.md) and [board driver checklist](docs/proposals/g100_board_driver_checklist.md).
+
+The board driver checklist lists draft example parts and datasheet checks in §13. These parts are examples only. No board driver, regulator, clock source, supervisor or PHY part is selected, approved or ordered. Open board decisions are tracked in the [IO decision register](docs/proposals/g100_io_decision_register.md).
+
 ## Supported Formats
 
 | Format | Input | Accumulator | Status |
