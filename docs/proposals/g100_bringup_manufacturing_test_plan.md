@@ -7,6 +7,9 @@ test program or purchase is selected by this document.
 [G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md):
 150 signal balls and 214 power/ground balls on the common 364-active-ball
 flip-chip BGA, with two-channel bring-up and four-channel target population.
+**Update 2026-12-26:** D-11 selects the differential `clk`/`clk_n` clock path.
+The provisional budget is 151 signal / 213 power-ground balls on the same 364
+active balls; one ground ball is proposed for `clk_n`. D-34 and PI must confirm.
 **Scope:** the IO-7 output of the
 [Electrical I/O and Memory Integration Plan](g100_memory_controller_and_io_driver_plan.md):
 the die and package test access needed for bring-up, plus the first-article
@@ -53,9 +56,9 @@ board fixture or test review.
    criteria and access needs. It does not order fixtures, probes or test
    services.
 7. **Package and memory population.** The common package is a 19 x 19 mm,
-   0.8 mm pitch, 364-active-ball flip-chip BGA with 150 signal balls and 214
-   power/ground balls. Two-channel bring-up uses 82 signal balls and leaves
-   channels 2 and 3 unbonded; the four-channel target uses 150 signal balls.
+   0.8 mm pitch, 364-active-ball flip-chip BGA with 151 signal balls and 213
+   power/ground balls. Two-channel bring-up uses 83 signal balls and leaves
+   channels 2 and 3 unbonded; the four-channel target uses 151 signal balls.
 
 ---
 
@@ -64,18 +67,18 @@ board fixture or test review.
 | Pin group | Count | Test access | Main test | Limits or notes |
 |---|---:|---|---|---|
 | JTAG | 5 | JTAG header and boundary-scan TAP | IDCODE, chain integrity, boundary scan | TCK rate and header voltage **TBD** from probe and board |
-| Clock / reset | 2 | Test points near the die pins; boundary-scan cells | 400 MHz clock quality, reset release order | Clock measured with a short ground return and approved probe method |
+| Clock / reset | 3 | Test points near the die pins; boundary-scan cells | 400 MHz differential clock pair quality, reset release order | Clock measured with a short ground return and approved probe method; `clk` and `clk_n` form one pair |
 | Boot / test | 2 | Test point and strap/jumper | Boot strap default, test-mode isolation | Strap value and test-mode default **TBD** from IO-1 and IO-6 |
 | Status / debug | 5 | Test points and boundary-scan cells | State after reset, boot status, error flags | Expected values per boot stage |
 | Memory channels 0-1 (LPDDR5 x16) | 68 | PHY training, PHY BIST and status readout through JTAG | Init, training, calibration, BIST, copy, ECC injection | 34 pins per channel; present in both two-channel and four-channel builds; no long probe stubs on DQ, DQS, CK or WCK; PHY test modes **TBD** |
 | Memory channels 2-3 (LPDDR5 x16) | 68 | Same as channels 0-1 | Same test flow when populated | Four-channel target only; unbonded in two-channel bring-up |
-| Power / ground | 214 | Rail test points, current-measurement points | Rail voltage, sequence, current, ripple | 100 ground, 36 core, 8 board I/O, 16 PHY control, 12 VDD1, 16 VDD2, 26 VDDQ; limits **TBD** from IO-6 and board PI |
+| Power / ground | 213 | Rail test points, current-measurement points | Rail voltage, sequence, current, ripple | 99 ground, 36 core, 8 board I/O, 16 PHY control, 12 VDD1, 16 VDD2, 26 VDDQ; one ground ball reassigned to clk_n; limits **TBD** from IO-6 and board PI |
 | Test-mode pin | 1 (in boot/test) | Test point | Core isolation and safe defaults | Confirm DFT access is complete; extra test ports **TBD** |
 
-The two-channel bring-up uses 82 signal balls (14 board-control + 68 memory)
+The two-channel bring-up uses 83 signal balls (15 board-control + 68 memory)
 and leaves the 68 channel 2/3 memory balls unbonded. The four-channel target
-uses 150 signal balls (14 board-control + 136 memory). Both use the same
-364-active-ball package (150 signal + 214 power/ground).
+uses 151 signal balls (15 board-control + 136 memory). Both use the same
+364-active-ball package (151 signal + 213 power/ground).
 
 ---
 
@@ -120,8 +123,8 @@ stage passes or a recorded waiver exists.
       solder defects on the BGA and memory devices (two or four).
 - [ ] Check each rail to ground for a short before power is applied.
 - [ ] Confirm the board revision, ball map revision, channel population and
-      part list match the frozen IO-5 and IO-6 records (364 active balls: 150
-      signal and 214 power/ground).
+      part list match the frozen IO-5 and IO-6 records (364 active balls: 151
+      signal and 213 power/ground).
 
 ### Stage 1 - Power-up and rail checks
 
@@ -130,15 +133,16 @@ stage passes or a recorded waiver exists.
 - [ ] Measure every rail: core **TBD**, 3.3 V, PHY control **TBD**, LPDDR5
       VDD1 1.8 V, VDD2 1.05 V and VDDQ 0.5 V (or the DDR4 rails). Confirm the
       package rail allocation: 36 core, 8 board I/O, 16 PHY, 12 VDD1, 16
-      VDD2, 26 VDDQ and 100 ground.
+      VDD2, 26 VDDQ and 99 ground; one ground ball is reassigned to clk_n.
 - [ ] Confirm the rail sequence, power-good signals and reset release order.
 - [ ] Check ripple, thermal rise and regulator stability. Record any rail
       that is out of limit.
 
 ### Stage 2 - Clock, reset and JTAG
 
-- [ ] Confirm the 400 MHz clock at the clock test point. Record frequency,
-      level, slew and jitter with the approved probe method.
+- [ ] Confirm the 400 MHz differential clock on `clk`/`clk_n` at the clock
+      test points. Record frequency, differential swing, skew and jitter with
+      the approved probe method.
 - [ ] Confirm reset stays asserted until all rails and the clock are valid,
       then releases in the expected order.
 - [ ] Connect the JTAG probe. Read IDCODE and verify the boundary-scan chain.

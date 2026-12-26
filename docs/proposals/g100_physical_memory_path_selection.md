@@ -4,6 +4,9 @@
 package order, foundry slot, tapeout or product commitment is authorized by
 this document.
 **Date:** 2026-12-25.
+**Update 2026-12-26:** D-11 selects the differential `clk`/`clk_n` clock path.
+The provisional budget is 151 signal / 213 power-ground balls on the same 364
+active balls; one ground ball is proposed for `clk_n`. D-34 and PI must confirm.
 **Scope:** the first bonded-memory package revision for the multi-channel
 LPDDR5 product path: PHY supplier selection, BGA package, signal/power/ground
 pin budget, pinout plan and signal-integrity plan. It also records the minimum
@@ -46,10 +49,12 @@ and supplier confirm them.
    pad/lid and under-die decoupling: 400 grid sites, 364 active balls. The
    two-channel bring-up and four-channel target use the same package and ball
    map. The two-channel option leaves channels 2 and 3 unbonded.
-4. **Pin budget:** 150 signal balls and 214 power/ground balls. Signal balls
-   are 136 memory pins (4 x 34) plus 14 board-control pins. Power/ground is
-   100 ground, 36 core, 8 board I/O, 16 PHY control, 12 LPDDR5 VDD1, 16 VDD2
-   and 26 VDDQ balls.
+4. **Pin budget:** 151 signal balls and 213 power/ground balls after the D-11
+   differential clock. Signal balls are 136 memory pins (4 x 34) plus 15
+   board-control pins (`clk` and `clk_n`). Power/ground is 99 ground, 36 core,
+   8 board I/O, 16 PHY control, 12 LPDDR5 VDD1, 16 VDD2 and 26 VDDQ balls.
+   One ground ball is reassigned to `clk_n`; PI and the package owner must
+   confirm it.
 5. **Signal integrity:** a 10-layer board stackup plan with dedicated ground
    reference planes, per-channel edge escape, differential CK/WCK/DQS routing
    rules, per-channel ZQ isolation, pre-layout and post-layout SI/PI analysis,
@@ -137,27 +142,27 @@ numbers are assigned when the package owner freezes the ball map (D-34).
 | LPDDR5 channel 1 | Same group as channel 0 | 34 | x16 channel |
 | LPDDR5 channel 2 | Same group as channel 0 | 34 | Populated on four-channel target; unbonded on two-channel bring-up |
 | LPDDR5 channel 3 | Same group as channel 0 | 34 | Populated on four-channel target; unbonded on two-channel bring-up |
-| Board control | TCK, TMS, TDI, TDO, TRST_N, clk, reset, boot_en, test_mode, boot_busy, boot_done, boot_error, ndmreset, core_reset | 14 | Single-ended 3.3 V clock; no `clk_n` in this baseline |
-| **Total signal balls** | | **150** | **82** used by two-channel bring-up; 68 memory balls unbonded |
+| Board control | TCK, TMS, TDI, TDO, TRST_N, clk, clk_n, reset, boot_en, test_mode, boot_busy, boot_done, boot_error, ndmreset, core_reset | 15 | Differential 400 MHz LVDS clock on clk/clk_n; one ground ball reassigned to clk_n |
+| **Total signal balls** | | **151** | **83** used by two-channel bring-up; 68 memory balls unbonded |
 
 ### 3.3 Power and ground ball budget
 
 | Rail / group | Balls | Purpose |
 |---|---:|---|
-| Ground | 100 | Return paths, high-speed pair reference, thermal/ground field and distributed ground |
+| Ground | 99 | Return paths, high-speed pair reference, thermal/ground field and distributed ground; one ball moved to clk_n |
 | Core supply | 36 | Core logic, fabric, controller, shared cache if enabled |
 | 3.3 V board I/O | 8 | JTAG, clock, reset, boot, test and status groups |
 | PHY control | 16 | PHY control and DFI-side rail per PHY datasheet (D-08) |
 | LPDDR5 VDD1 1.8 V | 12 | 3 balls per x16 channel |
 | LPDDR5 VDD2 1.05 V | 16 | 4 balls per x16 channel |
 | LPDDR5 VDDQ 0.5 V | 26 | Per-channel I/O supply, 6 balls per channel plus 2 common |
-| **Total power/ground balls** | **214** | **150 signal + 214 power/ground = 364 active balls** |
+| **Total power/ground balls** | **213** | **151 signal + 213 power/ground = 364 active balls** |
 
 These counts are a first allocation for package and PI review, not a frozen
 ball map. The PHY and LPDDR5 datasheets must confirm the rail list, current
 estimates and voltage tolerances (D-08, D-38). The package owner must confirm
-that the 214 power/ground balls meet the IR-drop target; add or move balls
-before freeze if the PI analysis requires it.
+that the 213 power/ground balls meet the IR-drop target and that one ground
+ball can move to `clk_n`; if not, a package or grid change reopens D-32.
 
 ### 3.4 Pinout plan
 
@@ -171,8 +176,10 @@ The ball map uses the 20 x 20 grid outside the 6 x 6 center keep-out:
   the two-channel bring-up option; channels 2 and 3 use the remaining edge
   zones so the same board can depopulate them for the two-channel build.
 - **Differential pairs:** assign DQS_t/c, CK_t/c and WCK_t/c to adjacent balls
-  with a ground ball next to each pair. Keep ZQ isolated at the edge with a
-  short connection to its calibration resistor and a ground return.
+  with a ground ball next to each pair. Assign `clk` and `clk_n` to adjacent
+  balls with a ground reference in the board-control zone. Keep ZQ isolated at
+  the edge with a short connection to its calibration resistor and a ground
+  return.
 - **Board control:** place JTAG, clock, reset, boot, test and status balls in
   one corner/edge zone for connector and test-point access, away from
   high-speed memory pairs.
@@ -194,7 +201,7 @@ The ball map uses the 20 x 20 grid outside the 6 x 6 center keep-out:
 | Impedance | Single-ended DQ/CA target 50 ohm +/-10%; differential DQS/CK/WCK target 100 ohm +/-10%; override only from PHY/DRAM datasheet and SI report | Pre-layout and post-layout impedance check |
 | Length and skew | Keep DQ within each byte lane matched, DQS aligned to its byte lane, and CK/WCK pairs matched; set final length/skew limits from the PHY/DRAM timing budget and post-layout SI | SI report with flight-time/skew table per channel |
 | Return paths and crosstalk | Ground ball/return via near every DQS/CK/WCK pair and every layer change; no split-plane crossings under memory signals; keep CA/CS/RESET away from DQ pairs; keep ZQ isolated | Post-layout SI report for crosstalk and return-path checks |
-| Power integrity | Per-channel decoupling, rail ripple and IR-drop analysis for core, 3.3 V, PHY and LPDDR5 rails; verify the 214 power/ground ball allocation and power-up sequencing | PI/IR-drop report and regulator/sequencing review |
+| Power integrity | Per-channel decoupling, rail ripple and IR-drop analysis for core, 3.3 V, PHY and LPDDR5 rails; verify the 213 power/ground ball allocation, the ground-to-clk_n reassignment and power-up sequencing | PI/IR-drop report and regulator/sequencing review |
 | PHY models | Use selected vendor PHY IBIS/SPICE and package models; vendor training/calibration signoff models for pre-silicon checks | Model list and IC-1/IC-3 simulation plan |
 | Measurement | Leave test points for rails, clock, JTAG and I/O loopback; no long probe stubs on DQ/DQS/CK/WCK; measure memory eye/training on first article | First-article measurement record labeled board/silicon |
 | Signoff rule | No package freeze or order until package owner signs pinout and power/ground budget and SI/PI review passes; any unsupported channel/rate claim is recorded as open | IO-5 gate record |
@@ -263,7 +270,7 @@ HBM3e path remains gated.
 | P-2 | Request quotes and license terms from the primary and alternates (D-23, D-30) | Quote comparison and license review; no order |
 | P-3 | Confirm separate-controller permission and DFI 5.0/5.1 signal map (D-23, D-25) | Vendor confirmation and wrapper integration spec |
 | P-4 | Package owner confirms 19 x 19 mm 0.8 mm 364-ball BGA option, lead time and cost (D-32, D-33) | Package owner record; no order |
-| P-5 | Freeze provisional ball map, 150 signal / 214 power-ground allocation and thermal pad (D-34, D-35) | Revisioned ball map with pin/net names |
+| P-5 | Freeze provisional ball map, 151 signal / 213 power-ground allocation and thermal pad (D-34, D-35); confirm the ground-to-clk_n reassignment (D-11) | Revisioned ball map with pin/net names |
 | P-6 | Run pre-layout and post-layout SI/PI review, escape study and rail current estimates (D-36, D-37, D-38) | SI/PI/IR-drop report signed by owner |
 | P-7 | Confirm T0-A QFN-128 boundary remains unchanged (D-40) | Interface contract signoff |
 | P-8 | Keep HBM3e closed until the Track L prerequisites and §6 H0 evidence exist; do not build HBM3e as the next product target | Track H H-R/H0 gate record |

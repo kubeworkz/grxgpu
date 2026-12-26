@@ -7,6 +7,9 @@ board part or PDK choice is frozen by this document.
 [G100 Physical Memory Path Selection](g100_physical_memory_path_selection.md):
 150 signal balls and 214 power/ground balls on the common 364-active-ball
 flip-chip BGA, with two-channel and four-channel LPDDR5 population.
+**Update 2026-12-26:** D-11 selects the differential `clk`/`clk_n` clock path.
+The provisional budget is 151 signal / 213 power-ground balls on the same 364
+active balls; one ground ball is proposed for `clk_n`. D-34 and PI must confirm.
 **Scope:** the IO-3 output of the
 [Electrical I/O and Memory Integration Plan](g100_memory_controller_and_io_driver_plan.md):
 a voltage-domain and level-shifter table for every mixed-voltage path in the
@@ -44,16 +47,17 @@ board review.
    §3.
 6. **Package and rail budget:** the common package is a 19 x 19 mm, 0.8 mm
    pitch, 20 x 20 grid flip-chip BGA with a 6 x 6 center depopulation (400
-   sites, 364 active balls). It carries 150 signal balls for the four-channel
-   target (136 memory plus 14 board-control) or 82 signal balls for the
-   two-channel bring-up (68 memory plus 14 board-control, with channels 2 and
-   3 unbonded). The package allocation is 214 power/ground balls: 100 ground,
+   sites, 364 active balls). It carries 151 signal balls for the four-channel
+   target (136 memory plus 15 board-control) or 83 signal balls for the
+   two-channel bring-up (68 memory plus 15 board-control, with channels 2 and
+   3 unbonded). The package allocation is 213 power/ground balls: 99 ground,
    36 core, 8 board I/O, 16 PHY control, 12 LPDDR5 VDD1, 16 VDD2 and 26 VDDQ.
 
 Draft assumption for the table: core voltage is **TBD**; board group is
 3.3 V; PHY control is **TBD** from the PHY datasheet; LPDDR5 rails are
-nominal 1.8 V / 1.05 V / 0.5 V. The single-ended 400 MHz clock baseline has
-no `clk_n` ball in the 364-active-ball budget.
+nominal 1.8 V / 1.05 V / 0.5 V. The clock baseline is differential: a 3.3 V
+LVDS pair on `clk`/`clk_n`, with one ground ball reassigned to `clk_n` and
+the receiver limits **TBD** by D-05.
 
 ---
 
@@ -62,12 +66,12 @@ no `clk_n` ball in the 364-active-ball budget.
 | Domain | Draft voltage | Where it is used | Source |
 |---|---|---|---|
 | Core | **TBD** | Core logic, fabric, DRAM controller, PHY wrapper | PDK and STA |
-| Board I/O | 3.3 V | JTAG header and pads, clock, reset, boot, test, status/debug (14 signals) | [Electrical Interface Spec](g100_electrical_interface_spec.md) §2 |
+| Board I/O | 3.3 V | JTAG header and pads, clock source, reset, boot, test, status/debug (15 signals; clock pair is LVDS levels from a 3.3 V oscillator) | [Electrical Interface Spec](g100_electrical_interface_spec.md) §2 |
 | PHY control | **TBD** | PHY wrapper control and DFI boundary (16 package balls) | PHY datasheet |
 | LPDDR5 VDD1 | 1.8 V nominal | DRAM devices and PHY (12 package balls) | DRAM and PHY datasheets |
 | LPDDR5 VDD2 | 1.05 V nominal | DRAM devices and PHY (16 package balls) | DRAM and PHY datasheets |
 | LPDDR5 VDDQ | 0.5 V nominal | DRAM DQ, DQS, CA, CK, WCK, CS, RESET (26 package balls) | DRAM and PHY datasheets |
-| Ground | 0 V | All domains (100 package balls) | Board reference plane |
+| Ground | 0 V | All domains (99 package balls; one ground ball reassigned to clk_n) | Board reference plane |
 
 ---
 
@@ -82,7 +86,7 @@ part on the board. Each row names the primary choice and the fallback if the
 |---|---|---|---|---|---|---|---|
 | LS-1 | JTAG header to TAP inputs | TCK, TMS, TDI, TRST_N | In | Board 3.3 V -> die 3.3 V pad -> core **TBD** | On-die | 3.3 V input receiver and on-die level shifter to core; board isolation buffer at header is recommended | Board level shifter 3.3 V to die I/O voltage; on-die receiver at that voltage |
 | LS-2 | TAP output to JTAG header | TDO | Out | Core **TBD** -> die 3.3 V pad -> board 3.3 V | On-die | On-die level shifter and tri-state 3.3 V driver; TDO is high-Z when not shifting | Board level shifter from die I/O voltage to 3.3 V |
-| LS-3 | Clock source to die | clk | In | Board 3.3 V -> die 3.3 V pad -> core **TBD** | On-die | 3.3 V clock receiver and on-die level shifter; board clock buffer only for drive or jitter budget | Board clock buffer or level shifter 3.3 V to die I/O voltage |
+| LS-3 | Clock source to die | clk, clk_n | In | Board LVDS (3.3 V oscillator) -> die differential LVDS receiver -> core **TBD** | On-die | Differential clock receiver and on-die level shifter; clock source part is open under D-42 | Board receiver from LVDS to die I/O voltage; no 400 MHz board receiver is validated |
 | LS-4 | Reset supervisor to die | reset | In | Board 3.3 V -> die 3.3 V pad -> core **TBD** | On-die | 3.3 V receiver and on-die level shifter; reset is asynchronous | Board level shifter or open-drain reset buffer from die I/O voltage to 3.3 V |
 | LS-5 | Boot strap to die | boot_en | In | Board 3.3 V strap -> die 3.3 V pad -> core **TBD** | On-die | 3.3 V receiver, on-die level shifter and on-die pull-down; strap is sampled at reset | Board strap buffer or level shifter; keep the default-low behavior |
 | LS-6 | Test control to die | test_mode | In | Board 3.3 V -> die 3.3 V pad -> core **TBD** | On-die | 3.3 V receiver, on-die level shifter and default-level pull-down | Board level shifter to die I/O voltage; keep the safe default |
@@ -97,11 +101,11 @@ Notes:
   off. If the selected 3.3 V I/O cell is not fail-safe, add a board isolation
   buffer or level shifter that blocks drive into an unpowered die. This is a
   board part even when the level shift itself is on die.
-- **Clock.** The baseline clock is single-ended (`clk` only); no `clk_n` ball
-  is allocated in the 364-active-ball budget. A differential clock would need
-  a new ball-budget decision and would add a clock pin and a differential
-  clock driver or buffer. The on-die shift remains the same: clock receiver to
-  core.
+- **Clock.** D-11 selects the differential `clk`/`clk_n` path. The pair comes
+  from a 3.3 V LVDS oscillator, and the die differential receiver and on-die
+  level shifter feed the core. One ground ball is reassigned to `clk_n`,
+  giving 151 signal / 213 power-ground balls on the same 364 active balls;
+  D-34 and PI must confirm. No clock part is selected; D-42 owns it.
 - **Memory channels.** LS-9 and LS-10 repeat for each populated LPDDR5 x16
   channel: channels 0 and 1 in the two-channel bring-up, and all four channels
   in the four-channel target. Channels 2 and 3 are unbonded in the two-channel
@@ -128,9 +132,9 @@ regulator and the on-die power clamps own them.
 | PS-4 | LPDDR5 VDD1 1.8 V | Board regulator | DRAM devices and PHY | 12 package balls for up to four x16 channels (two channels in bring-up); nominal, confirm with DRAM/PHY datasheets |
 | PS-5 | LPDDR5 VDD2 1.05 V | Board regulator | DRAM devices and PHY | 16 package balls for up to four x16 channels (two channels in bring-up); nominal, confirm with DRAM/PHY datasheets |
 | PS-6 | LPDDR5 VDDQ 0.5 V | Board regulator | DRAM I/O and PHY | 26 package balls for up to four x16 channels (two channels in bring-up); nominal, confirm with DRAM/PHY datasheets |
-| PS-7 | Ground and thermal pad | Board ground | All blocks | 100 ground package balls in the 214-ball power/ground allocation; thermal pad uses the 6 x 6 center depopulation; final ball map **TBD** at IO-5 |
+| PS-7 | Ground and thermal pad | Board ground | All blocks | 99 ground package balls in the 213-ball power/ground allocation (one ground ball reassigned to clk_n); thermal pad uses the 6 x 6 center depopulation; final ball map **TBD** at IO-5 |
 
-The 214 power/ground balls (36 + 8 + 16 + 12 + 16 + 26 + 100) and the 150
+The 213 power/ground balls (36 + 8 + 16 + 12 + 16 + 26 + 99) and the 151
 signal balls make 364 active balls on the common package. The two-channel
 bring-up uses the same package and power/ground budget but leaves channels 2
 and 3 unbonded.
@@ -165,8 +169,8 @@ Mark each line **Pass**, **Fail** or **Open**.
 - [ ] Every mixed-voltage signal path has one owner: on-die cell, PHY cell or
       board part (LS-1 through LS-10).
 - [ ] Every supply rail has a board regulator owner (PS-1 through PS-7) and
-      its package ball allocation matches the 36/8/16/12/16/26/100 budget
-      (214 power/ground balls) on the 364-active-ball package.
+      its package ball allocation matches the 36/8/16/12/16/26/99 budget
+      (213 power/ground balls) on the 364-active-ball package.
 - [ ] The primary 3.3 V on-die choice is confirmed by IO-2, or the fallback
       board-shifter choice is recorded.
 - [ ] The PHY vendor confirms the PHY control rail, DFI voltage and LPDDR5
@@ -192,9 +196,9 @@ package pins and IO-6 for board parts.
    voltage and which board shifter part are used.
 3. Selected PHY and LPDDR5 part: control rail, DFI voltage, LPDDR5 rail
    tolerances and ZQ resistor value.
-4. Clock choice confirmation: single-ended 400 MHz baseline, with no `clk_n`
-   ball in the 364-ball budget; a differential clock would need a rebudget,
-   along with the board clock source or buffer part.
+4. Clock path confirmation: D-11 selects differential `clk`/`clk_n`. Confirm
+   the D-05 differential receiver, the 151 signal/213 power-ground rebudget
+   with D-34 and PI, and the board clock source part under D-42.
 5. Fail-safe behavior of the 3.3 V I/O cells and whether a JTAG isolation
    buffer is required.
 6. Exact pull-up and pull-down values for JTAG, boot and test.
@@ -202,4 +206,5 @@ package pins and IO-6 for board parts.
    LPDDR5 rails.
 8. Board shifter, buffer, supervisor and regulator part selection in IO-6.
 9. Package owner confirmation of the 19 x 19 mm, 0.8 mm pitch, 364-active-ball
-   BGA and the 214-ball power/ground allocation.
+   BGA, the 213-ball power/ground allocation and the ground-to-clk_n
+   reassignment.

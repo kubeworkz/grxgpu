@@ -9,6 +9,9 @@ provisional LPDDR5 PHY supplier, flip-chip BGA package (364 active balls: 150
 signal/214 power-ground), two-channel/four-channel population, pinout and
 signal-integrity plan are recorded there. No order or package freeze is
 authorized.
+**Update 2026-12-26:** D-11 selects differential `clk`/`clk_n`; the provisional
+budget is 151 signal / 213 power-ground balls, with one ground ball proposed
+for `clk_n`. D-34 and PI must confirm.
 **Scope:** the device-memory path of G100-T0 and the first product SKU: the
 standard, the controller, the PHY boundary, the address map, the model support
 and the verification gates.
@@ -58,7 +61,7 @@ and the verification gates.
 | SimX / RTLSim memory | `DramSim` wraps ramulator; SimX constructs it with `num_banks`, `block_size`, `clock_ratio` (`sim/simx/mem/memory.cpp:54`). `MEM_CLOCK_RATIO` is 1 | Timing for an LPDDR5 part can be modelled once the preset is selectable |
 | Ramulator models | The vendored tree has DDR3, DDR4, DDR5, GDDR6, HBM, HBM2, HBM3 and LPDDR5 models. LPDDR5 has org presets `LPDDR5_8Gb_x16` and `LPDDR5_16Gb_x16` (`third_party/ramulator/python/ramulator/dram/lpddr5.py:267-270`) and timing preset `LPDDR5_6400` (`third_party/ramulator/python/ramulator/dram/lpddr5.py:292`) | No new DRAM model is needed to start |
 | Platform config | `[platform_memory]` has 2 banks, 64-bit data, interleave on, `VX_CFG_PLATFORM_MEMORY_PEAK_BW = 460000 # 460 GB/s`, clock 400 MHz (`VX_config.toml:103-109`) | The 460 GB/s figure is not a model of any real part and is not read by RTL or SimX. Set it from the selected part |
-| Package and clock | T0-A keeps QFN-128 with memory unbonded (`docs/proposals/g100_t0_interface_contract.md:111`, `:420`, `:435`). The bonded-memory revision selects a common 19 x 19 mm, 0.8 mm pitch, 364-active-ball flip-chip BGA (150 signal/214 power-ground), with two-channel bring-up and four-channel target population ([selection record](g100_physical_memory_path_selection.md) §3). 400 MHz target, 800 MHz stretch; 10 W envelope (production baseline §6) | Final ball map, package-owner confirmation and power are the first-silicon constraints on the standard |
+| Package and clock | T0-A keeps QFN-128 with memory unbonded (`docs/proposals/g100_t0_interface_contract.md:111`, `:420`, `:435`). The bonded-memory revision selects a common 19 x 19 mm, 0.8 mm pitch, 364-active-ball flip-chip BGA (provisional 151 signal/213 power-ground after D-11), with two-channel bring-up and four-channel target population ([selection record](g100_physical_memory_path_selection.md) §3). 400 MHz differential clock on clk/clk_n, 800 MHz stretch; 10 W envelope (production baseline §6) | Final ball map, package-owner confirmation and power are the first-silicon constraints on the standard |
 
 ---
 
@@ -75,13 +78,14 @@ generation fits the first silicon").
 | HBM3e stack | 1024 per stack plus interposer | 3.35–4.8 TB/s class | 16–24 GB per stack | Ramulator HBM3 | Path A, not this proposal |
 
 **Pin budget on the bonded BGA.** LPDDR5 x16 uses 34 memory signal balls per
-channel. Four channels use 136 memory balls plus 14 board-control balls (150
-signal balls); two-channel bring-up uses 68 memory balls plus 14
-board-control balls (82 signal balls) and leaves channels 2 and 3 unbonded.
-The common package adds 214 power/ground balls (100 ground, 36 core, 8 board
-I/O, 16 PHY control, 12 VDD1, 16 VDD2, 26 VDDQ), for 364 active balls on a
-19 x 19 mm, 0.8 mm pitch flip-chip BGA. T0-A keeps its QFN-128 package with
-the memory port unbonded; the package owner must confirm the final ball map.
+channel. Four channels use 136 memory balls plus 15 board-control balls (151
+signal balls); two-channel bring-up uses 68 memory balls plus 15 board-control
+balls (83 signal balls) and leaves channels 2 and 3 unbonded. The common
+package adds 213 power/ground balls (99 ground, 36 core, 8 board I/O, 16 PHY
+control, 12 VDD1, 16 VDD2, 26 VDDQ), for 364 active balls on a 19 x 19 mm,
+0.8 mm pitch flip-chip BGA. One ground ball is reassigned to `clk_n`; D-34
+and PI must confirm. T0-A keeps its QFN-128 package with the memory port
+unbonded; the package owner must confirm the final ball map.
 
 **Clock and gearing.** LPDDR5-6400 runs CK at 1600 MHz and WCK at 3200 MHz;
 the core clock is 400 MHz. The controller runs on the core clock with a 4:1
@@ -199,8 +203,9 @@ not the next product target.
    exists. The G0 commercial hold is unchanged; this proposal authorizes no
    purchase. The provisional supplier path is in [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §2.
 2. **Final ball map and supplier confirmation on the bonded BGA.** The
-   34-pin LPDDR5 x16 channel group, 150 signal/214 power-ground split and
-   364-active-ball package are recorded in [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §3.
+   34-pin LPDDR5 x16 channel group, provisional 151 signal/213 power-ground
+   split (one ground ball to `clk_n`) and 364-active-ball package are recorded
+   in [Physical Memory Path Selection](g100_physical_memory_path_selection.md) §3.
    The package owner must confirm the final ball map and package availability;
    T0-A keeps the QFN-128 unbonded package (`docs/proposals/g100_t0_interface_contract.md:111`).
 3. **DDR4 fallback condition.** Agree the trigger now: no LPDDR5 PHY available
