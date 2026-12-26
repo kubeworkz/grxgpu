@@ -27,8 +27,10 @@ in §19, and the regulator and reset supervisor timing request in §20.
 core, 3.3 V, PHY control and LPDDR5 rails, the vendor/PDK power confirmation
 request in §22, and the draft board input power tree in §23.
 **Update 2026-12-26 (D-42):** Added draft regulator and supervisor selection
-criteria in §24 from §21 loads and §18/§20 timing. No rail voltage, input
-supply, regulator, supervisor, PHY or DRAM is selected.
+criteria in §24 from §21 loads and §18/§20 timing, the blank D-42
+Pass/Fail/Open scoring matrix in §25, and the §26 criterion traceability and
+cell evidence. No rail voltage, input supply, regulator, supervisor, PHY or
+DRAM is selected.
 **Scope:** the IO-6 output of the
 [Electrical I/O and Memory Integration Plan](g100_memory_controller_and_io_driver_plan.md):
 a checklist for the board-level driver and support parts around the first
@@ -1148,13 +1150,210 @@ prior power-good rise to the next enable. These timing rules are in §18 and
 - **Conditional choices:** core/PHY shared regulator (D-08), integrated LPDDR5
   PMIC (D-08/D-28), and optional VDD2L (D-28/D-34) are evaluation options only.
   They must pass the same load, PGOOD, sequence and timing criteria.
-- **D-42 closure record:** the choice must include one criteria matrix per rail
-  and supervisor, vendor responses to §17, §19, §20 and §22, second-source and
-  lifecycle status, thermal placement, and updated §21/§23 values if the
-  evidence changes any load. No order is placed by D-42.
+- **D-42 closure record:** the choice must include one filled §25 scoring
+  matrix per rail and supervisor, the §26 traceability and cell evidence,
+  vendor responses to §17, §19, §20 and §22, second-source and lifecycle
+  status, thermal placement, and updated §21/§23 values if the evidence changes
+  any load. No order is placed by D-42.
 
 **D-42 open inputs before selection:** final core voltage and power (D-02), PHY
 control rail and PHY loads (D-08, D-31), DRAM part and VDD2L need (D-28), input
 voltage and connector (D-41), ripple/IR-drop targets (D-37), supply current for
 the clock/JTAG/supervisor board load (D-44), and vendor answers in §17, §19,
 §20 and §22. No part is selected here.
+
+---
+
+## 25. D-42 blank Pass/Fail/Open scoring matrix (2026-12-26)
+
+**Status:** Blank scoring template tied to §24. No candidate is named or
+selected. No part is approved, ordered or committed.
+
+### 25.1 How to fill the matrix
+
+Use one set of tables for each candidate set. Record one candidate ID per role
+in §25.2. Copy the set if two or more candidates are compared for the same role.
+For each criterion, write one mark in the blank cell:
+
+- **P = Pass:** the candidate meets the §24 criterion, with evidence in the
+  evidence log.
+- **F = Fail:** the candidate does not meet the §24 criterion.
+- **O = Open:** evidence is missing or a dependency is not closed. Record an
+  owner, action and due date.
+- **N/A = Not applicable:** use only when the criterion does not apply to that
+  role, and write the reason in the evidence log. Do not use N/A to skip a
+  must-pass criterion.
+
+A **Fail** excludes the candidate for that role. A candidate can be preferred
+only when every critical criterion is **Pass** and no required **Open** item
+remains. Blank cells are not allowed at D-42 closure. Use the loads in §21,
+the input tree in §23, the timing in §18 and §20, the supervisor requirements
+in §16 and §17, and the vendor requests in §17, §19, §20 and §22.
+
+### 25.2 Candidate header (one row per role, blank)
+
+| Role | Candidate ID or order option | Vendor evidence (document and revision) | Reviewer and date | Overall result (P / F / O) |
+|---|---|---|---|---|
+| 3.3 V regulator |  |  |  |  |
+| Core regulator |  |  |  |  |
+| PHY control regulator |  |  |  |  |
+| LPDDR5 VDD1 regulator |  |  |  |  |
+| LPDDR5 VDD2H regulator |  |  |  |  |
+| LPDDR5 VDD2L regulator (optional) |  |  |  |  |
+| LPDDR5 VDDQ regulator |  |  |  |  |
+| Reset supervisor |  |  |  |  |
+
+### 25.3 Regulator rail scoring matrix (blank)
+
+Write P, F, O or N/A in each rail cell. Each criterion is defined in §24.2.
+
+| Criterion | Criterion name | 3.3 V | Core | PHY control | VDD1 | VDD2H | VDD2L (optional) | VDDQ |
+|---|---|---|---|---|---|---|---|---|
+| REG-1 | Input voltage and bias |  |  |  |  |  |  |  |
+| REG-2 | Output current and 25% margin |  |  |  |  |  |  |  |
+| REG-3 | Output voltage, tolerance and sense |  |  |  |  |  |  |  |
+| REG-4 | PGOOD threshold and behavior |  |  |  |  |  |  |  |
+| REG-5 | Enable, sequence and timing |  |  |  |  |  |  |  |
+| REG-6 | Soft-start, inrush and transient response |  |  |  |  |  |  |  |
+| REG-7 | Thermal, fault and board fit |  |  |  |  |  |  |  |
+| REG-8 | Rail grouping and PMIC options |  |  |  |  |  |  |  |
+| REG-9 | Evidence and vendor confirmation |  |  |  |  |  |  |  |
+| REG-10 | Lifecycle, second source and commercial |  |  |  |  |  |  |  |
+
+### 25.4 Supervisor scoring matrix (blank)
+
+Write P, F, O or N/A in the status column. Each criterion is defined in §24.3.
+
+| Criterion | Criterion name | Status (P / F / O / N/A) | Evidence reference | Note |
+|---|---|---|---|---|
+| SUP-1 | Reset polarity and output |  |  |  |
+| SUP-2 | Supply, threshold and monitoring |  |  |  |
+| SUP-3 | Release delay |  |  |  |
+| SUP-4 | Assertion and propagation |  |  |  |
+| SUP-5 | Manual reset |  |  |  |
+| SUP-6 | Power-off, ramp and back-drive |  |  |  |
+| SUP-7 | Timer gate and fault latch |  |  |  |
+| SUP-8 | Sequence and boot interaction |  |  |  |
+| SUP-9 | Board load, I/O and test access |  |  |  |
+| SUP-10 | Timing evidence and vendor confirmation |  |  |  |
+| SUP-11 | Lifecycle, second source and commercial |  |  |  |
+
+### 25.5 Evidence log and result summary (blank)
+
+Add one row per filled cell in §25.3 and §25.4. The five blank rows below
+show the format. Add more rows as needed.
+
+| Role | Criterion ID | Evidence source (datasheet table, vendor answer, test or analysis) | Mark (P / F / O / N/A) | Reviewer and date | Owner | Action | Due date | Reason or note |
+|---|---|---|---|---|---|---|---|---|
+|  |  |  |  |  |  |  |  |  |
+|  |  |  |  |  |  |  |  |  |
+|  |  |  |  |  |  |  |  |  |
+|  |  |  |  |  |  |  |  |  |
+|  |  |  |  |  |  |  |  |  |
+
+| Role | Pass count | Fail count | Open count | N/A count | Blocking item | Overall result (Pass / Hold / Reject) |
+|---|---:|---:|---:|---:|---|---|
+| 3.3 V regulator |  |  |  |  |  |  |
+| Core regulator |  |  |  |  |  |  |
+| PHY control regulator |  |  |  |  |  |  |
+| LPDDR5 VDD1 regulator |  |  |  |  |  |  |
+| LPDDR5 VDD2H regulator |  |  |  |  |  |  |
+| LPDDR5 VDD2L regulator (optional) |  |  |  |  |  |  |
+| LPDDR5 VDDQ regulator |  |  |  |  |  |  |
+| Reset supervisor |  |  |  |  |  |  |
+
+For each regulator rail, P + F + O + N/A counts must total 10. For the
+supervisor, they must total 11.
+
+This matrix is blank and selects no part. D-42 remains **In progress** until a
+filled matrix, vendor evidence and the open inputs in §24.4 close the decision.
+
+---
+
+## 26. D-42 criterion traceability and §25 cell evidence (2026-12-26)
+
+**Status:** Draft traceability only. It maps each §24 criterion to the vendor
+request items in §17, §19, §20 and §22 and lists the evidence needed for each
+filled §25 cell. No part is selected, approved, ordered or committed.
+
+### 26.1 Traceability to vendor request items
+
+A dash (`—`) means that the request has no direct item for that criterion. One
+item can support more than one criterion. The §25 evidence log must name the
+exact answer ID, document section, revision and date.
+
+Lifecycle, lead-time, cost and second-source evidence for REG-10 and SUP-11
+comes from the part lifecycle page and the board sourcing record. It is not
+tied to one vendor request item, except where §17 V7, §20 T12 or §22 L12 asks
+for order codes or options.
+
+| Criterion | §17 reset supervisor V1-V7 | §19 PHY and DRAM Q1-Q11 | §20 regulator and supervisor T1-T12 | §22 power and loads L1-L12 |
+|---|---|---|---|---|
+| REG-1 Input voltage and bias | — | — | T1, T6, T12 | L11, L12 |
+| REG-2 Output current and margin | — | Q1 | T1, T6, T12 | L1-L8, L11, L12 |
+| REG-3 Output voltage, tolerance and sense | — | Q1, Q11 | T1, T2, T12 | L1, L3, L4, L5, L7, L12 |
+| REG-4 PGOOD threshold and behavior | — | Q1, Q8, Q11 | T2, T3, T4, T11, T12 | L12 |
+| REG-5 Enable, sequence and timing | V2, V5, V6 | Q2, Q3, Q8, Q11 | T1-T12 | L9, L12 |
+| REG-6 Soft-start, inrush and transient response | — | Q2, Q11 | T2, T5, T11, T12 | L6, L7, L9, L12 |
+| REG-7 Thermal, fault and board fit | — | Q9, Q10 | T1, T3, T5, T6, T11, T12 | L7, L10, L12 |
+| REG-8 Rail grouping and PMIC options | — | Q1, Q4, Q10, Q11 | T1, T4, T6, T10, T12 | L11, L12 |
+| REG-9 Evidence and vendor confirmation | V2, V5, V6 | Q1-Q11 | T1-T12 | L1-L12 |
+| REG-10 Lifecycle, second source and commercial | — | Q11 | T12 | L12 |
+| SUP-1 Reset polarity and output | V1, V6 | — | T8, T9, T12 | L12 |
+| SUP-2 Supply, threshold and monitoring | V5, V7 | Q1, Q7, Q8 | T8, T10, T11, T12 | L12 |
+| SUP-3 Release delay | V2, V6 | Q5, Q6, Q8, Q11 | T7, T8, T10, T11, T12 | — |
+| SUP-4 Assertion and propagation | V2, V5, V6 | Q8, Q11 | T8-T12 | — |
+| SUP-5 Manual reset | V2, V3, V6 | — | T8-T10, T12 | — |
+| SUP-6 Power-off, ramp and back-drive | V1, V4, V6, V7 | Q3, Q5, Q9 | T8, T9, T11, T12 | — |
+| SUP-7 Timer gate and fault latch | V2, V5 | Q8 | T8, T10, T11, T12 | — |
+| SUP-8 Sequence and boot interaction | V2, V5, V6 | Q1-Q8, Q11 | T7-T12 | L12 |
+| SUP-9 Board load, I/O and test access | V1, V3, V7 | — | T8, T9, T12 | L11, L12 |
+| SUP-10 Timing evidence and vendor confirmation | V1-V7 | Q5-Q8, Q11 | T7-T12 | L11, L12 |
+| SUP-11 Lifecycle, second source and commercial | V7 | — | T12 | L12 |
+
+### 26.2 Evidence needed for each filled §25 cell
+
+Each filled §25.3 regulator rail cell and §25.4 supervisor cell needs the
+evidence below. Check the evidence for the exact rail or role, not for a sister
+rail. Record the source in §25.5. For an **Open** cell, fill the owner, action
+and due date, and put the missing evidence or risk in Reason or note. For an
+**N/A** cell, put the reason in Reason or note. For a **Fail** cell, record
+which pass condition failed. For a **Pass** cell, record the source location
+and date.
+
+| Criterion | Regulator rail cell evidence (§25.3) | Supervisor cell evidence (§25.4) |
+|---|---|---|
+| REG-1 | Input range covers final D-41 `VIN` minimum, maximum, tolerance, ripple and transients; UVLO and inrush data; bias current and any 5 V branch; thermal data at minimum and maximum `VIN`; §23 input current check at 85% efficiency, including the 12 V, 5 V, 10.8 V and 4.75 V examples and the VDD2L case; operation within connector and protection limits. | — |
+| REG-2 | Datasheet current rating, thermal derating, current limit and test conditions; calculation at final voltage against §21.1 budget plus 25%; core 6.88 A at 1.0 V or 8.59 A at 0.8 V; shared core/PHY check at 8.38 A planning; PHY control 1.50 A; 3.3 V 0.38 A; VDD1 1.25 A; VDD2H 2.00 A; optional VDD2L 0.63 A; VDDQ 3.13 A; if the rail is for bring-up only, check the §21.2 two-channel budget plus 25%. | — |
+| REG-3 | Output voltage table; tolerance over temperature and load; line and load regulation; remote-sense guidance and layout rule; D-37 IR-drop and ripple check; fixed-output option must match final D-02, D-08 or D-28 voltage; rail tolerance from §19 Q1 and §22 L1, L3, L4 and L5. | — |
+| REG-4 | PGOOD electrical table; rising and falling threshold, accuracy, hysteresis, deglitch and propagation; output type, pull-up rail and sink current; state at VDD = 0 V, ramp, brownout, overload and disable; PG_VDDQ coverage; separate PG_VDD2L when used, or proof that a combined signal still causes reset on a VDD2L fault. | — |
+| REG-5 | Enable truth table, polarity, floating state and bias dependency; soft-start and PGOOD minimum and maximum timing over corners at §21 load, including optional VDD2L; worked chain for 5 ms spacing, per-rail deadlines and `t0` + 100 ms; power-down discharge, reverse order and 20 ms PGOOD-low timeout; 200 ms reset hold check and 100 ms/200 ms system check; assertion and no false release during ramp or power-down; brownout, fault and retry behavior plus reference sequence circuit. | — |
+| REG-6 | Soft-start and ramp graphs; monotonicity with pre-bias and at §21 full load; inrush against §23 input protection; load-step, ripple, overshoot and loop stability over the output capacitor range; D-37 ripple and IR-drop target; §22 L9 load-step and startup profile; discharge and restart behavior with pre-bias or a shared rail; brownout or fault recovery within the voltage limit, including retry or latch behavior. | — |
+| REG-7 | Thermal resistance, derating and efficiency at full load and maximum ambient; worst-corner load from §22 L7 and L10; board thermal budget calculation; overcurrent, short-circuit, thermal shutdown, reverse-current and discharge protection table; package, height, footprint, thermal pad and placement guidance; disabled and unpowered pin leakage and back-feed data; no back-feed to another rail or a G100 pin above its rail; errata that affects power or thermal behavior. | — |
+| REG-8 | PMIC block diagram; rail and PGOOD table; separate enables and sequence table; handling of VDD2H, VDD2L, VDDQ and PHY control; each channel at §21 budget plus 25%; fault latch, retry or watchdog; PGOOD chaining; 3.3 V board share from §22 L11 in the power budget; 3.3 V powers clock and supervisor first; D-08 and D-28 confirmation; bias in §23; §18 and 100 ms/200 ms timing still pass. | — |
+| REG-9 | Datasheet revision and date; guaranteed corner tables for timing, current rating and thresholds; reference schematic; errata list; vendor answers to §20 T1-T12 and §22 L1-L12; §19 pass targets and §17 V2, V5 and V6 timing constraints checked against the answer; answer covers each rail and optional VDD2L; every critical Open has an owner, action and due date. | — |
+| REG-10 | Product lifecycle page and board sourcing record; availability, lead time and cost record; second-source or single-source risk statement; package availability; commercial record; exact order codes; any memory second-source change to the rail set or optional VDD2L noted; no order placed by this criterion. | — |
+| SUP-1 | — | Output table; output type, drive strength, high and low levels, leakage and pull-up rail; active-low polarity stage schematic, delay and fail-safe proof if used; probe plan at the G100 reset pin; rise and fall timing; confirmation that high asserts and low releases. |
+| SUP-2 | — | Threshold table; supply range over D-41 tolerance; gate input thresholds, hysteresis, pull-up or pull-down, filter, response time and transient immunity; recommended gate circuit; proof that §18 `RAILS_GOOD` includes PG_CORE, PG_PHY, PG_VDD1, PG_VDD2H, optional PG_VDD2L, PG_VDDQ and CLK_OK; §19 Q8 threshold, filter and deadline data; §19 Q7 clock requirement. |
+| SUP-3 | — | Guaranteed minimum, typical and maximum delay over supply, temperature and load; 200 ms minimum check; delay tolerance and supply ramp effect; output delay and rise time added to the delay; start condition truth table for `ALL_GOOD`; timer restart from zero on any drop; reset held indefinitely while the timer is held; proof that the 10 ms option is not used; test evidence. |
+| SUP-4 | — | Propagation delay table at final load and at the die pin, including the polarity stage; assertion high within 1 ms after PG_3V3 is valid when any PG is low, CLK_OK is low, `boot_en=0`, manual reset is active or a fault is latched; runtime PG or clock drop asserts high within 1 ms at the die pin; minimum pulse width, rise and fall time, brownout and glitch behavior; no false release or chatter; timing diagram. |
+| SUP-5 | — | Manual-reset electrical table; input threshold, internal pull-up or pull-down, debounce or filter and response time; open-input, held-low and power-ramp behavior; ESD rating; RC, switch and ESD circuit; timing diagram; assertion high within 1 ms after PG_3V3 is valid; hold while pressed; release starts the 200 ms timer. |
+| SUP-6 | — | VDD = 0 V truth table; output leakage and maximum pin current; slow-ramp, brownout and power-down behavior; no back-drive to G100 or any rail; polarity stage fail-safe proof; no false release during ramp; power-off timing diagram; unpowered pin state and leakage data. |
+| SUP-7 | — | Gate truth table for open-drain AND of power-good signals, CLK_OK, `boot_en=1`, manual reset release and fault state; timer start and restart diagram; fault latch diagram and clear method; external logic and open-input behavior; manual reset held or `boot_en=0` holds reset and does not latch a sequence fault; a real PG or clock drop latches a fault and restarts the timer. |
+| SUP-8 | — | Timing check against §18.2 to §18.4 and §20 T7 to T10; supervisor powered from 3.3 V first and up last; reset held while rails ramp, through optional VDD2L and during commanded power-down; no release before `ALL_GOOD` has held for 200 ms; PHY power-good, PHY reset and PLL lock relation from §19 Q4; DRAM RESET and PHY init from §19 Q5, Q6 and Q8; clock state from §19 Q7; no false release. |
+| SUP-9 | — | Supervisor and polarity stage startup, idle and active supply current against the 5 mA §21 board share; if higher, update §21 board load and §23 input tree before selection; output drive and input thresholds against the G100 3.3 V CMOS reset input; reset and manual-reset test points; temperature, package, thermal, ESD and latch-up data. |
+| SUP-10 | — | Datasheet revision and date; exact order codes and options; guaranteed corner tables for delay, propagation, threshold and leakage; reference schematic; errata list; vendor answers to §17 V1-V7 and §20 T7-T11, plus T12; §19 Q5-Q8 and Q11 pass targets addressed; §22 L11 and L12 board load and changes checked; no critical Fail or unowned Open. |
+| SUP-11 | — | Product lifecycle page and board sourcing record; availability, lead time and cost record; second-source or single-source risk statement; package availability; commercial record; exact order codes; no order placed by this criterion. |
+
+### 26.3 Evidence log rule
+
+Every filled cell in §25.3 and §25.4 must link to one row in §25.5. Use the
+same role and criterion ID. Give the exact source: answer ID, datasheet table or
+section, revision and date, or test or analysis report. For **Open**, record the
+owner, action and due date, and put the missing evidence or risk in Reason or
+note. For **N/A**, put the reason in Reason or note. For **Fail**, record which
+pass condition failed. For **Pass**, record the source and review date. Update
+the §25.5 summary counts after each row; P + F + O + N/A must equal 10 for each
+regulator rail and 11 for the supervisor. If the evidence changes any §21 load,
+§23 input value or §18 timing, update those sections before D-42 closure. No
+part is selected by this section.
