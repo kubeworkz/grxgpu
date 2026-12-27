@@ -227,8 +227,9 @@ if [[ ",$GALLIUM_DRIVERS," == *,vortexpipe,* ]]; then
     export PKG_CONFIG_PATH="$VORTEX_PATH/lib/pkgconfig:$PKG_CONFIG_PATH"
 fi
 
-# Rebuild when the source pin, patch, installed Vortex ABI header or build
-# options change; an older prebuilt with the same library name is not enough.
+# Rebuild when the source pin, patch, installed Vortex ABI header, gfx
+# frontend headers or build options change; an older prebuilt with the same
+# library name is not enough.
 MESA_STAMP=$MESA_PREFIX/.mesa-build.stamp
 MESA_SIG=$( {
     printf '%s\n' "$MESA_REV" "$MESA_PATCH" "$GALLIUM_DRIVERS" "$VULKAN_DRIVERS" "$MESA_PLATFORMS" "$VORTEX_PATH" "$VORTEX_HOME" "$VORTEX_BUILD" "$VORTEX_BUILD64" "$CPP_RTTI"
@@ -236,6 +237,18 @@ MESA_SIG=$( {
     if [ -f "$VORTEX_PATH/kernel/include/VX_types.h" ]; then
         sha256sum "$VORTEX_PATH/kernel/include/VX_types.h"
     fi
+    for hdr in \
+        "$VORTEX_HOME/sw/gfx/gfx_frontend_k.h" \
+        "$VORTEX_HOME/sw/gfx/gfx_resolve_k.h" \
+        "$VORTEX_HOME/sw/common/gfx_frontend_abi.h" \
+        "$VORTEX_HOME/sw/common/gfx_setup.h" \
+        "$VORTEX_HOME/sw/common/gfx_sw.h" \
+        "$VORTEX_HOME/sw/common/gfx_fs_desc_abi.h" \
+        "$VORTEX_HOME/sw/common/gfx_frag_tex.h" \
+        "$VORTEX_HOME/sw/common/gfx_tex_const.h" \
+        "$VORTEX_HOME/sw/common/vx_gfx_abi.h"; do
+        if [ -f "$hdr" ]; then sha256sum "$hdr"; fi
+    done
 } | sha256sum | cut -d' ' -f1 )
 
 if [ -f "$MESA_PREFIX/lib/libvulkan_lvp.so" ] && \

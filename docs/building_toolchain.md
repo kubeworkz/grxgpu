@@ -675,7 +675,8 @@ Vulkan driver is built on. The `vortexpipe` Gallium driver
 > `ci/toolchain_prebuilt.sh --mesa`. It pins the `vortex_3.x` base commit,
 > applies `miscs/patches/mesa-vortexpipe-combined.patch` (wide-line
 > expansion and ray-query support), checks the installed Vortex headers,
-> and rebuilds when the source, patch or `VX_types.h` changes. This
+> and rebuilds when the source, patch, `VX_types.h` or a Vortex gfx frontend
+> header changes. This
 > section documents the manual build for maintainers.
 
 > **v3.0 pin:** branch `vortex_3.x` of
@@ -765,7 +766,8 @@ meson install -C build
   and the older `tc-prebuilt-v3.0-rtfix3` prebuilt lacks `wideLines`.
   `ci/mesa_install.sh` applies
   `miscs/patches/mesa-vortexpipe-combined.patch` and rebuilds when the
-  source pin, patch or installed `VX_types.h` changes. If `line_blend`
+  source pin, patch, installed `VX_types.h` or Vortex gfx frontend headers
+  change. If `line_blend`
   prints `FAILED: missing wideLines feature` or `raytrace` resolves every
   pixel to the wrong colour, run `make install` in the current Vortex
   build dir and then `./ci/mesa_install.sh`; do not hand-edit the header.
