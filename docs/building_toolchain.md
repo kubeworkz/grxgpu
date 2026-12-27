@@ -696,10 +696,11 @@ python3 -m pip install --user --upgrade 'meson>=1.4.0'
 export PATH=$HOME/.local/bin:$PATH
 
 sudo apt-get install \
-    python3-mako flex bison pkg-config \
+    python3-mako python3-yaml flex bison pkg-config \
     libdrm-dev libexpat1-dev zlib1g-dev libzstd-dev libelf-dev \
     libwayland-dev libwayland-egl-backend-dev wayland-protocols \
-    libx11-dev libxext-dev libxshmfence-dev libxrandr-dev libxfixes-dev \
+    libx11-dev libx11-xcb-dev libxext-dev libxshmfence-dev libxrandr-dev \
+    libxfixes-dev libxxf86vm-dev \
     libxcb1-dev libxcb-glx0-dev libxcb-shm0-dev libxcb-dri2-0-dev \
     libxcb-dri3-dev libxcb-present-dev libxcb-sync-dev libxcb-xfixes0-dev
 ```
