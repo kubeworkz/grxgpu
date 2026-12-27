@@ -30,10 +30,10 @@ REPOSITORY=https://github.com/vortexgpgpu/vortex-toolchain-prebuilt/raw/${TOOLCH
 # time. On mismatch every raytrace pixel resolves to the wrong primitive
 # (prim-id reads object_ray.dir.z). MESA_PREBUILT_REV selects the
 # fork-consistent mesa-vortex.tar.bz2 published under this repo's releases;
-# set MESA_PREBUILT_REV= to fall back to the upstream asset. That prebuilt
-# lacks wideLines, so tests/vulkan/line_blend and raytrace need the combined
-# source build from ci/mesa_install.sh until a newer prebuilt is published.
-MESA_PREBUILT_REV=${MESA_PREBUILT_REV:=tc-prebuilt-v3.0-rtfix3}
+# it is built from the combined vortexpipe patch and includes the wideLines
+# feature, so tests/vulkan/line_blend and raytrace work without a source
+# build. Set MESA_PREBUILT_REV= to fall back to the upstream asset.
+MESA_PREBUILT_REV=${MESA_PREBUILT_REV:=tc-prebuilt-v3.0-rtfix4}
 
 riscv32()
 {

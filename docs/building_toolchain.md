@@ -663,10 +663,9 @@ Vulkan driver is built on. The `vortexpipe` Gallium driver
 > `vortex-toolchain-prebuilt` release — no Mesa build needed.
 > Tests pick the install up via the `MESA_PATH` make var declared in
 > `tests/vulkan/common.mk` (defaults to `$(TOOLDIR)/mesa-vortex`).
-> **Caveat:** the pinned `tc-prebuilt-v3.0-rtfix3` prebuilt has the RT slot
-> fix but lacks the `wideLines` feature. Use the build-from-source path
-> below for `tests/vulkan/line_blend` and `tests/vulkan/raytrace` until a
-> newer prebuilt is published.
+> The pinned `tc-prebuilt-v3.0-rtfix4` prebuilt includes the combined
+> vortexpipe patch, so `tests/vulkan/line_blend` and
+> `tests/vulkan/raytrace` work without a source build.
 
 > **Build-from-source path:** `ci/mesa_install.sh` (in the configured
 > build tree) performs every step below (build deps, meson configure,
@@ -762,8 +761,8 @@ meson install -C build
 ### Notes
 
 - **Combined Mesa / `line_blend` / `raytrace`:** the pinned `vortex_3.x`
-  base lacks Vulkan `wideLines` reporting and line primitive expansion,
-  and the older `tc-prebuilt-v3.0-rtfix3` prebuilt lacks `wideLines`.
+  base lacks Vulkan `wideLines` reporting and line primitive expansion.
+  The pinned `tc-prebuilt-v3.0-rtfix4` prebuilt includes the combined patch.
   `ci/mesa_install.sh` applies
   `miscs/patches/mesa-vortexpipe-combined.patch` and rebuilds when the
   source pin, patch, installed `VX_types.h` or Vortex gfx frontend headers

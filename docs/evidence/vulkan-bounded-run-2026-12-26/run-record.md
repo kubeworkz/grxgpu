@@ -23,6 +23,11 @@ The combined Mesa is now rebuilt through the repo's `ci/mesa_install.sh`
 `vortex-home` / `vortex-build` / `vortex-build64`, and installs a relocatable
 ICD. It provides both `wideLines` and the RT slot fix.
 
+The pinned prebuilt is now `tc-prebuilt-v3.0-rtfix4`, built on Ubuntu 22.04
+from the combined patch. `ci/toolchain_install.sh --mesa` installed it into a
+fresh `$TOOLDIR` and the bounded `line_blend` and `raytrace` SimX runs passed
+without a source Mesa build.
+
 The earlier combined `libvulkan_lvp.so` (md5
 `5adc3eb8123a20f699acc110e32e4cad`) was used through
 `MESA_PATH=/tmp/mesa-combined` for direct runs, then installed at
