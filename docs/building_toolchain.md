@@ -663,17 +663,26 @@ Vulkan driver is built on. The `vortexpipe` Gallium driver
 > `vortex-toolchain-prebuilt` release — no Mesa build needed.
 > Tests pick the install up via the `MESA_PATH` make var declared in
 > `tests/vulkan/common.mk` (defaults to `$(TOOLDIR)/mesa-vortex`).
+> **Caveat:** the pinned `tc-prebuilt-v3.0-rtfix3` prebuilt has the RT slot
+> fix but lacks the `wideLines` feature. Use the build-from-source path
+> below for `tests/vulkan/line_blend` and `tests/vulkan/raytrace` until a
+> newer prebuilt is published.
 
-> **Build-from-source path:** `ci/mesa_install.sh` performs every
-> step below (build deps, meson configure, build, install) and is
-> the *producer* of the `mesa-vortex` prebuilt — run once per OS by
-> the toolchain maintainer, then packaged by
-> `ci/toolchain_prebuilt.sh --mesa`. This section documents the
-> manual build for maintainers.
+> **Build-from-source path:** `ci/mesa_install.sh` (in the configured
+> build tree) performs every step below (build deps, meson configure,
+> build, install) and is the *producer* of the `mesa-vortex` prebuilt —
+> run once per OS by the toolchain maintainer, then packaged by
+> `ci/toolchain_prebuilt.sh --mesa`. It pins the `vortex_3.x` base commit,
+> applies `miscs/patches/mesa-vortexpipe-combined.patch` (wide-line
+> expansion and ray-query support), checks the installed Vortex headers,
+> and rebuilds when the source, patch or `VX_types.h` changes. This
+> section documents the manual build for maintainers.
 
 > **v3.0 pin:** branch `vortex_3.x` of
-> `github.com/vortexgpgpu/mesa` — a fork of upstream Mesa at tag
-> `mesa-25.1.0`, carrying the `vortexpipe` Gallium driver. Built
+> `github.com/vortexgpgpu/mesa` at commit
+> `fc5b07ad81da37d9d4c7c7f1bedb6df19ddbdc3b` plus
+> `miscs/patches/mesa-vortexpipe-combined.patch` — a fork of upstream Mesa
+> at tag `mesa-25.1.0`, carrying the `vortexpipe` Gallium driver. Built
 > with `gallium-drivers=llvmpipe,vortexpipe`.
 
 ### Dependencies
@@ -689,7 +698,7 @@ export PATH=$HOME/.local/bin:$PATH
 sudo apt-get install \
     python3-mako flex bison pkg-config \
     libdrm-dev libexpat1-dev zlib1g-dev libzstd-dev libelf-dev \
-    libwayland-dev wayland-protocols \
+    libwayland-dev libwayland-egl-backend-dev wayland-protocols \
     libx11-dev libxext-dev libxshmfence-dev libxrandr-dev libxfixes-dev \
     libxcb1-dev libxcb-glx0-dev libxcb-shm0-dev libxcb-dri2-0-dev \
     libxcb-dri3-dev libxcb-present-dev libxcb-sync-dev libxcb-xfixes0-dev
@@ -702,17 +711,30 @@ LLVM 20.1.8, built with both `X86` and `RISCV`).
 ### Build
 
 Mesa consumes Vortex through its install tree (`$VORTEX_PATH`) via
-`pkg-config` — same shape as POCL above. Run `make install` inside
-the Vortex build dir first so `vortex-runtime.pc` is on
-`PKG_CONFIG_PATH`.
+`pkg-config`, and through `$VORTEX_HOME` / `$VORTEX_BUILD` to build the
+vortexpipe device front end. Re-run `../configure` from the Vortex build
+dir after updating this tree (needed for new `VX_types.toml` slots and for
+the regenerated `ci/mesa_install.sh`), then `make install` so the install
+headers have the current RT slots and `VX_RT_STS_PENDING` /
+`VX_RT_HIT_GEOMETRY_MASK` / `VX_RT_HIT_BACK_FACING` constants. Then run
+the combined build:
 
 ```bash
+# From the configured Vortex build dir:
+make install
+./ci/mesa_install.sh
+
+# Manual equivalent:
 git clone --branch vortex_3.x https://github.com/vortexgpgpu/mesa.git mesa_vortex
 cd mesa_vortex
+git checkout fc5b07ad81da37d9d4c7c7f1bedb6df19ddbdc3b
+git apply <path-to-vortex-source>/miscs/patches/mesa-vortexpipe-combined.patch
 
 # Put the Vortex LLVM's llvm-config first so meson selects it.
 export PATH=$HOME/.local/bin:$LLVM_PREFIX/bin:$PATH
 export VORTEX_PATH=<path-to-vortex-install-root>
+export VORTEX_HOME=<path-to-vortex-source>
+export VORTEX_BUILD=<path-to-vortex-build32>
 export PKG_CONFIG_PATH=$VORTEX_PATH/lib/pkgconfig:$PKG_CONFIG_PATH
 
 meson setup build \
@@ -727,17 +749,26 @@ meson setup build \
     -D video-codecs= \
     -D gallium-extra-hud=false \
     -D vortex-path=$VORTEX_PATH \
-    -D vortex-tooldir=$TOOLDIR
+    -D vortex-tooldir=$TOOLDIR \
+    -D vortex-home=$VORTEX_HOME \
+    -D vortex-build=$VORTEX_BUILD \
+    -D vortex-build64=$VORTEX_HOME/build64
 
 meson compile -C build
 meson install -C build
 ```
 
-`vortexpipe` resolves `libvortex.so` at meson-configure time, so
-build the Vortex runtime stub first: `make -C $VORTEX_HOME/build/sw/runtime/stub`.
-
 ### Notes
 
+- **Combined Mesa / `line_blend` / `raytrace`:** the pinned `vortex_3.x`
+  base lacks Vulkan `wideLines` reporting and line primitive expansion,
+  and the older `tc-prebuilt-v3.0-rtfix3` prebuilt lacks `wideLines`.
+  `ci/mesa_install.sh` applies
+  `miscs/patches/mesa-vortexpipe-combined.patch` and rebuilds when the
+  source pin, patch or installed `VX_types.h` changes. If `line_blend`
+  prints `FAILED: missing wideLines feature` or `raytrace` resolves every
+  pixel to the wrong colour, run `make install` in the current Vortex
+  build dir and then `./ci/mesa_install.sh`; do not hand-edit the header.
 - **`-D cpp_rtti=false`** — Mesa's C++ RTTI setting must match
   LLVM's; `llvm-vortex` is built without RTTI ([§3](#3-llvm-for-vortex),
   no `LLVM_ENABLE_RTTI`). `ci/mesa_install.sh` auto-detects this

@@ -26,18 +26,21 @@
 # (ci/toolchain_install.sh). The apt steps need sudo.
 #
 # The defaults build the Vortex Mesa fork
-#   https://github.com/vortexgpgpu/mesa  (branch vortex_3.x)
-# whose `vortexpipe` Gallium driver runs Vulkan workloads on the
-# Vortex GPU. For a vanilla-lavapipe baseline (no vortexpipe),
-# override MESA_REPO/MESA_REV and set GALLIUM_DRIVERS=llvmpipe.
+#   https://github.com/vortexgpgpu/mesa
+# pinned to the vortex_3.x base commit, then apply this repo's combined
+# vortexpipe patch (miscs/patches/mesa-vortexpipe-combined.patch). The patch
+# adds Vulkan wideLines/largePoints features and line primitive expansion for
+# tests/vulkan/line_blend plus the ray-query path for tests/vulkan/raytrace.
+# For a vanilla-lavapipe baseline (no vortexpipe), override MESA_REPO/MESA_REV,
+# set GALLIUM_DRIVERS=llvmpipe, and set MESA_PATCH= to skip the patch.
 #
 # This script is the *producer* of the mesa-vortex prebuilt: build
 # here, then `ci/toolchain_prebuilt.sh --mesa` packages
 # $TOOLDIR/mesa-vortex and `ci/toolchain_install.sh --mesa` fetches
 # it. Most users install the prebuilt and never run this script.
 #
-# Idempotent: re-running with the same MESA_REV is a no-op once
-# $MESA_PREFIX/lib/libvulkan_lvp.so exists.
+# Idempotent: re-running with the same build inputs is a no-op once
+# $MESA_PREFIX/lib/libvulkan_lvp.so and its stamp are up to date.
 
 # exit when any command fails
 set -e
@@ -49,10 +52,16 @@ TOOLDIR=${TOOLDIR:=@TOOLDIR@}
 # $VORTEX_HOME (source) or $VORTEX_BUILD_DIR. vortex.pc, vortex-kernel.pc
 # under $VORTEX_PATH/lib/pkgconfig drive discovery.
 VORTEX_PATH=${VORTEX_PATH:=@INSTALLDIR@}
+# Source and build trees the vortexpipe device front end compiles against.
+VORTEX_HOME=${VORTEX_HOME:=@VORTEX_HOME@}
+VORTEX_BUILD=${VORTEX_BUILD:=@BUILDDIR@}
+VORTEX_BUILD64=${VORTEX_BUILD64:=@VORTEX_HOME@/build64}
 
-# Pinned source: the Vortex Mesa fork carrying the vortexpipe driver.
+# Pinned source: the Vortex Mesa fork carrying the vortexpipe driver, pinned to
+# the vortex_3.x commit the combined patch applies to.
 MESA_REPO=${MESA_REPO:=https://github.com/vortexgpgpu/mesa.git}
-MESA_REV=${MESA_REV:=vortex_3.x}
+MESA_REV=${MESA_REV:=fc5b07ad81da37d9d4c7c7f1bedb6df19ddbdc3b}
+MESA_PATCH=${MESA_PATCH:=@VORTEX_HOME@/miscs/patches/mesa-vortexpipe-combined.patch}
 
 # Gallium / Vulkan driver set. `llvmpipe`+`vortexpipe` (Gallium) under
 # `swrast` (Vulkan) is lavapipe plus the Vortex accelerator:
@@ -79,17 +88,31 @@ DEBIAN_FRONTEND=noninteractive sudo apt install -y \
     python3 python3-dev python3-pip python3-mako \
     flex bison \
     libdrm-dev libexpat1-dev zlib1g-dev libzstd-dev libelf-dev \
-    libwayland-dev wayland-protocols \
+    libwayland-dev libwayland-egl-backend-dev wayland-protocols \
     libx11-dev libxext-dev libxshmfence-dev libxrandr-dev libxfixes-dev \
     libxcb1-dev libxcb-glx0-dev libxcb-shm0-dev libxcb-dri2-0-dev \
     libxcb-dri3-dev libxcb-present-dev libxcb-sync-dev libxcb-xfixes0-dev
 
 # The distro meson (0.61 on Ubuntu 22.04) is too old for Mesa 25.x,
-# which needs meson >= 1.4. Pull a current one from pip into ~/.local.
-python3 -m pip install --user --upgrade 'meson>=1.4.0'
-export PATH=$HOME/.local/bin:$PATH
-if ! grep -q '\.local/bin' ~/.bashrc 2>/dev/null; then
-    echo 'export PATH=$HOME/.local/bin:$PATH' >> ~/.bashrc
+# which needs meson >= 1.4. Pull a current one from pip into ~/.local
+# only when the meson already on PATH is missing or too old.
+meson_ok=0
+if command -v meson >/dev/null 2>&1; then
+    meson_ver=$(meson --version 2>/dev/null | head -n1)
+    meson_major=${meson_ver%%.*}
+    meson_rest=${meson_ver#*.}
+    meson_minor=${meson_rest%%.*}
+    if [ "$meson_major" -gt 1 ] 2>/dev/null || \
+       { [ "$meson_major" -eq 1 ] && [ "$meson_minor" -ge 4 ]; } 2>/dev/null; then
+        meson_ok=1
+    fi
+fi
+if [ "$meson_ok" -eq 0 ]; then
+    python3 -m pip install --user --upgrade 'meson>=1.4.0'
+    export PATH=$HOME/.local/bin:$PATH
+    if ! grep -q '\.local/bin' ~/.bashrc 2>/dev/null; then
+        echo 'export PATH=$HOME/.local/bin:$PATH' >> ~/.bashrc
+    fi
 fi
 
 # ----------------------------------------------------------------------
@@ -132,17 +155,35 @@ mkdir -p "$TOOLDIR"
 # Fetch (or update) the Mesa working tree at the pinned revision.
 if [ -d "$MESA_SRC/.git" ]; then
     echo "mesa working tree exists at $MESA_SRC"
-    pushd "$MESA_SRC" > /dev/null
-    current_rev=$(git describe --tags --always 2>/dev/null || echo "unknown")
+    current_rev=$(git -C "$MESA_SRC" rev-parse HEAD 2>/dev/null || echo "unknown")
     if [ "$current_rev" != "$MESA_REV" ]; then
-        echo "checked-out rev $current_rev != pinned $MESA_REV; refetching"
-        git fetch --depth=1 origin "$MESA_REV"
-        git checkout "$MESA_REV"
+        echo "checked-out rev $current_rev != pinned $MESA_REV; fetching"
+        git -C "$MESA_SRC" fetch --depth=1 origin "$MESA_REV"
+        git -C "$MESA_SRC" checkout -f FETCH_HEAD
     fi
-    popd > /dev/null
 else
     echo "cloning mesa $MESA_REV into $MESA_SRC"
-    git clone --depth=1 --branch "$MESA_REV" "$MESA_REPO" "$MESA_SRC"
+    mkdir -p "$MESA_SRC"
+    git -C "$MESA_SRC" init -q
+    git -C "$MESA_SRC" remote add origin "$MESA_REPO"
+    git -C "$MESA_SRC" fetch --depth=1 origin "$MESA_REV"
+    git -C "$MESA_SRC" checkout -f FETCH_HEAD
+fi
+
+if [ -n "$MESA_PATCH" ]; then
+    if [ ! -f "$MESA_PATCH" ]; then
+        echo "error: Mesa patch not found: $MESA_PATCH"
+        exit 1
+    fi
+    if git -C "$MESA_SRC" apply --check "$MESA_PATCH" >/dev/null 2>&1; then
+        git -C "$MESA_SRC" apply "$MESA_PATCH"
+        echo "applied Mesa patch: $MESA_PATCH"
+    elif git -C "$MESA_SRC" apply --reverse --check "$MESA_PATCH" >/dev/null 2>&1; then
+        echo "Mesa patch already applied"
+    else
+        echo "error: $MESA_PATCH does not apply cleanly to $MESA_SRC at $MESA_REV"
+        exit 1
+    fi
 fi
 
 # -j$(nproc) on the self-hosted runner; cap at 4 on hosted runners to
@@ -164,12 +205,42 @@ if [[ ",$GALLIUM_DRIVERS," == *,vortexpipe,* ]]; then
         echo "       set VORTEX_PATH to the existing install root."
         exit 1
     fi
+    if [ ! -f "$VORTEX_PATH/kernel/include/VX_types.h" ] || \
+       ! grep -q '^#define VX_RT_STS_PENDING' "$VORTEX_PATH/kernel/include/VX_types.h" || \
+       ! grep -q '^#define VX_RT_HIT_T 14' "$VORTEX_PATH/kernel/include/VX_types.h"; then
+        echo "error: Vortex install headers at $VORTEX_PATH/kernel/include are stale."
+        echo "       run 'make install' in a build configured from this Vortex tree."
+        exit 1
+    fi
+    if [ ! -f "$VORTEX_HOME/sw/gfx/gfx_frontend_k.h" ] || \
+       [ ! -f "$VORTEX_HOME/sw/gfx/gfx_resolve_k.h" ] || \
+       [ ! -f "$VORTEX_HOME/sw/common/gfx_frontend_abi.h" ]; then
+        echo "error: Vortex source tree not found at $VORTEX_HOME."
+        echo "       set VORTEX_HOME to the Vortex source root."
+        exit 1
+    fi
+    if [ ! -f "$VORTEX_BUILD/sw/kernel/libvortex2.a" ]; then
+        echo "error: Vortex build tree not found at $VORTEX_BUILD (missing libvortex2.a)."
+        echo "       set VORTEX_BUILD to the configured build dir."
+        exit 1
+    fi
     export PKG_CONFIG_PATH="$VORTEX_PATH/lib/pkgconfig:$PKG_CONFIG_PATH"
 fi
 
-# Skip the build if the lavapipe ICD is already installed.
-if [ -f "$MESA_PREFIX/lib/libvulkan_lvp.so" ]; then
-    echo "mesa already installed at $MESA_PREFIX"
+# Rebuild when the source pin, patch, installed Vortex ABI header or build
+# options change; an older prebuilt with the same library name is not enough.
+MESA_STAMP=$MESA_PREFIX/.mesa-build.stamp
+MESA_SIG=$( {
+    printf '%s\n' "$MESA_REV" "$MESA_PATCH" "$GALLIUM_DRIVERS" "$VULKAN_DRIVERS" "$MESA_PLATFORMS" "$VORTEX_PATH" "$VORTEX_HOME" "$VORTEX_BUILD" "$VORTEX_BUILD64" "$CPP_RTTI"
+    if [ -n "$MESA_PATCH" ]; then sha256sum "$MESA_PATCH"; fi
+    if [ -f "$VORTEX_PATH/kernel/include/VX_types.h" ]; then
+        sha256sum "$VORTEX_PATH/kernel/include/VX_types.h"
+    fi
+} | sha256sum | cut -d' ' -f1 )
+
+if [ -f "$MESA_PREFIX/lib/libvulkan_lvp.so" ] && \
+   [ -f "$MESA_STAMP" ] && [ "$(cat "$MESA_STAMP")" = "$MESA_SIG" ]; then
+    echo "mesa already installed at $MESA_PREFIX (build inputs unchanged)"
 else
     echo "configuring mesa ($GALLIUM_DRIVERS / $VULKAN_DRIVERS) with -j$JOBS"
     rm -rf "$MESA_BUILD"
@@ -185,7 +256,10 @@ else
         -D gallium-extra-hud=false \
         -D video-codecs= \
         -D vortex-path="$VORTEX_PATH" \
-        -D vortex-tooldir="$TOOLDIR"
+        -D vortex-tooldir="$TOOLDIR" \
+        -D vortex-home="$VORTEX_HOME" \
+        -D vortex-build="$VORTEX_BUILD" \
+        -D vortex-build64="$VORTEX_BUILD64"
 
     meson compile -C "$MESA_BUILD" -j"$JOBS"
     meson install -C "$MESA_BUILD"
@@ -256,9 +330,12 @@ if [ -n "$GITHUB_PATH" ]; then
     echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 fi
 
+mkdir -p "$MESA_PREFIX"
+echo "$MESA_SIG" > "$MESA_STAMP"
+
 echo ""
 echo "mesa $MESA_REV installed at $MESA_PREFIX"
 echo "  ICD:     $MESA_ICD"
 echo "  drivers: gallium=$GALLIUM_DRIVERS vulkan=$VULKAN_DRIVERS"
 echo "  llvm:    $($LLVM_HOME/bin/llvm-config --version) ($LLVM_HOME)"
-echo "  verify:  vulkaninfo --summary  (or: make -C tests/vulkan/compute run-simx)"
+echo "  verify:  vulkaninfo --summary  (or: make -C tests/vulkan/line_blend run-simx; make -C tests/vulkan/raytrace run-simx)"

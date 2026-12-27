@@ -1,0 +1,2094 @@
+diff --git a/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/Makefile b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/Makefile
+index c8ba19d1496f7202aa8e493ec51a0c747b3fb50f..62421a1f720ed96e05b24a780b6166a8a66caa6a 100644
+--- a/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/Makefile
++++ b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/Makefile
+@@ -89,8 +89,9 @@ all: $(OUTDIR)/gfx_frontend$(XLEN).vxbin
+ # Kernel sources are owned by the Vortex SDK (sw/gfx + sw/common), not copied
+ # here — this driver compiles them, the SDK is the single source of truth.
+ GFX_HDRS := $(wildcard $(VORTEX_HOME)/sw/gfx/*.h) $(VORTEX_HOME)/sw/common/gfx_frontend_abi.h
++LOCAL_HDRS := vp_prim_expand_k.h ../../vp_prim_expand_abi.h
+ 
+-$(OUTDIR)/gfx_frontend$(XLEN).elf: gfx_frontend_kernel.cpp $(GFX_HDRS) Makefile
++$(OUTDIR)/gfx_frontend$(XLEN).elf: gfx_frontend_kernel.cpp $(GFX_HDRS) $(LOCAL_HDRS) Makefile
+ 	$(CLANG) $(VX_CFLAGS) gfx_frontend_kernel.cpp $(VX_LDFLAGS) -o $@
+ 
+ $(OUTDIR)/gfx_frontend$(XLEN).vxbin: $(OUTDIR)/gfx_frontend$(XLEN).elf
+diff --git a/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/gfx_frontend_kernel.cpp b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/gfx_frontend_kernel.cpp
+index a29813812f543eeaba783f27c19e9abbd76caa26..a5565dc633862c08011be048667e494da36e6e51 100644
+--- a/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/gfx_frontend_kernel.cpp
++++ b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/gfx_frontend_kernel.cpp
+@@ -14,3 +14,4 @@
+ 
+ #include "gfx_frontend_k.h"
+ #include "gfx_resolve_k.h"
++#include "vp_prim_expand_k.h"
+diff --git a/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/vp_prim_expand_k.h b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/vp_prim_expand_k.h
+new file mode 100755
+index 0000000000000000000000000000000000000000..f6c9bdb5d3db8e739fb9263f3880610b80883281
+--- /dev/null
++++ b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/vp_prim_expand_k.h
+@@ -0,0 +1,206 @@
++/*
++ * Copyright © 2026  Vortex GPGPU
++ * SPDX-License-Identifier: MIT
++ *
++ * Point/line primitive expansion -- device kernel.
++ *
++ * Converts the setup_vertex_t stream expand_k produced into triangles so
++ * setup_k and the RASTER unit can rasterize them. Points become a screen-
++ * aligned square of side gl_PointSize centred on the vertex. Lines become a
++ * parallelogram of width lineWidth with edges perpendicular to the segment
++ * (the rectangular-line convention llvmpipe uses): two short end-cap quads
++ * plus a recessed body quad, so the shared fixed-point setup keeps the cap
++ * edges precise. Varyings ride on the generated corners so the existing
++ * interpolator and FS work unchanged.
++ */
++
++#pragma once
++
++#include <vx_spawn2.h>
++#include <gfx_frontend_abi.h>
++#include <gfx_setup.h>
++#include <gfx_fs_desc_abi.h>
++#include "../../vp_prim_expand_abi.h"
++
++/* Vertices the near clip always rejects (z < 0 under Vulkan halfz), so a
++ * clipped or degenerate primitive still occupies its output triangle slots. */
++static inline void
++vp_prim_emit_empty(setup_vertex_t* o, uint32_t nverts)
++{
++   setup_vertex_t d{};
++   d.pos[2] = -1.0f;
++   d.pos[3] = 1.0f;
++   d.color[0] = 1.0f; d.color[1] = 1.0f;
++   d.color[2] = 1.0f; d.color[3] = 1.0f;
++   for (uint32_t i = 0; i < nverts; ++i) o[i] = d;
++}
++
++/* Clip-space point whose projection is screen-space fraction t of a->b. */
++static inline setup_vertex_t
++vp_prim_line_cut(const setup_vertex_t& a, const setup_vertex_t& b, float t)
++{
++   const float wa = a.pos[3], wb = b.pos[3];
++   const float denom = (1.0f - t) * wb + t * wa;
++   const float s = (denom != 0.0f) ? (t * wa / denom) : t;
++   return gfx_setup::vertex_lerp(a, b, s);
++}
++
++/* Flat lanes carry raw bits, not numbers; restore them from the line start
++ * after cuts interpolate every field. */
++static inline void
++vp_prim_restore_flat(setup_vertex_t* o, uint32_t nverts,
++                     const setup_vertex_t& prov, uint32_t flat_lanes)
++{
++   if (!flat_lanes)
++      return;
++   const uint8_t* src = reinterpret_cast<const uint8_t*>(&prov);
++   for (uint32_t i = 0; i < nverts; ++i) {
++      uint8_t* dst = reinterpret_cast<uint8_t*>(&o[i]);
++      for (uint32_t lane = 0; lane < GFX_FS_FLAT_WORDS; ++lane) {
++         if (!(flat_lanes & (1u << lane)))
++            continue;
++         const uint32_t w = (lane < 2u) ? 8u + lane
++                          : (lane < 6u) ? 2u + lane
++                                        : 4u + lane;
++         __builtin_memcpy(dst + w * 4u, src + w * 4u, 4u);
++      }
++   }
++}
++
++/* Emit a line-width quad between two centreline vertices as two triangles. */
++static inline void
++vp_prim_line_quad(setup_vertex_t* o, const setup_vertex_t& s,
++                  const setup_vertex_t& e, float ox, float oy,
++                  float sx, float sy)
++{
++   setup_vertex_t s0 = s, s1 = s, e0 = e, e1 = e;
++   const float sxo = ox * s.pos[3] / sx, syo = oy * s.pos[3] / sy;
++   const float exo = ox * e.pos[3] / sx, eyo = oy * e.pos[3] / sy;
++   s0.pos[0] += sxo; s0.pos[1] += syo;
++   s1.pos[0] -= sxo; s1.pos[1] -= syo;
++   e0.pos[0] += exo; e0.pos[1] += eyo;
++   e1.pos[0] -= exo; e1.pos[1] -= eyo;
++   /* Both triangles start at s0; flat lanes are restored from the line start
++    * after the split. */
++   o[0] = s0; o[1] = e0; o[2] = e1;
++   o[3] = s0; o[4] = e1; o[5] = s1;
++}
++
++__kernel void prim_expand_k(vp_prim_expand_arg_t* __UNIFORM__ arg)
++{
++   const auto in  = reinterpret_cast<const setup_vertex_t*>(arg->verts_in_addr);
++   auto       out = reinterpret_cast<setup_vertex_t*>(arg->verts_out_addr);
++   const uint32_t n  = arg->num_prims;
++   const uint32_t spi = arg->segs_per_inst;
++   const uint32_t vpi = arg->verts_per_inst;
++   const float sx = arg->vp_sx;
++   const float sy = arg->vp_sy;
++   const bool have_scale = sx != 0.0f && sy != 0.0f;
++   const uint32_t out_verts =
++      (arg->topology == VP_PRIM_TOPO_POINTS) ? 3u * VP_PRIM_EXPAND_TRIS_POINTS
++                                             : 3u * VP_PRIM_EXPAND_TRIS_LINES;
++   const uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
++   const uint32_t gstride = gridDim.x * blockDim.x;
++
++   for (uint32_t p = gid; p < n; p += gstride) {
++      setup_vertex_t* o = out + (size_t)p * out_verts;
++      const uint32_t inst  = p / spi;
++      const uint32_t local = p % spi;
++      const uint32_t base  = inst * vpi;
++
++      if (arg->topology == VP_PRIM_TOPO_POINTS) {
++         const uint32_t vi = base + local;
++         setup_vertex_t v = in[vi];
++         if (!have_scale || !(v.pos[2] >= 0.0f) || !(v.pos[3] > 0.0f)) {
++            vp_prim_emit_empty(o, out_verts);
++            continue;
++         }
++         float size = arg->point_size;
++         if (arg->point_size_off >= 0) {
++            const uint8_t* rec =
++               reinterpret_cast<const uint8_t*>(arg->vsrec_addr) +
++               (size_t)vi * (size_t)arg->vstride;
++            size = *reinterpret_cast<const float*>(rec + (uint32_t)arg->point_size_off);
++         }
++         if (!(size >= 1.0f)) size = 1.0f;
++         const float hx = 0.5f * size * v.pos[3] / sx;
++         const float hy = 0.5f * size * v.pos[3] / sy;
++         setup_vertex_t c0 = v, c1 = v, c2 = v, c3 = v;
++         c0.pos[0] -= hx; c0.pos[1] -= hy;
++         c1.pos[0] += hx; c1.pos[1] -= hy;
++         c2.pos[0] += hx; c2.pos[1] += hy;
++         c3.pos[0] -= hx; c3.pos[1] += hy;
++         o[0] = c0; o[1] = c1; o[2] = c2;
++         o[3] = c0; o[4] = c2; o[5] = c3;
++         continue;
++      }
++
++      uint32_t ia, ib;
++      if (arg->topology == VP_PRIM_TOPO_LINES) {
++         ia = base + 2u * local;
++         ib = ia + 1u;
++      } else if (arg->topology == VP_PRIM_TOPO_LINE_STRIP) {
++         ia = base + local;
++         ib = ia + 1u;
++      } else {
++         vp_prim_emit_empty(o, out_verts);
++         continue;
++      }
++
++      setup_vertex_t a = in[ia];
++      setup_vertex_t b = in[ib];
++      /* Near plane z >= 0: the host feeds the front end with vp_halfz = 1. */
++      const float fa = a.pos[2], fb = b.pos[2];
++      const bool ina = fa >= 0.0f, inb = fb >= 0.0f;
++      if (!ina && !inb) {
++         vp_prim_emit_empty(o, out_verts);
++         continue;
++      }
++      if (ina != inb) {
++         const float t = fa / (fa - fb);
++         if (!ina) a = gfx_setup::vertex_lerp(a, b, t);
++         else      b = gfx_setup::vertex_lerp(a, b, t);
++      }
++      if (!have_scale || !(a.pos[3] > 0.0f) || !(b.pos[3] > 0.0f)) {
++         vp_prim_emit_empty(o, out_verts);
++         continue;
++      }
++
++      /* Endpoints in screen pixels (translate cancels in the direction). */
++      const float ax = a.pos[0] * sx / a.pos[3];
++      const float ay = a.pos[1] * sy / a.pos[3];
++      const float bx = b.pos[0] * sx / b.pos[3];
++      const float by = b.pos[1] * sy / b.pos[3];
++      const float dx = bx - ax, dy = by - ay;
++      const float l2 = dx * dx + dy * dy;
++      if (!(l2 > 1e-12f)) {
++         vp_prim_emit_empty(o, out_verts);
++         continue;
++      }
++      float lw = arg->line_width;
++      if (!(lw >= 1.0f)) lw = 1.0f;
++      const float len = __builtin_sqrtf(l2);
++      const float scale = 0.5f * lw / len;
++      const float ox = -dy * scale;   /* half-width offset in screen pixels */
++      const float oy =  dx * scale;
++
++      /* End caps are short edges on a long quad. The shared setup normalizes
++       * every edge by the triangle's largest |a|,|b| before Q15.16 truncation,
++       * so a cap on one long quad has a tiny normalized gradient and shifts by
++       * up to ~1 px. Two short cap quads keep the cap gradient large; the body
++       * is recessed under them so its coarse cap edges stay hidden. */
++      float td = (2.0f * lw) / len;
++      if (td > 0.5f) td = 0.5f;
++      const float tr = 0.5f * td;
++      const setup_vertex_t a_cap = vp_prim_line_cut(a, b, td);
++      const setup_vertex_t b_cap = vp_prim_line_cut(a, b, 1.0f - td);
++      const setup_vertex_t a_body = vp_prim_line_cut(a, b, tr);
++      const setup_vertex_t b_body = vp_prim_line_cut(a, b, 1.0f - tr);
++
++      vp_prim_line_quad(o,      a,     a_cap,  ox, oy, sx, sy);
++      vp_prim_line_quad(o + 6,  a_body, b_body, ox, oy, sx, sy);
++      vp_prim_line_quad(o + 12, b_cap, b,      ox, oy, sx, sy);
++      if (arg->flat_lanes)
++         vp_prim_restore_flat(o, out_verts, in[ia], arg->flat_lanes);
++   }
++}
+diff --git a/src/gallium/drivers/vortexpipe/meson.build b/src/gallium/drivers/vortexpipe/meson.build
+index a2b3ddba7d522b4cdb1d82e9bdb197daa3cc9238..50da4732d45620f8612c741ecfd6e411481c9d06 100644
+--- a/src/gallium/drivers/vortexpipe/meson.build
++++ b/src/gallium/drivers/vortexpipe/meson.build
+@@ -79,7 +79,9 @@ foreach vp_xlen : [['32', vp_vortex_build], ['64', vp_vortex_build64]]
+     # the shared ABI/setup/merge math lives in sw/common.
+     depend_files : files(
+         'kernels/gfx_frontend/gfx_frontend_kernel.cpp',
++        'kernels/gfx_frontend/vp_prim_expand_k.h',
+         'kernels/gfx_frontend/Makefile',
++        'vp_prim_expand_abi.h',
+       ) + [
+         vp_vortex_home / 'sw' / 'gfx' / 'gfx_frontend_k.h',
+         vp_vortex_home / 'sw' / 'gfx' / 'gfx_resolve_k.h',
+diff --git a/src/gallium/drivers/vortexpipe/vp_context.c b/src/gallium/drivers/vortexpipe/vp_context.c
+index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeefaf8fbe8e 100644
+--- a/src/gallium/drivers/vortexpipe/vp_context.c
++++ b/src/gallium/drivers/vortexpipe/vp_context.c
+@@ -25,6 +25,7 @@
+ #include "vp_launch.h"
+ #include "vp_raster.h"
+ #include "gfx_frontend_abi.h" /* SETUP_CULL_* device face-cull modes */
++#include "gfx_fs_desc_abi.h"  /* GFX_FS_FLAT_WORDS */
+ 
+ #include "pipe/p_state.h"     /* full struct pipe_compute_state */
+ #include "util/format/u_formats.h"  /* PIPE_FORMAT_* */
+@@ -126,11 +127,17 @@ vp_create_compute_state(struct pipe_context *pipe,
+     * below rewrite what they are given. A miss falls back to the shader
+     * llvmpipe finalized. */
+    struct nir_shader *cs_nir = NULL;
++   bool sw_ray = false;
+    if (state->ir_type == PIPE_SHADER_IR_NIR) {
+-      cs_nir = vp_screen_take_dev_nir(pipe->screen,
+-                                      (struct nir_shader *)state->prog);
+-      if (!cs_nir)
+-         cs_nir = nir_shader_clone(NULL, (struct nir_shader *)state->prog);
++      struct nir_shader *nir = (struct nir_shader *)state->prog;
++      sw_ray = vp_screen_take_sw_ray(pipe->screen, nir);
++      cso->sw_ray = sw_ray;
++      cso->internal_shader = nir->info.internal;
++      if (!sw_ray) {
++         cs_nir = vp_screen_take_dev_nir(pipe->screen, nir);
++         if (!cs_nir)
++            cs_nir = nir_shader_clone(NULL, nir);
++      }
+    }
+ 
+    cso->lp_cso = vp->lp_create_compute_state(pipe, state);
+@@ -158,7 +165,7 @@ vp_create_compute_state(struct pipe_context *pipe,
+        * SBT shader-record pointer relocation at launch. */
+       cso->trace_cmd_slots = vp_scan_trace_cmd_slots(cs_nir);
+       cso->bindless_tex = vp_nir_uses_tex(cs_nir);
+-      if (vp_nir_to_llvm(cs_nir, &ir, NULL, NULL, 1, 0)) {
++      if (vp_nir_to_llvm(cs_nir, &ir, NULL, NULL, 1, 0, false)) {
+          if (vp_compile_vxbin(ir, VP_STARTUP_FS, cso->bindless_tex,
+                               &cso->vxbin, &cso->vxbin_size))
+             vp_dbg("vortexpipe: compiled shader -> %zu-byte .vxbin",
+@@ -177,6 +184,8 @@ vp_create_compute_state(struct pipe_context *pipe,
+                    "shader runs on llvmpipe");
+       }
+       ralloc_free(cs_nir);
++   } else if (sw_ray) {
++      mesa_logw("vortexpipe: software ray-query shader; dispatch runs on llvmpipe");
+    }
+    return cso;
+ }
+@@ -225,6 +234,16 @@ vp_strict_mode(void)
+    return strict;
+ }
+ 
++/* Strict mode refuses unintended llvmpipe fallbacks. Two compute fallbacks
++ * are deliberate: a candidate/any-hit ray-query shader runs lavapipe's
++ * software BVH walk, and lavapipe's internal acceleration-structure builders
++ * are marked internal and use workgroup sizes beyond the device cap. */
++static bool
++vp_intentional_compute_fallback(const struct vp_cso *cso)
++{
++   return cso && (cso->sw_ray || cso->internal_shader);
++}
++
+ static bool vp_build_tex_heap(struct pipe_context *pipe, struct vp_context *vp,
+                               const struct vp_cso *cso, const uint8_t *blob,
+                               uint32_t bytes, struct vp_tex_heap *heap);
+@@ -410,7 +429,7 @@ fallback:
+     * must be treated as out of date from here on -- a resident buffer that
+     * skipped its upload afterwards would serve pre-dispatch bytes. */
+    vp_screen_resident_dirty_all(pipe->screen);
+-   if (vp_strict_mode()) {
++   if (vp_strict_mode() && !vp_intentional_compute_fallback(cso)) {
+       /* Refuse the silent llvmpipe fallback: the test harness catches
+        * mesa_loge and fails the test, instead of green-lighting CPU
+        * execution of a Vortex test. The launch becomes a no-op so the
+@@ -418,8 +437,12 @@ fallback:
+       mesa_loge("vortexpipe: launch_grid: Vortex path unavailable, "
+                 "STRICT mode refuses llvmpipe fallback");
+    } else {
+-      mesa_logw("vortexpipe: launch_grid: falling back to llvmpipe "
+-                "(set MESA_VORTEX_STRICT=1 to fail instead)");
++      if (vp_strict_mode())
++         vp_dbg("vortexpipe: launch_grid: intentional llvmpipe fallback (%s)",
++                cso && cso->sw_ray ? "software ray query" : "internal shader");
++      else
++         mesa_logw("vortexpipe: launch_grid: falling back to llvmpipe "
++                   "(set MESA_VORTEX_STRICT=1 to fail instead)");
+       vp->lp_launch_grid(pipe, info);
+    }
+ }
+@@ -502,11 +525,17 @@ vp_create_vs_state(struct pipe_context *pipe,
+     * below rewrite what they are given. A miss falls back to the shader
+     * llvmpipe finalized. */
+    struct nir_shader *vs_nir = NULL;
++   bool sw_ray = false;
+    if (state->type == PIPE_SHADER_IR_NIR) {
+-      vs_nir = vp_screen_take_dev_nir(pipe->screen,
+-                                      (struct nir_shader *)state->ir.nir);
+-      if (!vs_nir)
+-         vs_nir = nir_shader_clone(NULL, (struct nir_shader *)state->ir.nir);
++      struct nir_shader *nir = (struct nir_shader *)state->ir.nir;
++      sw_ray = vp_screen_take_sw_ray(pipe->screen, nir);
++      cso->sw_ray = sw_ray;
++      cso->internal_shader = nir->info.internal;
++      if (!sw_ray) {
++         vs_nir = vp_screen_take_dev_nir(pipe->screen, nir);
++         if (!vs_nir)
++            vs_nir = nir_shader_clone(NULL, nir);
++      }
+    }
+ 
+    /* The set-0 descriptors the VS reaches, recorded before Gallium takes the
+@@ -524,7 +553,7 @@ vp_create_vs_state(struct pipe_context *pipe,
+    if (vs_nir) {
+       char *ir = NULL;
+       if (vp_nir_to_llvm(vs_nir, &ir,
+-                         &cso->vs_layout, NULL, 1, 0)) {
++                         &cso->vs_layout, NULL, 1, 0, false)) {
+          /* VS links at a distinct base so it co-resides with the FS
+           * (0x80000000) + front end (0x80200000) in one OP_DRAW. */
+          if (vp_compile_vxbin(ir, VP_STARTUP_VS, false, &cso->vxbin, &cso->vxbin_size))
+@@ -541,6 +570,8 @@ vp_create_vs_state(struct pipe_context *pipe,
+                    "vertex stage runs on llvmpipe");
+       }
+       ralloc_free(vs_nir);
++   } else if (sw_ray) {
++      mesa_logw("vortexpipe: software ray-query shader; vertex stage runs on llvmpipe");
+    }
+    return cso;
+ }
+@@ -708,13 +739,14 @@ vp_fs_uses_sw_texop(struct nir_shader *nir)
+  * site. */
+ static struct vp_fs_variant_key
+ vp_fs_key_make(const struct vp_sw_routing *routing, unsigned samples,
+-               uint8_t bgra_mask)
++               uint8_t bgra_mask, bool line_guard)
+ {
+    struct vp_fs_variant_key k;
+    memset(&k, 0, sizeof(k));
+    k.routing = *routing;
+    k.samples = samples ? samples : 1u;
+    k.bgra_mask = bgra_mask;
++   k.line_guard = line_guard;
+    if (k.samples > 1) {
+       k.routing.sw_raster = true;
+    }
+@@ -732,6 +764,7 @@ vp_fs_key_equal(const struct vp_fs_variant_key *a,
+ {
+    return a->samples == b->samples
+        && a->bgra_mask == b->bgra_mask
++       && a->line_guard == b->line_guard
+        && a->routing.sw_tex == b->routing.sw_tex
+        && a->routing.sw_om == b->routing.sw_om
+        && a->routing.sw_raster == b->routing.sw_raster;
+@@ -751,7 +784,7 @@ vp_fs_variant_compile(struct vp_cso *cso, struct vp_fs_variant *v,
+     * also report as a warning. Only the toolchain failing afterwards is an
+     * error, and the caller needs the two apart to say which happened. */
+    if (!vp_nir_to_llvm(cso->fs_nir, &ir, NULL, &v->key.routing, v->key.samples,
+-                       v->key.bgra_mask))
++                       v->key.bgra_mask, v->key.line_guard))
+       return false;
+    /* Co-compile the gfx_sw ABI whenever this variant could call it -- a
+     * routed-to-SW unit, or any shader that samples a texture (a mipmapped
+@@ -772,6 +805,8 @@ vp_fs_variant_compile(struct vp_cso *cso, struct vp_fs_variant *v,
+ static struct vp_fs_variant *
+ vp_fs_variant_get(struct vp_cso *cso, const struct vp_fs_variant_key *key)
+ {
++   if (cso->sw_ray)
++      return NULL;
+    for (unsigned i = 0; i < cso->num_fs_variants; i++) {
+       if (vp_fs_key_equal(&cso->fs_variants[i].key, key))
+          return cso->fs_variants[i].vxbin ? &cso->fs_variants[i] : NULL;
+@@ -800,10 +835,11 @@ vp_fs_variant_get(struct vp_cso *cso, const struct vp_fs_variant_key *key)
+       return NULL;
+    }
+    vp_dbg("vortexpipe: compiled FS variant %u -> %zu bytes "
+-          "(sw_tex=%d sw_om=%d sw_raster=%d samples=%u bgra_mask=0x%x)",
++          "(sw_tex=%d sw_om=%d sw_raster=%d samples=%u bgra_mask=0x%x line_guard=%d)",
+           cso->num_fs_variants - 1, v->vxbin_size,
+           v->key.routing.sw_tex, v->key.routing.sw_om,
+-          v->key.routing.sw_raster, v->key.samples, v->key.bgra_mask);
++          v->key.routing.sw_raster, v->key.samples, v->key.bgra_mask,
++          v->key.line_guard);
+    return v;
+ }
+ 
+@@ -824,6 +860,26 @@ vp_fs_variant_make_resident(struct vp_cso *cso, int want)
+    cso->fs_resident = want;
+ }
+ 
++/* Flat lanes carry raw bits from the provoking vertex; line expansion must
++ * copy them across cut vertices instead of interpolating them. */
++static uint32_t
++vp_fs_flat_lane_mask(struct nir_shader *nir)
++{
++   uint32_t mask = 0;
++   unsigned li = 0;
++   nir_foreach_shader_in_variable(var, nir) {
++      if (var->data.location == VARYING_SLOT_POS)
++         continue;
++      const unsigned nc = glsl_get_components(var->type);
++      const bool is_flat = var->data.interpolation == INTERP_MODE_FLAT;
++      for (unsigned c = 0; c < nc && li < GFX_FS_FLAT_WORDS; c++, li++) {
++         if (is_flat)
++            mask |= 1u << li;
++      }
++   }
++   return mask;
++}
++
+ static void *
+ vp_create_fs_state(struct pipe_context *pipe,
+                    const struct pipe_shader_state *state)
+@@ -874,6 +930,9 @@ vp_create_fs_state(struct pipe_context *pipe,
+        * llvmpipe uses, so the clone matches what the first translation would
+        * otherwise have seen. A miss falls back to cloning llvmpipe's shader,
+        * which is correct in everything but the subgroup width. */
++      cso->sw_ray = vp_screen_take_sw_ray(pipe->screen,
++                                          (struct nir_shader *)state->ir.nir);
++      cso->internal_shader = ((struct nir_shader *)state->ir.nir)->info.internal;
+       cso->fs_nir = vp_screen_take_dev_nir(pipe->screen,
+                                            (struct nir_shader *)state->ir.nir);
+       if (cso->fs_nir) {
+@@ -882,13 +941,14 @@ vp_create_fs_state(struct pipe_context *pipe,
+       } else {
+          cso->fs_nir = nir_shader_clone(NULL, (struct nir_shader *)state->ir.nir);
+       }
++      cso->fs_flat_lanes = vp_fs_flat_lane_mask(cso->fs_nir);
+       /* Prime the single-sample red-first variant here, through the same path a
+        * draw resolves, so a pipeline that only ever needs one pays its compile
+        * at creation rather than inside its first draw. No framebuffer is bound
+        * yet, so a pipeline that turns out to render blue-first compiles its
+        * variant on its first draw instead. */
+       const struct vp_fs_variant_key k0 =
+-         vp_fs_key_make(&cso->fs_routing, 1, 0);
++         vp_fs_key_make(&cso->fs_routing, 1, 0, false);
+       if (!vp_fs_variant_get(cso, &k0)) {
+          mesa_logw("vortexpipe: FS NIR->LLVM unavailable; "
+                    "fragment stage runs on llvmpipe");
+@@ -1445,6 +1505,7 @@ vp_set_framebuffer_state(struct pipe_context *pipe,
+     * far less often than it is drawn to, and a per-draw warning about a whole
+     * render pass is unreadable. */
+    vp->fb_color_ok        = true;
++   vp->fb_depth_ok        = true;
+    vp->fb_color_bgra_mask = 0;
+    for (unsigned i = 0; i < GFX_OM_MAX_RT; i++) {
+       vp->fb_color_format[i] = VX_OM_COLOR_FORMAT_A8R8G8B8;
+@@ -1492,6 +1553,15 @@ vp_set_framebuffer_state(struct pipe_context *pipe,
+       }
+       vp->fb_color_bgra_mask = 0;
+    }
++   if (fb && fb->zsbuf &&
++       (!vp_format_depth_stencil(fb->zsbuf->format) ||
++        (fb->zsbuf->texture &&
++         !vp_format_depth_stencil(fb->zsbuf->texture->format)))) {
++      mesa_logw("vortexpipe: depth/stencil attachment format %d has no device "
++                "path; this render pass runs on llvmpipe",
++                (int)fb->zsbuf->format);
++      vp->fb_depth_ok = false;
++   }
+    vp->lp_set_framebuffer_state(pipe, fb);
+ }
+ 
+@@ -2334,7 +2404,9 @@ vp_build_tex_heap(struct pipe_context *pipe, struct vp_context *vp,
+       if (!v || !v->res->width0 || !v->res->height0)
+          continue;
+       struct pipe_resource *res = v->res;
+-      if (util_format_is_pure_integer(res->format) && !vp_is_int8_rgba(res->format)) {
++      if (!vp_format_sampled(res->format) ||
++          (util_format_is_pure_integer(res->format) &&
++           !vp_is_int8_rgba(res->format))) {
+          mesa_logw("vortexpipe: bindless texture format %s has no device path",
+                    util_format_name(res->format));
+          goto fail;
+@@ -2666,6 +2738,15 @@ vp_set_stencil_ref(struct pipe_context *pipe, const struct pipe_stencil_ref ref)
+    vp->lp_set_stencil_ref(pipe, ref);
+ }
+ 
++static void
++vp_set_min_samples(struct pipe_context *pipe, unsigned min_samples)
++{
++   struct vp_context *vp = vp_reg_get(pipe);
++   vp->min_samples = min_samples;
++   if (vp->lp_set_min_samples)
++      vp->lp_set_min_samples(pipe, min_samples);
++}
++
+ static void
+ vp_set_blend_color(struct pipe_context *pipe,
+                    const struct pipe_blend_color *color)
+@@ -2729,6 +2810,12 @@ vp_create_rasterizer_state(struct pipe_context *pipe,
+       cso->cull_face = s->cull_face;
+       cso->front_ccw = s->front_ccw;
+       cso->scissor   = s->scissor;
++      cso->line_width = s->line_width;
++      cso->point_size = s->point_size;
++      cso->line_rectangular = s->line_rectangular;
++      cso->line_smooth = s->line_smooth;
++      cso->line_stipple_enable = s->line_stipple_enable;
++      cso->point_size_per_vertex = s->point_size_per_vertex;
+       vp_reg_put(lp_cso, cso);
+    }
+    return lp_cso;
+@@ -3275,14 +3362,30 @@ vp_draw_vbo(struct pipe_context *pipe,
+    bool indexed = info->index_size == 2 || info->index_size == 4;
+    /* Triangle strips/fans are translated on the host into a triangle-LIST
+     * index array (vp_gather_topology_u32) and run through the list-native front
+-    * end. Lines/points still fall back to llvmpipe (SW-raster work). */
++    * end. Points and lines run on the device too: prim_expand_k expands them
++    * into triangles before setup_k, so they use the same strict-mode-accepted
++    * path instead of llvmpipe. */
+    bool tristrip = info->mode == MESA_PRIM_TRIANGLE_STRIP ||
+                    info->mode == MESA_PRIM_TRIANGLE_FAN;
+-   /* Primitive restart is resolved in that same translation -- the cut lands in
+-    * the index list the front end consumes, so the device never sees a restart
+-    * index. A restart on a list topology has no strip to cut and stays with
+-    * llvmpipe. */
+-   bool restart_ok = !info->primitive_restart || (tristrip && indexed);
++   bool is_points = info->mode == MESA_PRIM_POINTS;
++   bool is_lines = info->mode == MESA_PRIM_LINES ||
++                   info->mode == MESA_PRIM_LINE_STRIP;
++   bool prim_expand = is_points || is_lines;
++   /* Primitive restart is resolved in the triangle strip/fan translation -- the
++    * cut lands in the index list the front end consumes, so the device never
++    * sees a restart index. Lists ignore primitive restart, so points and line
++    * lists accept it; a restart on a line strip stays with llvmpipe. */
++   bool restart_ok = !info->primitive_restart ||
++                     (tristrip && indexed) || is_points ||
++                     info->mode == MESA_PRIM_LINES;
++   /* The device expands lines as width-wide rectangles. Bresenham, smooth and
++    * stippled lines are not representable that way; refuse them here so they
++    * fall back (or are refused in strict mode) instead of misrendering. */
++   bool line_mode_ok = is_points ||
++      (vp->cur_rast &&
++       vp->cur_rast->line_rectangular &&
++       !vp->cur_rast->line_smooth &&
++       !vp->cur_rast->line_stipple_enable);
+    /* Instancing: a multi-instance draw runs on the device (the VS resolves
+     * gl_InstanceIndex and the whole pipeline runs over instance_count ×
+     * verts-per-instance vertices). Instance-RATE attributes ride the same path:
+@@ -3292,14 +3395,25 @@ vp_draw_vbo(struct pipe_context *pipe,
+       /* a query-based render condition has no host-visible predicate word, and
+        * only llvmpipe's own draw loop can test it */
+       !vp->render_cond_query &&
++      /* The device raster shades once per pixel; per-sample shading needs the
++       * llvmpipe path */
++      vp->min_samples <= 1 &&
+       vp->dev && vs && vs->vxbin && vs->vs_layout.stride &&
+       !indirect && num_draws == 1 &&
+       (info->index_size == 0 || indexed) &&
+       restart_ok && info->instance_count >= 1 &&
+-      (info->mode == MESA_PRIM_TRIANGLES || tristrip) &&
++      (info->mode == MESA_PRIM_TRIANGLES || tristrip || prim_expand) &&
++      line_mode_ok &&
+       draws[0].count > 0;
+ 
+    if (simple) {
++      /* A colour or depth attachment the device path cannot store routes
++       * straight to the fallback label, before the VS-plus-llvmpipe-raster
++       * shortcut, so strict mode refuses it instead of rasterizing on
++       * llvmpipe. */
++      if (!vp->fb_depth_ok || !vp->fb_color_ok)
++         goto llvmpipe;
++
+       uint32_t count  = draws[0].count;
+       uint32_t stride = vs->vs_layout.stride;
+       /* the device draw is indexed whenever it consumes an index buffer: a
+@@ -3356,20 +3470,16 @@ vp_draw_vbo(struct pipe_context *pipe,
+                break;
+             }
+          }
+-         /* A multi-attachment fragment is several exports, and each one re-runs
+-          * the depth/stencil stage. That is only self-consistent while the stage
+-          * cannot change state between them, so a depth- or stencil-WRITING MRT
+-          * draw merges in software. Depth testing is fine: every export tests the
+-          * same unchanged value. The device asserts this rather than trusting the
+-          * driver, in both the RTL and the SimX model. */
+-         if (fs->fs_num_color > 1 && vp->cur_dsa &&
+-             (vp->cur_dsa->depth_write ||
+-              vp->cur_dsa->stencil_writemask[0] ||
+-              vp->cur_dsa->stencil_writemask[1])) {
++         /* The fixed-function output merger has one colour-target bank, so a
++          * multi-attachment fragment merges through the SW OM path. The FS
++          * variant must be compiled for sw_om to select gfx_om_fragment_mrt_sw
++          * and read the per-attachment descriptor array. */
++         if (fs->fs_num_color > 1)
+             routing.sw_om = true;
+-         }
++         const bool line_guard = is_lines && vp->fb_samples == 1;
+          const struct vp_fs_variant_key key =
+-            vp_fs_key_make(&routing, vp->fb_samples, vp->fb_color_bgra_mask);
++            vp_fs_key_make(&routing, vp->fb_samples, vp->fb_color_bgra_mask,
++                           line_guard);
+          fsv = vp_fs_variant_get(fs, &key);
+       }
+ 
+@@ -3463,7 +3573,28 @@ vp_draw_vbo(struct pipe_context *pipe,
+       bool sc_used = vp->sc_valid && vp->cur_rast && vp->cur_rast->scissor;
+ 
+       bool hw_path = vin_ok && !sw_raster && gfx_hw && fsv && vp->fb_color_ok &&
+-                     vp->fb_color && vp->fb_width && vp->fb_height;
++                     vp->fb_depth_ok && vp->fb_color && vp->fb_width &&
++                     vp->fb_height;
++
++      /* Point/line expansion parameters for vp_raster_draw (triangles pass
++       * NULL). num_prims is the total across instances; segs_per_inst splits
++       * the primitive index into per-instance segments on the device. */
++      vp_prim_expand_arg_t pe = { 0 };
++      if (hw_path && prim_expand) {
++         const uint32_t inst_count = info->instance_count ? info->instance_count : 1u;
++         const uint32_t per_inst = is_points ? count :
++            (info->mode == MESA_PRIM_LINE_STRIP
++                ? (count > 1 ? count - 1u : 0u) : count / 2u);
++         pe.topology = is_points ? VP_PRIM_TOPO_POINTS :
++            (info->mode == MESA_PRIM_LINE_STRIP ? VP_PRIM_TOPO_LINE_STRIP
++                                                : VP_PRIM_TOPO_LINES);
++         pe.verts_per_inst = count;
++         pe.segs_per_inst = per_inst;
++         pe.num_prims = per_inst * inst_count;
++         pe.flat_lanes = fs ? fs->fs_flat_lanes : 0u;
++         pe.point_size = vp->cur_rast ? vp->cur_rast->point_size : 1.0f;
++         pe.line_width = vp->cur_rast ? vp->cur_rast->line_width : 1.0f;
++      }
+ 
+       /* Vortex hardware raster + OM path: the VS is folded into the draw —
+        * vp_raster_draw runs it as stage 0, so the whole VS→setup→bin→FF→FS
+@@ -3477,7 +3608,10 @@ vp_draw_vbo(struct pipe_context *pipe,
+           * buffer stays at the render-pass clear) rather than emit a device
+           * "cull all" mode the front end lacks. */
+          uint32_t cull_mode = vp_cull_mode(vp->cur_rast);
+-         if (vp->cur_rast && vp->cur_rast->cull_face == PIPE_FACE_FRONT_AND_BACK) {
++         if (prim_expand)
++            cull_mode = SETUP_CULL_NONE;   /* face culling does not apply */
++         if (!prim_expand && vp->cur_rast &&
++             vp->cur_rast->cull_face == PIPE_FACE_FRONT_AND_BACK) {
+             vp_dbg("vortexpipe: draw_vbo -> cull FRONT_AND_BACK, nothing drawn");
+             vp_unmap_vertex_input(pipe, vxfers, vin.num_bufs);
+             if (ibuf) vx_buffer_release(ibuf);
+@@ -3550,12 +3684,15 @@ vp_draw_vbo(struct pipe_context *pipe,
+          /* Select the per-draw sampled texture from the FS descriptor (multi-
+           * texture); no-op when the FS has no bindless handle. */
+          vp_resolve_tex_from_desc(pipe, vp, fs);
+-         /* An integer texture this driver cannot carry must leave the device path
+-          * before the upload: util_format_read_4ub has no 8-unorm unpack for a
+-          * pure-integer format and would call through a NULL pointer. The test sits
+-          * after the per-draw resolve so it sees the texture this draw samples. */
+-         if (vp->cur_tex && util_format_is_pure_integer(vp->cur_tex->format) &&
+-             !vp_is_int8_rgba(vp->cur_tex->format)) {
++         /* A texture the Vortex sampler cannot carry must leave the device path
++          * before the upload: formats outside the native set would be decoded
++          * through the default A8R8G8B8 path, and a pure-integer format has no
++          * 8-unorm unpack at all. The test sits after the per-draw resolve so
++          * it sees the texture this draw samples. */
++         if (vp->cur_tex &&
++             (!vp_format_sampled(vp->cur_tex->format) ||
++              (util_format_is_pure_integer(vp->cur_tex->format) &&
++               !vp_is_int8_rgba(vp->cur_tex->format)))) {
+             vp_unmap_vertex_input(pipe, vxfers, vin.num_bufs);
+             if (ibuf)  vx_buffer_release(ibuf);
+             goto llvmpipe;
+@@ -3738,7 +3875,8 @@ vp_draw_vbo(struct pipe_context *pipe,
+                                      vp_min_z, vp_max_z,
+                                      sc_used ? &sc_rect : NULL,
+                                      &fs_consts, &vs_consts,
+-                                     use_mrt ? &mrt : NULL);
++                                     use_mrt ? &mrt : NULL,
++                                     prim_expand ? &pe : NULL);
+                if (!drew || !vmask) {
+                   break;
+                }
+@@ -4133,6 +4271,7 @@ vp_context_create(struct pipe_screen *screen, void *priv, unsigned flags)
+    vp->lp_delete_blend_state   = pipe->delete_blend_state;
+    vp->lp_set_blend_color      = pipe->set_blend_color;
+    vp->lp_set_stencil_ref      = pipe->set_stencil_ref;
++   vp->lp_set_min_samples      = pipe->set_min_samples;
+    vp->lp_create_rasterizer_state = pipe->create_rasterizer_state;
+    vp->lp_bind_rasterizer_state   = pipe->bind_rasterizer_state;
+    vp->lp_delete_rasterizer_state = pipe->delete_rasterizer_state;
+@@ -4199,6 +4338,8 @@ vp_context_create(struct pipe_screen *screen, void *priv, unsigned flags)
+    pipe->delete_blend_state   = vp_delete_blend_state;
+    pipe->set_blend_color      = vp_set_blend_color;
+    pipe->set_stencil_ref      = vp_set_stencil_ref;
++   if (vp->lp_set_min_samples)
++      pipe->set_min_samples   = vp_set_min_samples;
+    pipe->create_rasterizer_state = vp_create_rasterizer_state;
+    pipe->bind_rasterizer_state   = vp_bind_rasterizer_state;
+    pipe->delete_rasterizer_state = vp_delete_rasterizer_state;
+diff --git a/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.c b/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.c
+index 477cb92b7b75f5dc8ebd990e6e95d5e4b3464e7b..394bef154cb8141f833935e97794118df46d3bc1 100644
+--- a/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.c
++++ b/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.c
+@@ -55,6 +55,7 @@
+ #define VX_CSR_THREAD_ID       0xCC0   /* SIMD lane id (0..NUM_THREADS-1)  */
+ #define VX_CSR_WARP_ID         0xCC1   /* warp id within the core          */
+ #define VX_CSR_NUM_THREADS     0xFC0   /* threads per warp                 */
++#define VX_CSR_LOCAL_MEM_BASE  0xFC3   /* local memory base address        */
+ 
+ /* RISC-V custom-0 opcode -- vx_barrier lives here (custom-1 is graphics). */
+ #define VP_RISCV_CUSTOM0       11
+@@ -193,6 +194,7 @@ struct vp_tr {
+    bool           is_fs;
+    unsigned       fs_samples;   /* samples per pixel; 1 = single-sample */
+    uint8_t        fs_bgra_mask; /* per-RT: blue-first, not red-first */
++   bool           fs_line_guard; /* expanded-line cap/body overlap guard */
+    LLVMValueRef   fs_in_base;   /* iptr interpolated-varyings area */
+    LLVMValueRef   fs_out_base;  /* iptr output-colour area */
+    struct vp_var  vars[VP_MAXV];
+@@ -4498,11 +4500,21 @@ vs_scan_outputs(struct vp_tr *t, struct nir_shader *nir,
+ {
+    unsigned next = 16;   /* slot 0 reserved for gl_Position */
+    unsigned vs_scalars = 0;
++   int pntc_off = -1;
++   if (out_vs)
++      out_vs->point_size_off = -1;
+    nir_foreach_shader_out_variable(var, nir) {
+       if (t->nvars >= VP_MAXV) { VP_FAIL(t); return; }
+       int off;
+       if (var->data.location == VARYING_SLOT_POS) {
+          off = 0;
++      } else if (var->data.location == VARYING_SLOT_PSIZ) {
++         /* gl_PointSize is a VS-only system output. It must not claim a
++          * varying lane: the FS has no matching input and would shift every
++          * later varying by its component count. Keep it in a fixed trailing
++          * record slot, recorded in the layout for prim_expand_k. */
++         pntc_off = (int)(16u * (1u + VP_VS_MAX_VARYINGS));
++         off = pntc_off;
+       } else {
+          off = (int)next;
+          next += 16;
+@@ -4536,9 +4548,13 @@ vs_scan_outputs(struct vp_tr *t, struct nir_shader *nir,
+                 vs_scalars, VP_RAST_MAX_PLANES);
+       VP_FAIL(t); return;
+    }
+-   t->out_stride = next;   /* 16 * (1 + num_varyings) */
+-   if (out_vs)
++   if (pntc_off >= 0 && next < (unsigned)(pntc_off + 16))
++      next = (unsigned)(pntc_off + 16);
++   t->out_stride = next;   /* 16 * (1 + num_varyings), plus point-size slot if any */
++   if (out_vs) {
+       out_vs->stride = t->out_stride;
++      out_vs->point_size_off = pntc_off;
++   }
+ }
+ 
+ /* Assign each fragment-shader input varying and output a 16-byte slot,
+@@ -5071,6 +5087,193 @@ emit_om_aperture_load(struct vp_tr *t, LLVMValueRef arg)
+       LLVMBuildLShr(t->b, w, LLVMConstInt(t->i32, 16, false), ""), m8, "ap_shift");
+ }
+ 
++/* Does one dense primitive's triangle cover the sample at (px, py)? The
++ * RASTER unit and the SW walk use this same Q15.16 edge evaluation and
++ * top-left rule, so the overlap guard agrees with the coverage that produced
++ * the fragment. */
++static LLVMValueRef
++emit_line_cap_prim_covered(struct vp_tr *t, LLVMValueRef prim_base,
++                           LLVMValueRef pid, LLVMValueRef px, LLVMValueRef py)
++{
++   LLVMTypeRef i1 = LLVMInt1TypeInContext(t->ctx);
++   LLVMValueRef zero = LLVMConstInt(t->i32, 0, false);
++   LLVMValueRef poff = LLVMBuildMul(t->b, pid,
++      LLVMConstInt(t->i32, VP_RAST_PRIM_STRIDE, false), "");
++   LLVMValueRef prim = LLVMBuildAdd(t->b, prim_base,
++                                    vp_to_iptr(t, poff), "capprim");
++   LLVMValueRef ok = LLVMConstInt(i1, 1, false);
++   for (unsigned axis = 0; axis < 3; axis++) {
++      LLVMValueRef ex = emit_load_i32(t, addk(t, prim, axis * 12 + 0));
++      LLVMValueRef ey = emit_load_i32(t, addk(t, prim, axis * 12 + 4));
++      LLVMValueRef ez = emit_load_i32(t, addk(t, prim, axis * 12 + 8));
++      LLVMValueRef e = LLVMBuildAdd(t->b,
++         LLVMBuildAdd(t->b, LLVMBuildMul(t->b, ex, px, ""),
++                            LLVMBuildMul(t->b, ey, py, ""), ""), ez, "cape");
++      LLVMValueRef tl = LLVMBuildOr(t->b,
++         LLVMBuildICmp(t->b, LLVMIntSGT, ex, zero, ""),
++         LLVMBuildAnd(t->b,
++            LLVMBuildICmp(t->b, LLVMIntEQ, ex, zero, ""),
++            LLVMBuildICmp(t->b, LLVMIntSGT, ey, zero, ""), ""), "");
++      LLVMValueRef ge = LLVMBuildICmp(t->b, LLVMIntSGE, e, zero, "");
++      LLVMValueRef gt = LLVMBuildICmp(t->b, LLVMIntSGT, e, zero, "");
++      ok = LLVMBuildAnd(t->b, ok,
++         LLVMBuildSelect(t->b, tl, ge, gt, "capin"), "");
++   }
++   return ok;
++}
++
++/* Any dense primitive kept for one input triangle covers the sample. Clipping
++ * can split a triangle into two dense primitives, so walk its offset range. */
++static LLVMValueRef
++emit_line_cap_tri_covered(struct vp_tr *t, LLVMValueRef fn,
++                          LLVMValueRef off_base, LLVMValueRef cidx,
++                          LLVMValueRef prim_base, LLVMValueRef px,
++                          LLVMValueRef py)
++{
++   LLVMValueRef coff = LLVMBuildMul(t->b, cidx,
++      LLVMConstInt(t->i32, 4, false), "");
++   LLVMValueRef caddr = LLVMBuildAdd(t->b, off_base,
++                                     vp_to_iptr(t, coff), "");
++   LLVMValueRef start = emit_load_i32(t, caddr);
++   LLVMValueRef end = emit_load_i32(t, addk(t, caddr, 4));
++   LLVMBasicBlockRef pre = LLVMGetInsertBlock(t->b);
++   LLVMBasicBlockRef check = LLVMAppendBasicBlockInContext(t->ctx, fn,
++                                                           "linecap.check");
++   LLVMBasicBlockRef body = LLVMAppendBasicBlockInContext(t->ctx, fn,
++                                                          "linecap.body");
++   LLVMBasicBlockRef done = LLVMAppendBasicBlockInContext(t->ctx, fn,
++                                                          "linecap.done");
++   LLVMBuildBr(t->b, check);
++
++   LLVMPositionBuilderAtEnd(t->b, check);
++   LLVMValueRef p_phi = LLVMBuildPhi(t->b, t->i32, "linecap.p");
++   LLVMValueRef f_phi = LLVMBuildPhi(t->b, t->i32, "linecap.f");
++   LLVMBuildCondBr(t->b,
++      LLVMBuildICmp(t->b, LLVMIntULT, p_phi, end, ""), body, done);
++
++   LLVMPositionBuilderAtEnd(t->b, body);
++   LLVMValueRef cov = LLVMBuildSelect(t->b,
++      emit_line_cap_prim_covered(t, prim_base, p_phi, px, py),
++      LLVMConstInt(t->i32, 1, false),
++      LLVMConstInt(t->i32, 0, false), "linecap.cov");
++   LLVMValueRef f_next = LLVMBuildOr(t->b, f_phi, cov, "");
++   LLVMValueRef p_next = LLVMBuildAdd(t->b, p_phi,
++      LLVMConstInt(t->i32, 1, false), "");
++   LLVMBuildBr(t->b, check);
++
++   LLVMValueRef p_in[2] = { start, p_next };
++   LLVMValueRef f_in[2] = { LLVMConstInt(t->i32, 0, false), f_next };
++   LLVMBasicBlockRef in_bb[2] = { pre, body };
++   LLVMAddIncoming(p_phi, p_in, in_bb, 2);
++   LLVMAddIncoming(f_phi, f_in, in_bb, 2);
++
++   LLVMPositionBuilderAtEnd(t->b, done);
++   return f_phi;
++}
++
++/* 0 suppresses an expanded-line body fragment covered by either end cap.
++ * A body triangle is input triangle t with t % 6 in {2, 3}; its caps are the
++ * same line's input triangles q+0, q+1 (start) and q+4, q+5 (end). The dense
++ * pid -> input triangle map comes from setup_k's prefix-offset array, so
++ * clipping keeps the association intact. */
++static LLVMValueRef
++emit_line_guard_allow(struct vp_tr *t, LLVMValueRef fn, LLVMValueRef arg,
++                      LLVMValueRef prim_base, LLVMValueRef pid,
++                      LLVMValueRef px, LLVMValueRef py)
++{
++   LLVMValueRef off_base = emit_arg_i32(t, arg, VP_FS_ARG_LINE_OFFSET);
++   LLVMValueRef ntri = emit_to_i32(t, emit_arg_i32(t, arg,
++                                                   VP_FS_ARG_LINE_NTRI));
++   LLVMValueRef one = LLVMConstInt(t->i32, 1, false);
++   LLVMValueRef lo0 = LLVMConstInt(t->i32, 0, false);
++
++   LLVMBasicBlockRef pre = LLVMGetInsertBlock(t->b);
++   LLVMBasicBlockRef loop = LLVMAppendBasicBlockInContext(t->ctx, fn,
++                                                          "lineguard.search");
++   LLVMBasicBlockRef step = LLVMAppendBasicBlockInContext(t->ctx, fn,
++                                                          "lineguard.step");
++   LLVMBasicBlockRef found = LLVMAppendBasicBlockInContext(t->ctx, fn,
++                                                           "lineguard.found");
++   LLVMBuildBr(t->b, loop);
++
++   LLVMPositionBuilderAtEnd(t->b, loop);
++   LLVMValueRef lo_phi = LLVMBuildPhi(t->b, t->i32, "lineguard.lo");
++   LLVMValueRef hi_phi = LLVMBuildPhi(t->b, t->i32, "lineguard.hi");
++   LLVMValueRef span = LLVMBuildSub(t->b, hi_phi, lo_phi, "");
++   LLVMBuildCondBr(t->b,
++      LLVMBuildICmp(t->b, LLVMIntUGT, span, one, ""), step, found);
++
++   LLVMPositionBuilderAtEnd(t->b, step);
++   LLVMValueRef mid = LLVMBuildLShr(t->b,
++      LLVMBuildAdd(t->b, lo_phi, hi_phi, ""),
++      LLVMConstInt(t->i32, 1, false), "lineguard.mid");
++   LLVMValueRef maddr = LLVMBuildAdd(t->b, off_base,
++      vp_to_iptr(t, LLVMBuildShl(t->b, mid,
++         LLVMConstInt(t->i32, 2, false), "")), "");
++   LLVMValueRef le = LLVMBuildICmp(t->b, LLVMIntULE,
++      emit_load_i32(t, maddr), pid, "");
++   LLVMValueRef lo_next = LLVMBuildSelect(t->b, le, mid, lo_phi, "");
++   LLVMValueRef hi_next = LLVMBuildSelect(t->b, le, hi_phi, mid, "");
++   LLVMBuildBr(t->b, loop);
++
++   LLVMValueRef lo_in[2] = { lo0, lo_next };
++   LLVMValueRef hi_in[2] = { ntri, hi_next };
++   LLVMBasicBlockRef in_bb[2] = { pre, step };
++   LLVMAddIncoming(lo_phi, lo_in, in_bb, 2);
++   LLVMAddIncoming(hi_phi, hi_in, in_bb, 2);
++
++   LLVMPositionBuilderAtEnd(t->b, found);
++   LLVMValueRef tidx = lo_phi;
++   LLVMValueRef rem = LLVMBuildURem(t->b, tidx,
++      LLVMConstInt(t->i32, 6, false), "lineguard.rem");
++   LLVMValueRef is_body = LLVMBuildOr(t->b,
++      LLVMBuildICmp(t->b, LLVMIntEQ, rem,
++                    LLVMConstInt(t->i32, 2, false), ""),
++      LLVMBuildICmp(t->b, LLVMIntEQ, rem,
++                    LLVMConstInt(t->i32, 3, false), ""), "");
++   LLVMValueRef q = LLVMBuildSub(t->b, tidx, rem, "lineguard.q");
++
++   LLVMBasicBlockRef eval = LLVMAppendBasicBlockInContext(t->ctx, fn,
++                                                          "lineguard.eval");
++   LLVMBasicBlockRef skip = LLVMAppendBasicBlockInContext(t->ctx, fn,
++                                                          "lineguard.skip");
++   LLVMBasicBlockRef join = LLVMAppendBasicBlockInContext(t->ctx, fn,
++                                                          "lineguard.join");
++   LLVMBuildCondBr(t->b, is_body, eval, skip);
++
++   LLVMPositionBuilderAtEnd(t->b, eval);
++   LLVMValueRef c0 = emit_line_cap_tri_covered(t, fn, off_base, q,
++                                                prim_base, px, py);
++   LLVMValueRef q1 = LLVMBuildAdd(t->b, q, one, "");
++   LLVMValueRef c1 = emit_line_cap_tri_covered(t, fn, off_base, q1,
++                                                prim_base, px, py);
++   LLVMValueRef q4 = LLVMBuildAdd(t->b, q,
++      LLVMConstInt(t->i32, 4, false), "");
++   LLVMValueRef c4 = emit_line_cap_tri_covered(t, fn, off_base, q4,
++                                                prim_base, px, py);
++   LLVMValueRef q5 = LLVMBuildAdd(t->b, q,
++      LLVMConstInt(t->i32, 5, false), "");
++   LLVMValueRef c5 = emit_line_cap_tri_covered(t, fn, off_base, q5,
++                                                prim_base, px, py);
++   LLVMValueRef any = LLVMBuildOr(t->b,
++      LLVMBuildOr(t->b, c0, c1, ""),
++      LLVMBuildOr(t->b, c4, c5, ""), "");
++   LLVMValueRef allow_eval = LLVMBuildXor(t->b, any, one,
++                                          "lineguard.allow");
++   LLVMBuildBr(t->b, join);
++   LLVMBasicBlockRef eval_end = LLVMGetInsertBlock(t->b);
++
++   LLVMPositionBuilderAtEnd(t->b, skip);
++   LLVMBuildBr(t->b, join);
++
++   LLVMPositionBuilderAtEnd(t->b, join);
++   LLVMValueRef allow = LLVMBuildPhi(t->b, t->i32, "lineguard.ok");
++   LLVMValueRef allow_in[2] = { allow_eval, one };
++   LLVMBasicBlockRef allow_bb[2] = { eval_end, skip };
++   LLVMAddIncoming(allow, allow_in, allow_bb, 2);
++   return allow;
++}
++
+ /* Shade ONE pixel — this lane's. STRAIGHT-LINE by design, like the native FS: a
+  * lane the primitive misses is a helper invocation, so it runs the shader anyway
+  * (its covered neighbours in the quad may shuffle a value out of it for a
+@@ -5085,6 +5288,7 @@ emit_shade_pixel(struct vp_tr *t, LLVMValueRef fn,
+                  LLVMValueRef texstate_ptr, LLVMValueRef omstate_ptr,
+                  LLVMValueRef desc_ptr, LLVMValueRef mrt_ptr,
+                  LLVMValueRef mrt_colors_addr, LLVMValueRef live,
++                 LLVMValueRef shade_ok,
+                  LLVMValueRef pxc, LLVMValueRef pyc, LLVMValueRef cov,
+                  const struct vp_bc_src *bc)
+ {
+@@ -5119,8 +5323,9 @@ emit_shade_pixel(struct vp_tr *t, LLVMValueRef fn,
+        * a value to shuffle; folding the flag into coverage is what drops its
+        * export. The slot lives in the entry block (the SW-raster wrapper shades
+        * inside a loop nest, and a non-static alloca would grow the stack per quad);
+-       * only the reset is per-pixel. */
+-      LLVMBuildStore(t->b, LLVMConstInt(t->i32, 1, false), live);
++       * only the reset is per-pixel. The initial value is 0 for an overlap
++       * fragment the line guard suppressed, so its stores go to the sink too. */
++      LLVMBuildStore(t->b, shade_ok, live);
+       LLVMValueRef cargs[5] = { in_scr, out_scr, texstate_ptr, desc_ptr, live };
+       LLVMBuildCall2(t->b, fs_main_ty, fs_main, cargs, 5, "");
+       cov = LLVMBuildAnd(t->b, cov,
+@@ -5319,6 +5524,38 @@ emit_shade_pixel(struct vp_tr *t, LLVMValueRef fn,
+    }
+ }
+ 
++/* The SimX fragment work distributor re-enters a reused warp at the dispatch
++ * window and skips __vx_cta_entry's prologue, but a launch reset clears the
++ * register file. The wrapper prologue then subtracts its frame from sp = 0,
++ * so every concurrent wave shares one stack frame at the top of memory.
++ * Restore the per-hart stack base on re-entry, keeping the frame offset the
++ * prologue already applied. A valid first-entry sp is at or below the base;
++ * a wrapped re-entry sp is above it, or zero when the frame is empty. */
++static void
++emit_fs_stack_fix(struct vp_tr *t)
++{
++   static const char s[] =
++      "mv x5, sp\n"
++      "beqz x5, 1f\n"
++      "lui x6, 0xffff0\n"
++      "bgeu x6, x5, 2f\n"
++      "1:\n"
++      "csrr x7, 0xf14\n"
++      "slli x7, x7, 13\n"
++      "lui x6, 0xffff0\n"
++      "sub x6, x6, x7\n"
++      "add sp, x5, x6\n"
++      "2:\n";
++   LLVMTypeRef fnty = LLVMFunctionType(LLVMVoidTypeInContext(t->ctx),
++                                       NULL, 0, false);
++   const char *c = "~{x5},~{x6},~{x7},~{memory}";
++   LLVMValueRef ia = LLVMGetInlineAsm(fnty, (char *)s, sizeof(s) - 1,
++      (char *)c, strlen(c),
++      /*HasSideEffects*/ true, false,
++      LLVMInlineAsmDialectATT, false);
++   LLVMBuildCall2(t->b, fnty, ia, NULL, 0, "");
++}
++
+ /* Build kernel_main: the straight-line run-once wrapper that drives the
+  * translated fragment body `fs_main`. RASTER dispatch v2 is PUSH: the raster work
+  * distributor launches one 1-warp fragment CTA per covered-quad wave and seeds
+@@ -5341,6 +5578,7 @@ emit_fs_wrapper(struct vp_tr *t, LLVMValueRef fs_main, LLVMTypeRef fs_main_ty)
+     * colour/depth buffers are reached by the OM unit through its
+     * DCRs, so the kernel only needs the primitive buffer (arg[0]). */
+    LLVMPositionBuilderAtEnd(t->b, entry);
++   emit_fs_stack_fix(t);
+    LLVMValueRef prim_base = emit_arg_i32(t, arg, 0);
+    LLVMValueRef flat_base = emit_arg_i32(t, arg, GFX_FS_ARG_FLAT);
+    /* arg[1] is the resident gfx_sw_texstate_t[] device address (host-filled for
+@@ -5370,17 +5608,39 @@ emit_fs_wrapper(struct vp_tr *t, LLVMValueRef fs_main, LLVMTypeRef fs_main_ty)
+    unsigned nrt = t->fs_num_color ? t->fs_num_color : 1;
+    LLVMValueRef in_scr  = LLVMBuildAlloca(t->b, LLVMArrayType(t->i32, VP_FS_IN_WORDS),
+                                           "fs_in");
+-   LLVMValueRef out_scr = LLVMBuildAlloca(t->b,
+-      LLVMArrayType(t->i32, t->fs_out_words ? t->fs_out_words : 4), "fs_out");
+-   LLVMValueRef in_addr  = LLVMBuildPtrToInt(t->b, in_scr,  t->iptr, "");
+-   LLVMValueRef out_addr = LLVMBuildPtrToInt(t->b, out_scr, t->iptr, "");
+-   LLVMValueRef live     = LLVMBuildAlloca(t->b, t->i32, "fs_live");
++   LLVMValueRef in_addr = LLVMBuildPtrToInt(t->b, in_scr, t->iptr, "");
++   LLVMValueRef out_scr;
++   LLVMValueRef out_addr;
++   LLVMValueRef live    = LLVMBuildAlloca(t->b, t->i32, "fs_live");
+    if (t->sw_om && nrt > 1) {
+       mrt_ptr = LLVMBuildIntToPtr(t->b, emit_arg_i32(t, arg, GFX_FS_ARG_MRT),
+                                   t->ptr, "mrt");
+-      LLVMValueRef col_scr = LLVMBuildAlloca(t->b,
+-         LLVMArrayType(t->i32, nrt), "fs_colors");
+-      mrt_colors_addr = LLVMBuildPtrToInt(t->b, col_scr, t->iptr, "");
++      /* MRT wrapper scratch lives in per-thread local memory instead of the
++       * per-thread stack: the DCache is write-through, so every stack store
++       * (and the read-back of fs_out/fs_colors) hits DRAM. Give each thread a
++       * private slot whose 64B line stride is odd so the lanes in a warp hit
++       * different LMEM banks. */
++      unsigned out_words = t->fs_out_words ? t->fs_out_words : 4u;
++      unsigned color_off = (out_words * 4u + 63u) & ~63u;
++      unsigned stride    = color_off + 64u;
++      if (((stride >> 6) & 1u) == 0)
++         stride += 64u;
++      LLVMValueRef lmem = emit_csr_read(t, VX_CSR_LOCAL_MEM_BASE, "lmem");
++      LLVMValueRef wid  = emit_csr_read(t, VX_CSR_WARP_ID, "wid");
++      LLVMValueRef tid  = emit_csr_read(t, VX_CSR_THREAD_ID, "tid");
++      LLVMValueRef nt   = emit_csr_read(t, VX_CSR_NUM_THREADS, "nt");
++      LLVMValueRef slot = LLVMBuildAdd(t->b, LLVMBuildMul(t->b, wid, nt, ""),
++                                       tid, "slot");
++      LLVMValueRef off  = LLVMBuildMul(t->b, slot,
++         LLVMConstInt(t->i32, stride, false), "slotoff");
++      out_addr = LLVMBuildAdd(t->b, lmem, off, "fs_out_addr");
++      out_scr  = LLVMBuildIntToPtr(t->b, out_addr, t->ptr, "fs_out");
++      mrt_colors_addr = LLVMBuildAdd(t->b, out_addr,
++         LLVMConstInt(t->i32, color_off, false), "fs_colors_addr");
++   } else {
++      out_scr = LLVMBuildAlloca(t->b,
++         LLVMArrayType(t->i32, t->fs_out_words ? t->fs_out_words : 4), "fs_out");
++      out_addr = LLVMBuildPtrToInt(t->b, out_scr, t->iptr, "");
+    }
+ 
+    /* Read this lane's pre-seeded PIXEL payload from the window (GETW): one lane is
+@@ -5407,12 +5667,16 @@ emit_fs_wrapper(struct vp_tr *t, LLVMValueRef fs_main, LLVMTypeRef fs_main_ty)
+       vp_to_iptr(t, LLVMBuildMul(t->b, pid,
+          LLVMConstInt(t->i32, GFX_FS_FLAT_WORDS * 4u, false), "")), "flat");
+ 
++   LLVMValueRef allow = LLVMConstInt(t->i32, 1, false);
++   if (t->fs_line_guard)
++      allow = emit_line_guard_allow(t, fn, arg, prim_base, pid, px, py);
++
+    /* HW raster: edge values are recomputed in-shader from prim[pid]'s edge planes
+     * (the window carries only pos + pid; P2 dropped the bcoord payload). */
+    struct vp_bc_src bc = { .from_window = true, .quad_addr = NULL, .sub = NULL };
+    emit_shade_pixel(t, fn, fs_main, fs_main_ty, prim, flat, in_scr, out_scr,
+                     in_addr, out_addr, texstate_ptr, omstate_ptr, desc_ptr,
+-                    mrt_ptr, mrt_colors_addr, live, px, py, cov, &bc);
++                    mrt_ptr, mrt_colors_addr, live, allow, px, py, cov, &bc);
+ 
+    LLVMBuildRetVoid(t->b);
+    return fn;
+@@ -5489,6 +5753,7 @@ emit_fs_wrapper_sw_raster(struct vp_tr *t, LLVMValueRef fs_main,
+    /* entry: read the arg block + per-lane scratch (counters/quads in allocas so
+     * mem2reg promotes the loop induction; no hand-built phi). */
+    LLVMPositionBuilderAtEnd(t->b, entry);
++   emit_fs_stack_fix(t);
+    LLVMValueRef prim_base = emit_arg_i32(t, arg, 0);
+    LLVMValueRef flat_base = emit_arg_i32(t, arg, GFX_FS_ARG_FLAT);
+    /* arg[1] = resident texstate for any textured draw (HW-tex reads logdim from
+@@ -5689,13 +5954,17 @@ emit_fs_wrapper_sw_raster(struct vp_tr *t, LLVMValueRef fs_main,
+          LLVMBuildLShr(t->b, pos_mask, sub, ""), one, "cov");
+    }
+ 
++   LLVMValueRef allow = LLVMConstInt(t->i32, 1, false);
++   if (t->fs_line_guard)
++      allow = emit_line_guard_allow(t, fn, arg, prim_base, pid, px, py);
++
+    struct vp_bc_src bc = { .from_window = false, .quad_addr = quad_addr,
+                            .sub = sub,
+                            .bcoord_word0 = ms ? 5u : 1u,
+                            .sample_mask = smask };
+    emit_shade_pixel(t, fn, fs_main, fs_main_ty, prim, flat, in_scr, out_scr,
+                     in_addr, out_addr, texstate_ptr, omstate_ptr, desc_ptr,
+-                    mrt_ptr, mrt_colors_addr, live, px, py, cov, &bc);
++                    mrt_ptr, mrt_colors_addr, live, allow, px, py, cov, &bc);
+    /* builder is now at emit_shade_pixel's trailing fall-through block. */
+    LLVMBuildBr(t->b, qinc);
+ 
+@@ -5719,7 +5988,7 @@ bool
+ vp_nir_to_llvm(struct nir_shader *nir, char **out_ir,
+                struct vp_vs_layout *out_vs,
+                const struct vp_sw_routing *routing,
+-               unsigned samples, uint8_t bgra_mask)
++               unsigned samples, uint8_t bgra_mask, bool line_guard)
+ {
+    if (out_ir)
+       *out_ir = NULL;
+@@ -5794,6 +6063,7 @@ vp_nir_to_llvm(struct nir_shader *nir, char **out_ir,
+     * so the order the shader packs is the order that reaches memory -- and the
+     * targets of one draw need not agree, so this is a mask. */
+    t.fs_bgra_mask = t.is_fs ? bgra_mask : 0u;
++   t.fs_line_guard = t.is_fs && line_guard && t.fs_samples == 1;
+    t.ctx   = LLVMContextCreate();
+    t.mod   = LLVMModuleCreateWithNameInContext("vortex_shader", t.ctx);
+    LLVMSetTarget(t.mod, vp_target_triple());
+diff --git a/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.h b/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.h
+index e4ad0f48cd5e9526a59fc59ad5c8f9bd8e1e6805..e59d502c7310cc597ae912c0e8d7af343bb2611a 100644
+--- a/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.h
++++ b/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.h
+@@ -29,6 +29,7 @@ struct vp_vs_layout {
+    unsigned num_varyings;                    /* generic varyings (after POS) */
+    int      varying_loc[VP_VS_MAX_VARYINGS];  /* VARYING_SLOT_* per varying */
+    unsigned varying_comps[VP_VS_MAX_VARYINGS];/* component count per varying */
++   int      point_size_off;                  /* gl_PointSize slot offset, or -1 */
+    bool     needs_vertex_input;              /* VS fetches vertex attributes */
+ };
+ 
+@@ -52,11 +53,12 @@ struct vp_sw_routing {
+  * attachment, one bit per render target (clear = red in the low byte, set =
+  * blue); all three are ignored for VS/compute. Two fragment shaders differing
+  * only in these are different kernels, which is why they are translation inputs
+- * rather than draw-time arguments. */
++ * rather than draw-time arguments. `line_guard` adds the expanded-line
++ * cap/body overlap guard to a single-sample fragment wrapper. */
+ bool vp_nir_to_llvm(struct nir_shader *nir, char **out_ir,
+                     struct vp_vs_layout *out_vs,
+                     const struct vp_sw_routing *routing,
+-                    unsigned samples, uint8_t bgra_mask);
++                    unsigned samples, uint8_t bgra_mask, bool line_guard);
+ 
+ /* Release a string returned via vp_nir_to_llvm()'s out_ir. */
+ void vp_free_ir(char *ir);
+@@ -126,6 +128,14 @@ void vp_free_ir(char *ir);
+  * static_asserts this against the ABI struct. */
+ #define VP_RAST_PRIM_STRIDE 212
+ 
++/* Line-overlap guard arg slots (driver-internal, after the SDK's GFX_FS_ARG_*
++ * slots). A line draw puts the setup prefix-offset array at OFFSET and the
++ * input-triangle count at NTRI, so the fragment wrapper can map a dense
++ * primitive id back to its input triangle and test the neighbouring end caps. */
++#define VP_FS_ARG_LINE_OFFSET 13u
++#define VP_FS_ARG_LINE_NTRI   14u
++#define VP_FS_ARG_COUNT       (VP_FS_ARG_LINE_NTRI + 1u)
++
+ /* A descriptor a compute kernel reaches through set-0's descriptor
+  * buffer (constant-buffer index 1):
+  *  - VP_DESC_BUFFER: an SSBO -- lp_jit_buffer{ptr,size} at `offset`.
+diff --git a/src/gallium/drivers/vortexpipe/vp_prim_expand_abi.h b/src/gallium/drivers/vortexpipe/vp_prim_expand_abi.h
+new file mode 100755
+index 0000000000000000000000000000000000000000..dd1534724a09e4414bcf14dd2505e532ecc9dcba
+--- /dev/null
++++ b/src/gallium/drivers/vortexpipe/vp_prim_expand_abi.h
+@@ -0,0 +1,49 @@
++/*
++ * Copyright © 2026  Vortex GPGPU
++ * SPDX-License-Identifier: MIT
++ *
++ * vp_prim_expand -- host/device ABI for point and line primitive expansion.
++ *
++ * The gfx front end is triangle-native. Points and lines are expanded on the
++ * device into two triangles each before setup_k, so they use the same clip,
++ * setup, binning, RASTER, FS and OM path as triangles instead of taking the
++ * llvmpipe fallback that strict mode refuses. Shared between the host draw
++ * path and prim_expand_k.
++ */
++
++#ifndef VP_PRIM_EXPAND_ABI_H
++#define VP_PRIM_EXPAND_ABI_H
++
++#include <stdint.h>
++
++enum vp_prim_topology {
++   VP_PRIM_TOPO_TRIANGLES = 0,
++   VP_PRIM_TOPO_POINTS,
++   VP_PRIM_TOPO_LINES,
++   VP_PRIM_TOPO_LINE_STRIP,
++};
++
++/* Expanded triangle counts per primitive: points are one quad; lines are two
++ * short end-cap quads plus a recessed body quad. Long line quads lose cap
++ * slope precision in the shared Q15.16 edge setup, so the caps need small
++ * triangles that keep the cap gradient large. */
++#define VP_PRIM_EXPAND_TRIS_POINTS 2u
++#define VP_PRIM_EXPAND_TRIS_LINES  6u
++
++typedef struct {
++   uint64_t verts_in_addr;   /* input setup_vertex_t[total_verts] (expand_k out) */
++   uint64_t verts_out_addr;  /* setup_vertex_t[]: points 6, lines 18 per prim */
++   uint64_t vsrec_addr;      /* VS output records (per-vertex gl_PointSize) */
++   uint32_t topology;        /* enum vp_prim_topology */
++   uint32_t num_prims;       /* points/segments to expand, all instances */
++   uint32_t flat_lanes;      /* bit N: varying lane N is flat */
++   uint32_t verts_per_inst;  /* input vertices per instance */
++   uint32_t segs_per_inst;   /* primitives per instance (nonzero) */
++   uint32_t vstride;         /* bytes per VS output record */
++   int32_t  point_size_off;  /* gl_PointSize byte offset in the record, or -1 */
++   float    point_size;      /* point size when point_size_off < 0 */
++   float    line_width;
++   float    vp_sx, vp_sy;    /* viewport ndc->pixel scale (sign = orientation) */
++} vp_prim_expand_arg_t;
++
++#endif /* VP_PRIM_EXPAND_ABI_H */
+diff --git a/src/gallium/drivers/vortexpipe/vp_private.h b/src/gallium/drivers/vortexpipe/vp_private.h
+index 4a5a90729a5336c1fb11fcc8c00311ab300b0612..7d74a4a5b1a6722576989235e82d5905fce52228 100644
+--- a/src/gallium/drivers/vortexpipe/vp_private.h
++++ b/src/gallium/drivers/vortexpipe/vp_private.h
+@@ -59,6 +59,10 @@ struct vp_screen {
+     * so the device gets its own copy lowered for the warp. */
+    struct hash_table *dev_nir;
+    simple_mtx_t       dev_nir_lock;
++   /* Finalized shaders that need lavapipe's software ray-query traversal and
++    * must not be translated for the Vortex device path. Keyed by the NIR
++    * pointer handed to create_*_state and consumed by vp_screen_take_sw_ray. */
++   struct hash_table *sw_ray_nir;
+ 
+    /* Device caps cached at screen open. Used by the launch + draw paths
+     * to refuse workloads the hardware can't run as one CTA, and to gate
+@@ -185,6 +189,11 @@ void vp_screen_resident_dirty_all(struct pipe_screen *screen);
+  * acceleration structure is transcoded to the RTU scene format or copied. */
+ bool vp_screen_has_rtu(struct pipe_screen *screen);
+ 
++/* Native Vortex format gates. Formats outside these sets are still reported as
++ * supported through the llvmpipe fallback, so callers must route them there. */
++bool vp_format_sampled(enum pipe_format format);
++bool vp_format_depth_stencil(enum pipe_format format);
++
+ /* Acceleration-structure relocation, shared by the dispatch and the draw. A
+  * BVH holds absolute links to the structures below it, so it cannot be handed
+  * to the device as host bytes or as a plain copy -- the links are rewritten as
+@@ -216,6 +225,9 @@ struct vp_fs_variant_key {
+     * blue channel in the low byte. A mask rather than a flag because the set
+     * may mix formats that disagree, and it is still one scalar to compare. */
+    uint8_t              bgra_mask;
++   /* Expanded lines draw a recessed body under two end-cap quads; the guard
++    * makes a body fragment yield to a covering cap so overlap shades once. */
++   bool                 line_guard;
+ };
+ 
+ /* One compiled fragment shader: its image, and the device residency handles
+@@ -231,8 +243,8 @@ struct vp_fs_variant {
+ /* Routing is fixed per shader (caps + env + NIR) and the channel order is fixed
+  * by the render pass the pipeline was created against, so the only live
+  * dimension is the sample count, and Vulkan offers few of those. A small fixed
+- * array needs no recency bookkeeping. */
+-#define VP_MAX_FS_VARIANTS 4
++ * array needs no recency bookkeeping. Line draws add one guarded variant. */
++#define VP_MAX_FS_VARIANTS 8
+ 
+ struct vp_cso {
+    void  *lp_cso;          /* llvmpipe's shader-state object */
+@@ -287,6 +299,11 @@ struct vp_cso {
+    unsigned fs_num_color;
+    /* The shader supplies gl_FragDepth, which rules out early-Z. */
+    bool     fs_writes_depth;
++   /* Candidate ray-query shader runs on lavapipe's software BVH walk. */
++   bool     sw_ray;
++   /* Lavapipe-internal shader (meta pipeline, e.g. acceleration-structure builder). */
++   bool     internal_shader;
++   uint32_t fs_flat_lanes;   /* bit N: FS input varying lane N is flat */
+ };
+ 
+ /* Captured + VX-encoded output-merger state. create_*_state
+@@ -333,6 +350,12 @@ struct vp_rast_cso {
+    unsigned cull_face;         /* PIPE_FACE_{NONE,FRONT,BACK,FRONT_AND_BACK} */
+    bool     front_ccw;         /* front face is counter-clockwise */
+    bool     scissor;           /* clip to the bound scissor rect */
++   float    line_width;        /* line rectangle width in pixels */
++   float    point_size;        /* point size when no per-vertex gl_PointSize */
++   bool     line_rectangular;  /* rectangular lines (not Bresenham) */
++   bool     line_smooth;       /* smooth (anti-aliased) lines */
++   bool     line_stipple_enable;
++   bool     point_size_per_vertex;
+ };
+ 
+ /* Captured texture-sampler state, VX TEX-encoded. lavapipe
+@@ -440,6 +463,9 @@ struct vp_context {
+     * RG8 set it because the merger reads their channels from the high lanes,
+     * not because those attachments are blue-first. */
+    bool           fb_color_ok;
++   /* fb_depth_ok is false when the bound depth/stencil attachment's format is
++    * not one the device path can carry; the pass falls back to llvmpipe. */
++   bool           fb_depth_ok;
+    uint8_t        fb_color_bgra_mask;
+    /* Each attachment's storage format, as the merger encodes it, and its texel
+     * width. Anything but A8R8G8B8 forces the software merger -- the
+@@ -536,6 +562,10 @@ struct vp_context {
+    unsigned              fb_width, fb_height;
+    uint8_t               fb_viewmask;         /* multiview: one bit per view */
+    unsigned              fb_samples;     /* samples per pixel; 1 = single-sample */
++   /* Per-sample shading count from set_min_samples. Above 1 the device
++    * raster's single per-pixel shade cannot represent it; the draw falls back
++    * to llvmpipe. */
++   unsigned              min_samples;
+    /* All bound colour attachments (fb_color == fb_cbufs[0]). A draw to
+     * >1 attachment renders each into its own resident device buffer and writes
+     * each back at sync. */
+@@ -612,6 +642,7 @@ struct vp_context {
+                                const struct pipe_blend_color *);
+    void  (*lp_set_stencil_ref)(struct pipe_context *,
+                                const struct pipe_stencil_ref);
++   void  (*lp_set_min_samples)(struct pipe_context *, unsigned);
+    /* Rasterizer state: face cull + front-face winding for the device
+     * front end (see vp_rast_cso). Captured at create time (the winding /
+     * cull mask are only in pipe_rasterizer_state there); everything else
+@@ -704,6 +735,10 @@ void  vp_reg_del(const void *key);
+ struct nir_shader *vp_screen_take_dev_nir(struct pipe_screen *screen,
+                                           struct nir_shader *finalized);
+ 
++/* True if this finalized shader was routed to the software ray-query path and
++ * must not be translated to a Vortex kernel. Consumes the flag. */
++bool vp_screen_take_sw_ray(struct pipe_screen *screen, struct nir_shader *finalized);
++
+ /* Installed by vp_screen.c onto the llvmpipe screen's context_create. */
+ struct pipe_context *vp_context_create(struct pipe_screen *screen,
+                                        void *priv, unsigned flags);
+diff --git a/src/gallium/drivers/vortexpipe/vp_raster.cpp b/src/gallium/drivers/vortexpipe/vp_raster.cpp
+index e8a47a05c7a3e03ce1a4c629e4587eccbe94635d..b27ef9531b7c11723383ec40dab734672e782e45 100644
+--- a/src/gallium/drivers/vortexpipe/vp_raster.cpp
++++ b/src/gallium/drivers/vortexpipe/vp_raster.cpp
+@@ -31,6 +31,7 @@
+ 
+ #include "graphics.h"            /* vortex::graphics::rast_prim_t / rast_tile_header_t */
+ #include "gfx_frontend_abi.h"    /* pipe_arg_t, setup_vertex_t, PIPE_STAGE_*, SETUP_* */
++#include "vp_prim_expand_abi.h"  /* point/line expansion args */
+ #include "gfx_sw_abi.h"          /* gfx_sw_texstate_t — SW sampler descriptor */
+ #include "gallivm/lp_bld_jit_types.h"  /* struct lp_jit_buffer (descriptor layout) */
+ 
+@@ -161,7 +162,7 @@ struct vp_raster_pool {
+     * the device once and reused across every draw (it never changes), instead
+     * of reloaded per draw. */
+    vx_module_h fe_module;
+-   vx_kernel_h k_expand, k_setup, k_binning, k_resolve;
++   vx_kernel_h k_expand, k_setup, k_binning, k_resolve, k_prim_expand;
+    /* SW sampler / output-merger: small resident descriptors the FS reads
+     * (tex via arg[1], om via arg[2]) when the unit is routed to software;
+     * created once, rewritten per draw. */
+@@ -186,6 +187,7 @@ vp_raster_pool_destroy(struct vp_raster_pool *pool)
+       if (b) vx_buffer_release(b);
+    if (pool->texstate_buf) vx_buffer_release(pool->texstate_buf);
+    if (pool->omstate_buf)  vx_buffer_release(pool->omstate_buf);
++   if (pool->k_prim_expand) vx_kernel_release(pool->k_prim_expand);
+    if (pool->k_resolve) vx_kernel_release(pool->k_resolve);
+    if (pool->k_binning) vx_kernel_release(pool->k_binning);
+    if (pool->k_setup)   vx_kernel_release(pool->k_setup);
+@@ -213,7 +215,8 @@ vp_pool_module(vx_device_h dev, struct vp_raster_pool *pool)
+    if (vx_module_get_kernel(pool->fe_module, "expand_k", &pool->k_expand) != VX_SUCCESS ||
+        vx_module_get_kernel(pool->fe_module, "setup_k", &pool->k_setup) != VX_SUCCESS ||
+        vx_module_get_kernel(pool->fe_module, "binning_k", &pool->k_binning) != VX_SUCCESS ||
+-       vx_module_get_kernel(pool->fe_module, "msaa_resolve_k", &pool->k_resolve) != VX_SUCCESS) {
++       vx_module_get_kernel(pool->fe_module, "msaa_resolve_k", &pool->k_resolve) != VX_SUCCESS ||
++       vx_module_get_kernel(pool->fe_module, "prim_expand_k", &pool->k_prim_expand) != VX_SUCCESS) {
+       /* Drop the module rather than leave it cached: a later call would find
+        * fe_module set, return success, and launch through a null kernel. */
+       mesa_loge("vortexpipe: raster: front-end module is missing a kernel entry");
+@@ -376,13 +379,12 @@ vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+                const struct vp_scissor_rect *scissor,
+                const struct vp_fs_consts *fs_consts,
+                const struct vp_fs_consts *vs_consts,
+-               const struct vp_mrt_params *mrt)
++               const struct vp_mrt_params *mrt,
++               const vp_prim_expand_arg_t *prim)
+ {
+-   /* A draw targeting >1 colour attachment exports once per attachment, and the
+-    * merger carries per-attachment state selected by the attachment index the
+-    * export address carries. Whether that is legal depends on depth/stencil
+-    * WRITE state, which this function cannot see -- the caller decides and says
+-    * so through sw_om, because the FS had to be translated for the same answer. */
++   /* A draw targeting >1 colour attachment merges through SW OM: the
++    * fixed-function OM has one colour-target bank. The caller sets sw_om in the
++    * FS variant key, because the FS had to be translated for the same answer. */
+    const bool mrt_active = mrt && mrt->num_color > 1;
+    /* Instancing: the draw runs the whole VS -> expand -> setup -> bin -> raster
+     * pipeline over instance_count × verts_per_instance vertices (each instance is
+@@ -393,10 +395,24 @@ vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+    const uint32_t inst_count = instance_count ? instance_count : 1;
+    const uint32_t verts_per_instance = vertex_count;
+    const uint32_t total_verts = verts_per_instance * inst_count;
+-   const uint32_t num_tris = total_verts / 3;
+-   if (num_tris == 0) {
+-      mesa_logw("vortexpipe: raster: draw has no complete triangles");
+-      return false;
++   /* Points/lines arrive as a vertex stream that prim_expand_k turns into
++    * triangles before setup_k (one quad per point, two cap quads plus a
++    * recessed body quad per line); triangles go straight through. */
++   const bool expand_prims = prim && prim->topology != VP_PRIM_TOPO_TRIANGLES;
++   uint32_t num_tris;
++   if (expand_prims) {
++      if (prim->num_prims == 0)
++         return true;   /* nothing to rasterize (e.g. a one-vertex line list) */
++      const uint32_t tris_per =
++         (prim->topology == VP_PRIM_TOPO_POINTS) ? VP_PRIM_EXPAND_TRIS_POINTS
++                                                 : VP_PRIM_EXPAND_TRIS_LINES;
++      num_tris = prim->num_prims * tris_per;
++   } else {
++      num_tris = total_verts / 3;
++      if (num_tris == 0) {
++         mesa_logw("vortexpipe: raster: draw has no complete triangles");
++         return false;
++      }
+    }
+    if (!pool) {
+       mesa_loge("vortexpipe: raster: no front-end pool");
+@@ -437,7 +453,7 @@ vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+    /* The front-end working set + colour/depth/texture buffers are resident
+     * (pool- / context-owned); only the per-draw VS-output + vertex-input
+     * buffers are owned here. */
+-   vx_buffer_h vsbuf = NULL, tbuf = NULL, fabuf = NULL;
++   vx_buffer_h vsbuf = NULL, tbuf = NULL, fabuf = NULL, expbuf = NULL;
+    /* Borrowed from the screen's residency table -- one per distinct vertex
+     * buffer, resident for the resource's life rather than the draw's. */
+    vx_buffer_h vbufs_dev[8] = { NULL };
+@@ -476,7 +492,7 @@ vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+    /* kernels resolved from the residency caches below (the modules persist
+     * across draws — caller-owned VS/FS slots + the pool's front end). */
+    vx_kernel_h k_vs = NULL, kbuf = NULL, k_expand = NULL, k_setup = NULL,
+-               k_binning = NULL;
++               k_binning = NULL, k_prim_expand = NULL;
+ 
+    {
+       vx_queue_info_t qi = { sizeof(qi), NULL, VX_QUEUE_PRIORITY_NORMAL, 0 };
+@@ -510,6 +526,7 @@ vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+       k_expand  = pool->k_expand;
+       k_setup   = pool->k_setup;
+       k_binning = pool->k_binning;
++      k_prim_expand = pool->k_prim_expand;
+ 
+       uint64_t nt = 1, nw = 1, nc = 1;
+       VP_CHECK(vx_device_query(dev, VX_CAPS_NUM_THREADS, &nt), "vx_device_query(NUM_THREADS)");
+@@ -538,13 +555,16 @@ vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+       uint32_t one = 1, gdim[1] = { 1 }, bdim[1] = { 1 };
+       VP_CHECK(vx_device_max_occupancy_grid(dev, 1, &one, gdim, bdim),
+                "vx_device_max_occupancy_grid");
+-      const uint32_t T = bdim[0];
++      const uint32_t Tmax = bdim[0];
+       const uint32_t G = gdim[0];
++      /* Small draws use one warp; spare warps only run stack prologues. */
++      const uint32_t T = (num_tris <= (uint32_t)nt && num_bins <= 1u && (uint32_t)nt <= Tmax)
++                         ? (uint32_t)nt : Tmax;
+ 
+       /* Lay out (or reuse) the persistent front-end working set, then build
+        * the shared pipe_arg_t from the pool's cached device addresses plus
+        * this draw's counts. */
+-      if (!vp_pool_ensure(dev, pool, num_tris, num_bins, keys_cap, T)) {
++      if (!vp_pool_ensure(dev, pool, num_tris, num_bins, keys_cap, Tmax)) {
+          mesa_loge("vortexpipe: raster: front-end pool sizing failed");
+          goto done;
+       }
+@@ -578,6 +598,27 @@ vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+       for (uint32_t i = 0; i < nvary; i++)
+          earg.varying_comps[i] = layout->varying_comps[i];
+ 
++      /* Point/line expansion: expand_k filled arg.verts_addr with the input
++       * vertex records; prim_expand_k writes the expanded triangle list into a
++       * per-draw buffer that setup_k and binning consume. */
++      vp_prim_expand_arg_t pexp{};
++      if (expand_prims) {
++         VP_CHECK(vx_buffer_create(dev, (size_t)3u * num_tris * sizeof(setup_vertex_t),
++                                   0, &expbuf), "vx_buffer_create(prim_expand)");
++         uint64_t exp_dev = 0;
++         VP_CHECK(vx_buffer_address(expbuf, &exp_dev),
++                  "vx_buffer_address(prim_expand)");
++         pexp = *prim;
++         pexp.verts_in_addr  = arg.verts_addr;
++         pexp.verts_out_addr = exp_dev;
++         pexp.vsrec_addr     = vs_out_dev;
++         pexp.vstride        = layout->stride;
++         pexp.point_size_off = layout->point_size_off;
++         pexp.vp_sx          = vp_sx;
++         pexp.vp_sy          = vp_sy;
++         arg.verts_addr = exp_dev;
++      }
++
+       /* Colour + depth are render-pass-resident (color_dev / depth_dev) and the
+        * texture is residency-cached (tex_dev) — all owned + uploaded once by the
+        * caller. The OM/TEX units reach them through their DCRs; there is no
+@@ -590,12 +631,19 @@ vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+        * texstate/omstate descriptors (arg[1]/[2]); SW raster adds the tile-walk
+        * counts (arg[3..8]); and the resident FS descriptor table
+        * (arg[GFX_FS_ARG_DESC]). The HW path reaches colour/depth via the OM DCRs. */
+-      uint64_t argblk[GFX_FS_ARG_FLAT + 1] = { 0 };
++      uint64_t argblk[VP_FS_ARG_COUNT] = { 0 };
+       argblk[0] = prim_dev;
+       /* Flat varyings ride beside the primitive buffer, indexed by the same
+        * primitive id. The fragment kernel reads it only for a shader that
+        * declares a flat input; every other kernel leaves the slot untouched. */
+       argblk[GFX_FS_ARG_FLAT] = arg.flat_addr;
++      /* Line draws only: setup_k's input-triangle prefix offsets and the input
++       * triangle count, for the fragment wrapper's cap/body overlap guard. */
++      if (prim && (prim->topology == VP_PRIM_TOPO_LINES ||
++                   prim->topology == VP_PRIM_TOPO_LINE_STRIP)) {
++         argblk[VP_FS_ARG_LINE_OFFSET] = arg.offset_addr;
++         argblk[VP_FS_ARG_LINE_NTRI]   = num_tris;
++      }
+ 
+       /* OM aperture geometry: pad the render target to a power of two on each axis
+        * so a fragment export's address is a shift, not a multiply. record_shift 3 =
+@@ -1170,7 +1218,7 @@ vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+       const uint32_t NSTAGE = 9;
+       const uint32_t sgrid[NSTAGE] = { G, 1, G,  G, 1, G,  G, 1, G };
+       pipe_arg_t       kargs[NSTAGE];
+-      vx_launch_info_t vsli{}, eli{}, li[NSTAGE], fli{};
++      vx_launch_info_t vsli{}, eli{}, pli{}, li[NSTAGE], fli{};
+ 
+       /* stage 0: vertex shader (one thread per vertex). */
+       vsli.struct_size = sizeof(vsli); vsli.kernel = k_vs;
+@@ -1181,6 +1229,12 @@ vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+       eli.args_host = &earg; eli.args_size = sizeof(earg);
+       eli.ndim = 1; eli.grid_dim[0] = G; eli.block_dim[0] = T;
+ 
++      if (expand_prims) {
++         pli.struct_size = sizeof(pli); pli.kernel = k_prim_expand;
++         pli.args_host = &pexp; pli.args_size = sizeof(pexp);
++         pli.ndim = 1; pli.grid_dim[0] = G; pli.block_dim[0] = T;
++      }
++
+       for (uint32_t s = 0; s < NSTAGE; ++s) {
+          kargs[s] = arg; kargs[s].stage = s;
+          li[s] = vx_launch_info_t{};
+@@ -1277,6 +1331,7 @@ vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+ 
+       LAUNCH(&vsli);   /* stage 0: vertex shader (folded into the draw) */
+       LAUNCH(&eli);
++      if (expand_prims) LAUNCH(&pli);   /* points/lines -> triangle list */
+       for (uint32_t s = 0; s < NSTAGE; ++s) LAUNCH(&li[s]);
+ 
+       /* FF RASTER producer config — skipped when raster is routed to software
+@@ -1440,6 +1495,7 @@ done:
+    /* After the finish above, never before: the BVH uploads are asynchronous and
+     * read the staging blobs this frees. */
+    vp_as_end(asc);
++   if (expbuf) vx_buffer_release(expbuf);
+    if (tbuf) vx_buffer_release(tbuf);
+    if (vsbuf) vx_buffer_release(vsbuf);
+    if (fabuf) vx_buffer_release(fabuf);
+diff --git a/src/gallium/drivers/vortexpipe/vp_raster.h b/src/gallium/drivers/vortexpipe/vp_raster.h
+index 03ef01a588fc216416f4a83184ce43d216ff7921..26b32a694f5d2d4defb2f7b554bdeb461d65243c 100644
+--- a/src/gallium/drivers/vortexpipe/vp_raster.h
++++ b/src/gallium/drivers/vortexpipe/vp_raster.h
+@@ -25,6 +25,7 @@ struct pipe_screen;
+ #include "vp_nir_to_llvm.h"      /* struct vp_vs_layout */
+ #include "gfx_fs_desc_abi.h"     /* GFX_FS_DESC_SLOTS */
+ #include "gfx_sw_abi.h"          /* gfx_sw_texstate_t */
++#include "vp_prim_expand_abi.h"  /* vp_prim_expand_arg_t */
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -217,7 +218,8 @@ bool vp_raster_draw(struct pipe_screen *screen, vx_device_h dev,
+                     const struct vp_scissor_rect *scissor,
+                     const struct vp_fs_consts *fs_consts,
+                     const struct vp_fs_consts *vs_consts,
+-                    const struct vp_mrt_params *mrt);
++                    const struct vp_mrt_params *mrt,
++                    const vp_prim_expand_arg_t *prim);
+ 
+ /* Fold a multisample pass's sample-interleaved colour plane into a dense
+  * single-sample one, on the device. Runs at pass end, after the last draw. */
+diff --git a/src/gallium/drivers/vortexpipe/vp_screen.c b/src/gallium/drivers/vortexpipe/vp_screen.c
+index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324e53d7df8 100644
+--- a/src/gallium/drivers/vortexpipe/vp_screen.c
++++ b/src/gallium/drivers/vortexpipe/vp_screen.c
+@@ -25,6 +25,12 @@
+ #include "gallivm/lp_bld_nir.h"
+ #include "util/u_memory.h"
+ #include "util/log.h"
++#include "util/format/u_format.h"
++
++/* lavapipe frontend software BVH walk (linked into the Vulkan DSO; weak so
++ * the non-Vulkan DRI libgallium link, which also carries vortexpipe, can
++ * leave it unresolved). */
++bool lvp_nir_lower_ray_queries(struct nir_shader *shader) __attribute__((weak));
+ 
+ /* ---- resource residency -------------------------------------------------- *
+  * A device buffer per host allocation, living as long as the resource does
+@@ -338,8 +344,11 @@ vp_screen_destroy(struct pipe_screen *screen)
+       hash_table_foreach(vps->dev_nir, e)
+          ralloc_free((struct nir_shader *)e->data);
+       _mesa_hash_table_destroy(vps->dev_nir, NULL);
+-      simple_mtx_destroy(&vps->dev_nir_lock);
+    }
++   if (vps->sw_ray_nir)
++      _mesa_hash_table_destroy(vps->sw_ray_nir, NULL);
++   if (vps->dev_nir || vps->sw_ray_nir)
++      simple_mtx_destroy(&vps->dev_nir_lock);
+    vp_reg_del(screen);
+    FREE(vps);
+    lp_destroy(screen);
+@@ -366,16 +375,53 @@ vp_screen_get_name(struct pipe_screen *screen)
+    return vps->name_str;
+ }
+ 
++/* The RTU path lowers opaque ray queries only. A shader that reads a
++ * candidate intersection or confirms/generates/terminates one needs lavapipe's
++ * software BVH walk, which runs on llvmpipe. */
++static bool
++vp_nir_uses_candidate_ray_query(nir_shader *nir)
++{
++   nir_foreach_function_impl(impl, nir) {
++      nir_foreach_block(block, impl) {
++         nir_foreach_instr(instr, block) {
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++            nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++            switch (intr->intrinsic) {
++            case nir_intrinsic_rq_confirm_intersection:
++            case nir_intrinsic_rq_generate_intersection:
++            case nir_intrinsic_rq_terminate:
++               return true;
++            case nir_intrinsic_rq_load:
++               if (!nir_intrinsic_committed(intr))
++                  return true;
++               break;
++            default:
++               break;
++            }
++         }
++      }
++   }
++   return false;
++}
++
+ /* NIR finalize hook. lavapipe leaves Vulkan ray queries intact when we
+- * advertise driver_ray_queries (RTU present); lower them here, before
+- * llvmpipe's own finalize_nir runs, so both the vortexpipe .vxbin path
+- * and the llvmpipe base see the lowered (vortex_rt_*) form. */
++ * advertise driver_ray_queries (RTU present). Lower opaque queries to the RTU;
++ * candidate queries take the software BVH walk and are refused by the Vortex
++ * kernel translator so llvmpipe executes them. */
+ static char *
+ vp_finalize_nir(struct pipe_screen *screen, struct nir_shader *nir)
+ {
+    struct vp_screen *vps = vp_reg_get(screen);
+-   if (vps && vps->has_rtu)
+-      vp_nir_lower_ray_tracing_to_rtu(nir);
++   bool sw_ray = false;
++   if (vps && vps->has_rtu) {
++      if (vp_nir_uses_candidate_ray_query(nir)) {
++         if (lvp_nir_lower_ray_queries) lvp_nir_lower_ray_queries(nir);
++         sw_ray = true;
++      } else {
++         vp_nir_lower_ray_tracing_to_rtu(nir);
++      }
++   }
+ 
+    /* Vortex emits one flat kernel. The ray-tracing megashader (RTU or software
+     * traversal) keeps each pipeline stage (raygen, closest-hit, miss, ...) as a
+@@ -415,7 +461,7 @@ vp_finalize_nir(struct pipe_screen *screen, struct nir_shader *nir)
+     * using it. Taking the clone later instead would be too late for the
+     * subgroup width, which is constant-folded in and cannot be re-lowered. */
+    struct nir_shader *dev = NULL;
+-   if (vps->dev_nir && vps->hw_num_threads &&
++   if (!sw_ray && vps->dev_nir && vps->hw_num_threads &&
+        (nir->info.stage == MESA_SHADER_COMPUTE ||
+         nir->info.stage == MESA_SHADER_VERTEX ||
+         nir->info.stage == MESA_SHADER_FRAGMENT)) {
+@@ -430,9 +476,29 @@ vp_finalize_nir(struct pipe_screen *screen, struct nir_shader *nir)
+       _mesa_hash_table_insert(vps->dev_nir, nir, dev);
+       simple_mtx_unlock(&vps->dev_nir_lock);
+    }
++   if (!err && sw_ray && vps) {
++      simple_mtx_lock(&vps->dev_nir_lock);
++      _mesa_hash_table_insert(vps->sw_ray_nir, nir, nir);
++      simple_mtx_unlock(&vps->dev_nir_lock);
++   }
+    return err;
+ }
+ 
++bool
++vp_screen_take_sw_ray(struct pipe_screen *screen, struct nir_shader *finalized)
++{
++   struct vp_screen *vps = vp_reg_get(screen);
++   if (!vps || !vps->sw_ray_nir)
++      return false;
++   simple_mtx_lock(&vps->dev_nir_lock);
++   struct hash_entry *e = _mesa_hash_table_search(vps->sw_ray_nir, finalized);
++   const bool found = e != NULL;
++   if (e)
++      _mesa_hash_table_remove(vps->sw_ray_nir, e);
++   simple_mtx_unlock(&vps->dev_nir_lock);
++   return found;
++}
++
+ struct nir_shader *
+ vp_screen_take_dev_nir(struct pipe_screen *screen, struct nir_shader *finalized)
+ {
+@@ -448,22 +514,20 @@ vp_screen_take_dev_nir(struct pipe_screen *screen, struct nir_shader *finalized)
+    return dev;
+ }
+ 
+-/* What the device can carry, per usage. A format outside a set would be
+- * reinterpreted rather than converted -- wrong pixels with no error, or worse --
+- * so it is reported unsupported and Vulkan skips it.
++/* Formats the Vortex sampler carries natively. This is a dispatch gate, not a
++ * capability filter: llvmpipe supports every format the API requires, so the
++ * screen reports that full capability and the draw path routes formats outside
++ * this set to llvmpipe (or refuses them in strict mode) before the sampler can
++ * reinterpret their texels.
+  *
+- * The four sets differ, and answering one list for every bind flag is what let
+- * a 16-bit colour attachment through while refusing a float texture that works.
+- * They are kept apart deliberately. */
+-
+-/* Textures the sampler path carries: the fixed-function formats, everything the
+- * host decodes to A8R8G8B8 on upload, the float formats that upload verbatim and
+- * sample through the float texel path, and the depth formats.
++ * The list is the fixed-function formats, everything the host decodes to
++ * A8R8G8B8 on upload, the float formats that upload verbatim and sample through
++ * the float texel path, and the depth formats.
+  *
+  * sRGB is absent on purpose: the host decode converts sRGB to linear at 8-bit
+  * output precision, where Vulkan wants the conversion at higher precision ahead
+  * of filtering. It belongs on the device's native SRGB8A8 decode, not here. */
+-static bool
++bool
+ vp_format_sampled(enum pipe_format format)
+ {
+    switch (format) {
+@@ -498,39 +562,8 @@ vp_format_sampled(enum pipe_format format)
+    }
+ }
+ 
+-/* Colour attachments. The output merger packs A8R8G8B8 and the pass-end transfer
+- * moves four bytes per texel, so a narrower attachment is not merely converted
+- * wrongly -- the transfer walks past the end of each row. 32-bit only.
+- *
+- * The BGRA orders stay advertised even though the device fragment path cannot
+- * produce them: vp_set_framebuffer_state routes a pass that uses one to
+- * llvmpipe, which renders it correctly, so the support is real. Withdrawing
+- * them here would remove a working capability rather than an untruthful
+- * claim. */
+-static bool
+-vp_format_render_target(enum pipe_format format)
+-{
+-   switch (format) {
+-   case PIPE_FORMAT_B8G8R8A8_UNORM:
+-   case PIPE_FORMAT_B8G8R8X8_UNORM:
+-   case PIPE_FORMAT_R8G8B8A8_UNORM:
+-   case PIPE_FORMAT_R8G8B8X8_UNORM:
+-   /* Narrower and sRGB attachments merge in software: the fixed-function
+-    * merger has no colour-format register, so it can only write A8R8G8B8.
+-    * The software merger addresses a texel at its own width and applies the
+-    * transfer function on both sides of the blend. */
+-   case PIPE_FORMAT_R8_UNORM:
+-   case PIPE_FORMAT_R8G8_UNORM:
+-   case PIPE_FORMAT_R8G8B8A8_SRGB:
+-   case PIPE_FORMAT_B8G8R8A8_SRGB:
+-      return true;
+-   default:
+-      return false;
+-   }
+-}
+-
+-/* Depth/stencil attachments the output merger tests and writes. */
+-static bool
++/* Depth/stencil attachments the output merger tests and writes natively. */
++bool
+ vp_format_depth_stencil(enum pipe_format format)
+ {
+    switch (format) {
+@@ -544,49 +577,6 @@ vp_format_depth_stencil(enum pipe_format format)
+    }
+ }
+ 
+-/* Storage images: the layouts the fragment translator emits image_load and
+- * image_store for. Anything else fails the translation loudly rather than
+- * reading wrong texels, but advertising it would still be a promise the driver
+- * cannot keep. */
+-static bool
+-vp_format_shader_image(enum pipe_format format)
+-{
+-   switch (format) {
+-   case PIPE_FORMAT_R32G32B32A32_FLOAT:
+-   case PIPE_FORMAT_R32G32B32A32_UINT:
+-   case PIPE_FORMAT_R32G32B32A32_SINT:
+-   case PIPE_FORMAT_R32G32_FLOAT:
+-   case PIPE_FORMAT_R32G32_UINT:
+-   case PIPE_FORMAT_R32G32_SINT:
+-   case PIPE_FORMAT_R32_FLOAT:
+-   case PIPE_FORMAT_R32_UINT:
+-   case PIPE_FORMAT_R32_SINT:
+-   case PIPE_FORMAT_R8G8B8A8_UNORM:
+-   case PIPE_FORMAT_R16_FLOAT:
+-   case PIPE_FORMAT_R10G10B10A2_UNORM:
+-   case PIPE_FORMAT_R10G10B10A2_UINT:
+-   case PIPE_FORMAT_R11G11B10_FLOAT:
+-      return true;
+-   default:
+-      return false;
+-   }
+-}
+-
+-/* Every requested bind must be one the device can honour for this format. */
+-static bool
+-vp_device_format_supported(enum pipe_format format, unsigned usage)
+-{
+-   if ((usage & PIPE_BIND_SAMPLER_VIEW) && !vp_format_sampled(format))
+-      return false;
+-   if ((usage & PIPE_BIND_RENDER_TARGET) && !vp_format_render_target(format))
+-      return false;
+-   if ((usage & PIPE_BIND_DEPTH_STENCIL) && !vp_format_depth_stencil(format))
+-      return false;
+-   if ((usage & PIPE_BIND_SHADER_IMAGE) && !vp_format_shader_image(format))
+-      return false;
+-   return true;   /* buffer / vertex / transfer use is format-agnostic here */
+-}
+-
+ static bool
+ vp_screen_is_format_supported(struct pipe_screen *screen,
+                               enum pipe_format format,
+@@ -602,11 +592,17 @@ vp_screen_is_format_supported(struct pipe_screen *screen,
+    /* Without a Vortex device this screen is plain llvmpipe; keep its answer. */
+    if (!vps->dev)
+       return true;
+-   /* The device path is single-sample (see the multisample features reported
+-    * off in lvp_device.c). */
+-   if (sample_count > 1 || storage_sample_count > 1)
++   /* The rasterizer places the standard 4x pattern and nothing else, so 4 is
++    * the only sample count beyond 1 the device serves -- for every format it
++    * can store, which the merger and the resolve handle per sample. */
++   if ((sample_count > 1 && sample_count != 4) ||
++       (storage_sample_count > 1 && storage_sample_count != 4))
+       return false;
+-   return vp_device_format_supported(format, usage);
++   /* Every format llvmpipe accepts is a real driver capability: paths outside
++    * the Vortex native sets (including compressed formats) fall back to
++    * llvmpipe. Reporting only the native sets here would hide mandatory Vulkan
++    * format support. */
++   return true;
+ }
+ 
+ struct pipe_screen *
+@@ -625,6 +621,7 @@ vortexpipe_create_screen(struct sw_winsys *winsys)
+    /* A miss here is not fatal: the device simply falls back to the shader
+     * llvmpipe finalized, which is what it used before this table existed. */
+    vps->dev_nir = _mesa_pointer_hash_table_create(NULL);
++   vps->sw_ray_nir = _mesa_pointer_hash_table_create(NULL);
+    simple_mtx_init(&vps->dev_nir_lock, mtx_plain);
+ 
+    simple_mtx_init(&vps->resident_lock, mtx_plain);
+@@ -679,22 +676,13 @@ vortexpipe_create_screen(struct sw_winsys *winsys)
+    screen->is_format_supported = vp_screen_is_format_supported;
+    screen->resource_destroy    = vp_resource_destroy;
+ 
+-   /* Clamp llvmpipe's compute caps to the Vortex hardware cap so well-
+-    * behaved Vulkan apps that read maxComputeWorkGroupSize /
+-    * maxComputeWorkGroupInvocations pick a workgroup size that fits one
+-    * Vortex CTA. Without this clamp, the inherited llvmpipe value (1024)
+-    * lets apps declare local_size_x=64 and beyond, which the launch_grid
+-    * cap check then refuses — fine, but Vulkan-clean apps should never
+-    * see the refusal in the first place. */
++   /* Keep llvmpipe's compute caps: they meet the Vulkan 1.4 baseline, and a
++    * workgroup larger than one Vortex CTA is served by the llvmpipe fallback
++    * in vp_launch_grid. Clamping them to the hardware CTA cap would advertise
++    * less than the API requires. */
+    if (vps->dev && vps->hw_max_block_size != 0) {
+       struct pipe_compute_caps *caps =
+          (struct pipe_compute_caps *)&screen->compute_caps;
+-      const uint32_t hw_max = vps->hw_max_block_size;
+-      if (caps->max_block_size[0] > hw_max) caps->max_block_size[0] = hw_max;
+-      if (caps->max_block_size[1] > hw_max) caps->max_block_size[1] = hw_max;
+-      if (caps->max_block_size[2] > hw_max) caps->max_block_size[2] = hw_max;
+-      if (caps->max_threads_per_block > hw_max)
+-         caps->max_threads_per_block = hw_max;
+ 
+       /* A subgroup is a Vortex warp. The inherited llvmpipe number is its own SIMD
+        * width (lp_native_vector_width / 32) and has never described this hardware;
+diff --git a/src/gallium/frontends/lavapipe/lvp_device.c b/src/gallium/frontends/lavapipe/lvp_device.c
+index 290ff20f7d98582bd71d060ffd68ae8f357d1a49..5285fc278f20fccc668c8285d90f40402eb1bef5 100644
+--- a/src/gallium/frontends/lavapipe/lvp_device.c
++++ b/src/gallium/frontends/lavapipe/lvp_device.c
+@@ -33,6 +33,7 @@
+ #include "util/detect.h"
+ #include "pipe/p_defines.h"
+ #include "pipe/p_state.h"
++#include "util/format/u_format.h"
+ #include "pipe/p_context.h"
+ #include "frontend/drisw_api.h"
+ 
+@@ -361,7 +362,11 @@ lvp_get_features(const struct lvp_physical_device *pdevice,
+       .samplerAnisotropy                        = true,
+       .textureCompressionETC2                   = false,
+       .textureCompressionASTC_LDR               = false,
+-      .textureCompressionBC                     = true,
++      .textureCompressionBC                     =
++         pdevice->pscreen->is_format_supported(pdevice->pscreen,
++                                               PIPE_FORMAT_DXT1_RGBA,
++                                               PIPE_TEXTURE_2D, 0, 0,
++                                               PIPE_BIND_SAMPLER_VIEW),
+       .occlusionQueryPrecise                    = true,
+       .pipelineStatisticsQuery                  = true,
+       .vertexPipelineStoresAndAtomics           = (MIN_VERTEX_PIPELINE_CAP(pdevice->pscreen, max_shader_buffers) != 0),
+@@ -797,11 +802,8 @@ lvp_get_features(const struct lvp_physical_device *pdevice,
+          features->meshShader                  = false;
+          features->meshShaderQueries           = false;
+          features->multiviewMeshShader         = false;
+-         /* Fixed-function raster: single viewport, no wide-line or
+-          * large-point rasterization. */
++         /* Fixed-function raster: single viewport. */
+          features->multiViewport               = false;
+-         features->wideLines                   = false;
+-         features->largePoints                 = false;
+          /* No on-device transform feedback / geometry streams. */
+          features->transformFeedback           = false;
+          features->geometryStreams             = false;
+@@ -809,12 +811,9 @@ lvp_get_features(const struct lvp_physical_device *pdevice,
+           * transform feedback, neither of which the device has, so the query
+           * can never be asked about one. The stream-0 query still works. */
+          features->primitivesGeneratedQueryWithNonZeroStreams = false;
+-         /* Multisampling is not plumbed on the device path: the fixed-function
+-          * output merger is single-sample and the rasterizer tests coverage at
+-          * pixel centers only, so a multisample framebuffer would render wrong
+-          * pixels rather than fail. Report it unsupported until the device
+-          * gains per-sample coverage and merge. */
+-         features->sampleRateShading             = false;
++         /* Multisampled storage images have no device path. Core sample-rate
++          * shading stays inherited from llvmpipe; draws that need per-sample
++          * shading fall back to it. */
+          features->shaderStorageImageMultisample = false;
+          /* The output merger programs one source blend factor per channel
+           * pair; dual-source blending has no encoding. */
+diff --git a/src/vulkan/runtime/radix_sort/radix_sort_vk.c b/src/vulkan/runtime/radix_sort/radix_sort_vk.c
+index 31efd3d4a7531d15d850439f04ad8b7d3e4511da..107d0b0e7442364c191005f9f6ff30a869921276 100644
+--- a/src/vulkan/runtime/radix_sort/radix_sort_vk.c
++++ b/src/vulkan/runtime/radix_sort/radix_sort_vk.c
+@@ -15,6 +15,7 @@
+ 
+ #include "vk_command_buffer.h"
+ #include "vk_device.h"
++#include "vk_pipeline.h"
+ 
+ //
+ //
+@@ -422,6 +423,21 @@ radix_sort_vk_create(VkDevice                           _device,
+         }
+     }
+ 
++  //
++  // Mark the internal radix-sort pipelines as internal shaders.
++  //
++  VkPipelineShaderStageInternalCreateInfoMESA internal_info[ARRAY_LENGTH_MACRO(cpcis)];
++
++  for (uint32_t ii = 0; ii < pipeline_count; ii++)
++    {
++      internal_info[ii] = (VkPipelineShaderStageInternalCreateInfoMESA){
++        .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_INTERNAL_CREATE_INFO_MESA,
++        .pNext = cpcis[ii].stage.pNext,
++        .internal = VK_TRUE,
++      };
++      cpcis[ii].stage.pNext = &internal_info[ii];
++    }
++
+   //
+   // Create the compute pipelines
+   //
+diff --git a/src/vulkan/runtime/vk_meta.c b/src/vulkan/runtime/vk_meta.c
+index 18086947e6a07e263ae4507f8499796570e88614..ac20aead10bba8fe28ac35dfdc082cad0b5423e5 100644
+--- a/src/vulkan/runtime/vk_meta.c
++++ b/src/vulkan/runtime/vk_meta.c
+@@ -490,8 +490,15 @@ vk_meta_create_compute_pipeline(struct vk_device *device,
+    VkDevice _device = vk_device_to_handle(device);
+ 
+    VkPipeline pipeline;
++   const VkPipelineShaderStageInternalCreateInfoMESA internal_info = {
++      .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_INTERNAL_CREATE_INFO_MESA,
++      .pNext = info->stage.pNext,
++      .internal = VK_TRUE,
++   };
++   VkComputePipelineCreateInfo pipeline_info = *info;
++   pipeline_info.stage.pNext = &internal_info;
+    VkResult result = disp->CreateComputePipelines(_device, meta->pipeline_cache,
+-                                                  1, info, NULL, &pipeline);
++                                                  1, &pipeline_info, NULL, &pipeline);
+    if (result != VK_SUCCESS)
+       return result;
+ 
+diff --git a/src/vulkan/runtime/vk_pipeline.c b/src/vulkan/runtime/vk_pipeline.c
+index f280f06815906b7b7934d5907847d4c41ace2668..a462846026d80f0920e459552ce2c86baec6fc26 100644
+--- a/src/vulkan/runtime/vk_pipeline.c
++++ b/src/vulkan/runtime/vk_pipeline.c
+@@ -139,6 +139,10 @@ vk_pipeline_shader_stage_to_nir(struct vk_device *device,
+ 
+    assert(info->sType == VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
+ 
++   const VkPipelineShaderStageInternalCreateInfoMESA *internal_info =
++      vk_find_struct_const(info->pNext, PIPELINE_SHADER_STAGE_INTERNAL_CREATE_INFO_MESA);
++   const bool internal = internal_info && internal_info->internal;
++
+    nir_shader *builtin_nir = get_builtin_nir(info);
+    if (builtin_nir != NULL) {
+       nir_validate_shader(builtin_nir, "internal shader");
+@@ -149,6 +153,8 @@ vk_pipeline_shader_stage_to_nir(struct vk_device *device,
+ 
+       assert(clone->options == NULL || clone->options == nir_options);
+       clone->options = nir_options;
++      if (internal)
++         clone->info.internal = true;
+ 
+       *nir_out = clone;
+       return VK_SUCCESS;
+@@ -180,7 +186,7 @@ vk_pipeline_shader_stage_to_nir(struct vk_device *device,
+                                      info->pName, subgroup_size,
+                                      info->pSpecializationInfo,
+                                      spirv_options, nir_options,
+-                                     false /* internal */,
++                                     internal,
+                                      mem_ctx);
+    if (nir == NULL)
+       return vk_errorf(device, VK_ERROR_UNKNOWN, "spirv_to_nir failed");
+diff --git a/src/vulkan/runtime/vk_pipeline.h b/src/vulkan/runtime/vk_pipeline.h
+index de382462857b1b1d5c1e661756052a71d7bb548e..dfc4eb13b98f5857ab98b6bbe7f2eff48bcfd65f 100644
+--- a/src/vulkan/runtime/vk_pipeline.h
++++ b/src/vulkan/runtime/vk_pipeline.h
+@@ -51,6 +51,18 @@ typedef struct VkPipelineShaderStageNirCreateInfoMESA {
+    struct nir_shader *nir;
+ } VkPipelineShaderStageNirCreateInfoMESA;
+ 
++#define VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_INTERNAL_CREATE_INFO_MESA \
++   (VkStructureType)1000290002
++
++#define VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_INTERNAL_CREATE_INFO_MESA_cast \
++   VkPipelineShaderStageInternalCreateInfoMESA
++
++typedef struct VkPipelineShaderStageInternalCreateInfoMESA {
++   VkStructureType sType;
++   const void *pNext;
++   VkBool32 internal;
++} VkPipelineShaderStageInternalCreateInfoMESA;
++
+ bool
+ vk_pipeline_shader_stage_is_null(const VkPipelineShaderStageCreateInfo *info);
+ 

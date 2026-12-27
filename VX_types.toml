@@ -397,6 +397,10 @@ VX_RT_HIT_ATTR_3            = 20
 VX_RT_HIT_PRIMITIVE_ID      = 21
 VX_RT_HIT_INSTANCE_ID       = 22
 VX_RT_HIT_GEOMETRY_INDEX    = 23
+# VX_RT_HIT_GEOMETRY_INDEX packs the geometry index in the low bits and the
+# back-facing flag in the top bit (Vulkan ray-query front-face).
+VX_RT_HIT_GEOMETRY_MASK     = 0x0FFFFFFF
+VX_RT_HIT_BACK_FACING       = 0x80000000
 VX_RT_HIT_INSTANCE_CUSTOM   = 24
 
 # Misc:
@@ -463,6 +467,8 @@ VX_RT_STS_DONE_HIT          = 0
 VX_RT_STS_DONE_MISS         = 1
 VX_RT_STS_YIELD_ANYHIT      = 2   # Phase 2
 VX_RT_STS_YIELD_PROC        = 3   # Phase 2
+# Traversal still in flight; the Mesa ray-query proceed loop keeps polling.
+VX_RT_STS_PENDING           = 4
 VX_RT_STS_ERROR             = 128
 
 [rtu_flags]
