@@ -90,6 +90,11 @@ STRICT ?= 1
 # refused dispatch left its output unchanged) and emit the strict-refusal
 # error below, with no other MESA: error lines.
 EXPECT_STRICT_REFUSAL ?=
+# Optional whitespace-separated regexes expected in vortexpipe-attrib lines
+# (requires the test Makefile to add VORTEXPIPE_ATTRIB=1 to RUN_ENV). Used by
+# gate-fallback tests to prove every draw took the llvmpipe fallback, e.g.
+# draws=0/5. Each pattern must match at least one reported context line.
+EXPECT_ATTRIB ?=
 STRICT_REFUSAL_ERROR := MESA: error: vortexpipe: launch_grid: Vortex path unavailable, STRICT mode refuses llvmpipe fallback
 # Common env every run-* recipe sets. The per-backend recipes below each
 # prepend backend-specific entries to LD_LIBRARY_PATH (e.g. $XILINX_XRT/lib
@@ -136,6 +141,14 @@ define check_run
 	if ! echo "$$out" | grep -qi 'device:.*vortex'; then \
 	   echo "FAIL: $(PROJECT) did not report a Vortex device (likely fell back to llvmpipe)"; \
 	   exit 1; \
+	fi; \
+	if [ -n "$(EXPECT_ATTRIB)" ]; then \
+	   for pat in $(EXPECT_ATTRIB); do \
+	      if ! echo "$$out" | grep -Eq "vortexpipe-attrib: .*$$pat"; then \
+	         echo "FAIL: expected vortexpipe-attrib matching '$$pat' (see above)"; \
+	         exit 1; \
+	      fi; \
+	   done; \
 	fi
 endef
 

@@ -4,8 +4,8 @@
 # Focused raster-feature draw test for vortexpipe (Vulkan 1.4):
 # MSAA, large points and wide lines, near/viewport clipping, degenerate and
 # offscreen edge cases, max point/line size limits, depth test, alpha blend,
-# and four render targets. Some cases may intentionally use llvmpipe for
-# unsupported device features, so strict mode stays off.
+# and four render targets. Unsupported device features are gated to
+# llvmpipe; strict mode verifies that none of these cases fall back.
 #
 #   make                          -- build the host binary + SPIR-V
 #   make run-simx                 -- run all cases on vortexpipe
@@ -28,6 +28,6 @@ SHADERS := $(SRC_DIR)/msaa.vert $(SRC_DIR)/point.vert $(SRC_DIR)/line.vert \
            $(SRC_DIR)/tri.vert $(SRC_DIR)/depth.vert $(SRC_DIR)/depth.frag \
            $(SRC_DIR)/blend.frag $(SRC_DIR)/mrt.frag
 
-STRICT := 0
+STRICT := 1
 
 include ../common.mk

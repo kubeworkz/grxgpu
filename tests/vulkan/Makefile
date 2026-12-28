@@ -9,7 +9,7 @@ include $(ROOT_DIR)/config.mk
 
 # --- master list ------------------------------------------------------
 TESTS := compute strict_refuse cflow shmem triangle indexed tristrip cull ubo depth multidraw swom swom_draw3d textured draw3d raytrace rtquery rtquery_id \
-         ssbo instanced mrt ubo_multiset rtquery_anyhit probe14 line_blend raster_features
+         ssbo instanced mrt ubo_multiset rtquery_anyhit probe14 line_blend raster_features gate_fallback
 
 # --- common exclude list ---------------------------------------------
 # All tests are supported on the suite backends.
@@ -17,9 +17,9 @@ EXCLUDE :=
 
 # --- per-backend exclude lists ---------------------------------------
 EXCLUDE_simx   :=
-EXCLUDE_rtlsim :=
-EXCLUDE_opae   :=
-EXCLUDE_xrt    :=
+EXCLUDE_rtlsim := gate_fallback
+EXCLUDE_opae   := gate_fallback
+EXCLUDE_xrt    := gate_fallback
 
 BACKENDS := simx rtlsim opae xrt
 

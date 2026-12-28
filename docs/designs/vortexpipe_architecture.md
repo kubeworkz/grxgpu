@@ -156,24 +156,30 @@ follows on llvmpipe through a cached passthrough VS
 
 #### 1.5.1 Gated fallback vs. silent collapse
 
-Not every "unsupported" feature is a gated fallback. Two kinds of
-selection coexist in the current code and only the first preserves
-Vulkan conformance:
+The driver separates the two cases explicitly:
 
-- **Gated** — code that **detects** an unsupported case and routes
-  the work to llvmpipe (or fails in STRICT mode). Examples:
-  ISA-cap missing (§1.3 `has_tex/has_raster/has_om`), non-`texop_tex`
-  NIR op in the FS, NPOT texture dim, non-simple `draw_vbo` shape.
-- **Silent collapse** — code that **accepts** the call and projects
-  it down to the nearest gfx-v1 encoding without telling the caller.
-  Examples: mipmap/anisotropic filters → POINT, clamp-to-border /
-  mirror-clamp → CLAMP, non-RGBA8 texture format → reinterpreted as
-  RGBA8 by the readback memcpy.
+- **Gated** — code detects an unsupported state and routes the work to
+  llvmpipe (or refuses it in STRICT mode). Current gates cover the
+  ISA-capability checks (§1.3), non-simple draw shapes, non-native
+  sampled attachment formats, unsupported sampler state (anisotropy,
+  mirror-clamp wrap modes, unnormalized coordinates, min/max reduction),
+  unsupported DSA state (alpha test, depth bounds), unsupported blend
+  state (alpha-to-coverage/one, advanced blend, unencodable factors), and
+  unsupported rasterizer state (depth clamp/clip disable, depth bias,
+  unclamped fragment depth, wireframe, stipple/smooth primitives, clip
+  planes, non-first provoking vertex, clip-halfz=false, conservative
+  raster, discard, custom sample mask).
+- **Supported device state** — the remaining fields are encoded in the
+  Vortex state or in the SW TEX/OM/RASTER helper, including mipmapped,
+  border, compare and mirror-repeat samplers, stencil, logic op, MRT,
+  independent per-RT blend, separate RGB/alpha equations, sRGB colour
+  writes, 4x MSAA, and point/line/strip/fan expansion.
 
-Silent collapse is a **known conformance hole** — a Vulkan-CTS run
-against gfx-v1 will produce wrong pixels (not refused draws) for
-those inputs. See §3.2 for the full catalog and the work needed to
-turn each silent collapse into a gated fallback.
+Unsupported state must not be accepted and then truncated to the nearest
+encoding. The `unsupported` flags on `vp_sampler_cso`, `vp_dsa_cso`,
+`vp_blend_cso` and `vp_rast_cso` make that refusal observable in STRICT
+mode. The TEX format gate is `vp_format_sampled`; the draw-time gate is
+the `simple` eligibility check in `vp_draw_vbo`.
 
 ---
 
@@ -569,206 +575,81 @@ If `gfx_hw` is false (the device lacks RASTER+OM, or
 
 ### 3.6 TEX conformance gaps (current implementation vs. the spec)
 
-The Vortex TEX block is a fixed-function 2D sampler: one stage, mip 0
-only, A8R8G8B8 texels, S.23 fixed-point UV, point/bilinear filtering,
-three wrap modes (CLAMP / REPEAT / MIRROR), no compare, no LOD bias,
-no derivatives, no integer formats, no array/3D/cube/multisample.
-Vulkan's `VkSampler` + `VkImageView` cover far more than that. Today
-vortexpipe handles the gap with a mixture of gated fallback (correct)
-and silent collapse (wrong-pixels-on-conforming-input).
+Vulkan's `VkSampler` + `VkImageView` cover more state than the fixed TEX
+block can encode directly. vortexpipe supports the native sampler subset
+and routes the rest to its on-device SW TEX helper or to llvmpipe, with
+an explicit gate where neither path applies.
 
-| Spec input                              | Gfx-v1 capability     | What the code does                                              | Conformant?                |
-|-----------------------------------------|-----------------------|------------------------------------------------------------------|----------------------------|
-| Device lacks `VX_ISA_EXT_TEX`           | n/a                   | `vp_draw_vbo` clears `gfx_hw`, draw goes to llvmpipe              | **Yes** — gated            |
-| NIR op other than `nir_texop_tex`       | not supported         | `emit_tex` sets `t->ok=false`, FS .vxbin null, draw goes to llvmpipe | **Yes** — gated         |
-| Second sampler / multi-stage            | one stage             | covered incidentally — multiple derefs aren't emitted             | Incidental                 |
-| Non-power-of-two texture dims           | POT only              | `vp_draw_vbo` logs warning, skips hardware RASTER+OM path         | **Yes** — gated            |
-| Mipmap filter (`MIPMAP_NEAREST/LINEAR`) | LOD 0 only            | `vp_vx_filter` silently collapses to POINT                        | **No** — silent collapse   |
-| Anisotropic, cubic                      | not supported         | `vp_vx_filter` silently collapses to POINT                        | **No** — silent collapse   |
-| Clamp-to-edge / clamp-to-border         | CLAMP_TO_EDGE-ish     | `vp_vx_wrap` silently collapses to CLAMP                          | **No** — silent collapse   |
-| Mirror-clamp-to-edge                    | not supported         | `vp_vx_wrap` silently collapses to CLAMP                          | **No** — silent collapse   |
-| Non-RGBA8 colour formats (R16F, sRGB…)  | A8R8G8B8 only         | `vp_resource_rw` memcpys raw 32-bpp; no format check              | **No** — silent collapse   |
-| Compare/shadow sampler                  | not supported         | covered incidentally — lowers to non-`texop_tex` NIR              | Incidental                 |
-| Texel-fetch (`texelFetch`)              | not supported         | gated — `nir_texop_txf` rejected by emit_tex                      | **Yes** — gated            |
-| `textureSize` / `textureQueryLod`       | not supported         | gated — `nir_texop_txs`/`lod` rejected by emit_tex                | **Yes** — gated            |
-| 1D / 3D / cube / array / multisample    | 2D only               | gated indirectly — the deref+coord shapes get rejected            | Mostly incidental          |
+| Spec input                              | What the current code does                                                                 | Conformant?                |
+|-----------------------------------------|--------------------------------------------------------------------------------------------|----------------------------|
+| Device lacks `VX_ISA_EXT_TEX`           | FS is compiled with `sw_tex` and samples through the SW TEX path (`vp_fs_routing`)          | **Yes** — SW path         |
+| NIR op beyond `nir_texop_tex`           | shadow/array/cube/3D/gather/fetch ops force `sw_tex`; unhandled ops fail translation and fall back | **Yes** — SW or gated |
+| Non-power-of-two texture dims           | SW TEX addresses the real width/height; FF TEX is POT only                                  | **Yes** — handled          |
+| Mipmap nearest/linear, LOD clamp/bias   | Mip level selection, `min_lod`/`max_lod`, and `lod_bias` are captured and applied            | **Yes** — covered          |
+| Clamp-to-edge / clamp-to-border         | `CLAMP` / `BORDER` wrap modes are encoded with border colour                                 | **Yes** — covered          |
+| Repeat / mirror-repeat                  | `REPEAT` / `MIRROR` wrap modes are encoded                                                   | **Yes** — covered          |
+| Mirror-clamp wrap modes                 | `vp_sampler_cso.unsupported` routes the draw to llvmpipe (STRICT refuses)                    | **Yes** — gated            |
+| Anisotropic filtering, unnormalized coords, min/max reduction | `vp_sampler_cso.unsupported` routes the draw to llvmpipe (STRICT refuses)       | **Yes** — gated            |
+| Non-native colour formats / sRGB sampling | `vp_format_sampled` rejects the draw before upload (STRICT refuses)                         | **Yes** — gated            |
+| Compare/shadow sampler                  | captured as `compare_enable` + compare op and sampled through SW TEX                         | **Yes** — covered          |
+| Texel-fetch / gather / textureSize      | supported ops route through SW TEX; unsupported op forms still fail translation              | **Yes** — SW or gated      |
+| 1D / 3D / cube / array / multisample    | view target/layers are captured; array/cube/3D sampling routes to SW TEX; sample count other than 1/4 falls back | **Yes** — SW or gated |
 
-The "Incidental" rows are conformance-correct **today** only because
-lavapipe's NIR lowering happens to emit non-`texop_tex` ops or extra
-derefs for those cases, which Layer 2 then refuses. They are not
-explicitly tested in vortexpipe; a future lavapipe change could
-silently turn them into accepted-but-wrong calls.
-
-#### Closing the silent-collapse holes
-
-To make gfx-v1 actually CTS-clean, three additions are needed (none
-of them require new hardware):
-
-1. **Sampler-state gate** in `vp_create_texture_handle`
-   ([`vp_context.c:429-449`](../../src/gallium/drivers/vortexpipe/vp_context.c#L429)).
-   Refuse — i.e. set a "sampler unsupported" flag on the captured
-   sampler — when any of these is set in the `pipe_sampler_state`:
-   `min_mip_filter != PIPE_TEX_MIPFILTER_NONE`, `max_anisotropy > 1`,
-   `compare_mode != PIPE_TEX_COMPARE_NONE`, or `wrap_{s,t}` is one of
-   `PIPE_TEX_WRAP_CLAMP_TO_BORDER` / `_MIRROR_CLAMP_*`. `vp_draw_vbo`
-   already has the check shape — extend the existing `gfx_hw &&
-   tex_needed && !vps->has_tex` clause to also test for this flag.
-2. **Texture-format gate** in the same draw block, before
-   `vp_resource_rw`. Accept only `PIPE_FORMAT_R8G8B8A8_UNORM`,
-   `B8G8R8A8_UNORM`, and their `_SRGB` siblings (with sRGB→linear
-   handled either by the readback or by the FS wrapper); everything
-   else triggers the same llvmpipe fallback the POT check does.
-3. **`emit_tex` tightening**
-   ([`vp_nir_to_llvm.c:907-944`](../../src/gallium/drivers/vortexpipe/vp_nir_to_llvm.c#L907)).
-   Explicitly reject `tex->sampler_dim != GLSL_SAMPLER_DIM_2D`,
-   `tex->is_array`, `tex->is_shadow`, and any source whose type isn't
-   `nir_tex_src_coord` / `_texture_deref` / `_sampler_deref` (LOD
-   bias, ddx/ddy, ms_index, etc.). This makes Layer 2 deliberate
-   instead of relying on lavapipe's lowering choices.
-
-Each addition is local: ~10 LOC in `vp_context.c`, ~10 LOC in
-`vp_nir_to_llvm.c`, no runtime/ISA change. The result is that
-every Vulkan call that the gfx-v1 TEX block cannot represent
-either runs correctly on llvmpipe (default) or fails the test
-loudly (STRICT mode) — never silently wrong.
+The sampler gate lives in `vp_sampler_from_pipe`; the native format list
+is `vp_format_sampled` in `vp_screen.c`; the draw-time checks are in
+`vp_draw_vbo` and `vp_build_tex_heap`.
 
 ### 3.7 OM conformance gaps
 
-The Vortex OM block covers a substantial subset of the Vulkan
-output-merger fixed-function surface — 8 depth-compares, 5 blend
-equations (ADD / SUB / REV_SUB / MIN / MAX), 12 blend factors, RGBA
-write-mask — but the Gallium surface is much bigger, and almost none
-of the deltas are detected. The current encoding sits in
-[`vp_create_dsa_state`](../../src/gallium/drivers/vortexpipe/vp_context.c#L676-L690)
-and
-[`vp_create_blend_state`](../../src/gallium/drivers/vortexpipe/vp_context.c#L720-L750);
-both quietly drop fields they don't understand.
+The Vortex OM path supports the core output-merger state and gates the
+rest explicitly:
 
-| Spec input                                  | Gfx-v1 capability    | What the code does                                                                  | Conformant?              |
-|---------------------------------------------|----------------------|--------------------------------------------------------------------------------------|--------------------------|
-| Device lacks `VX_ISA_EXT_OM`                | n/a                  | `gfx_hw = false`, draw goes to llvmpipe                                              | **Yes** — gated          |
-| Stencil test/write                          | not supported        | `s->stencil[0/1].enabled` silently ignored ("gfx-v1 deferred")                       | **No** — silent collapse |
-| Alpha test                                  | not supported        | `s->alpha_enabled` silently ignored                                                  | **No** — silent collapse |
-| Depth-bounds test                           | not supported        | `s->depth_bounds_test` silently ignored                                              | **No** — silent collapse |
-| Logic op                                    | not supported        | `s->logicop_enable` / `logicop_func` ignored                                         | **No** — silent collapse |
-| MRT (`nr_cbufs > 1`)                        | RT 0 only            | only `rt[0]` read; extra RTs silently dropped                                        | **No** — silent collapse |
-| Independent blend per RT                    | shared (RT 0 only)   | `s->independent_blend_enable` ignored                                                | **No** — silent collapse |
-| Independent RGB/alpha blend equation        | shared equation      | `blend_mode = (m<<16) \| (m<<0)` — `rt->alpha_func` dropped                          | **No** — silent collapse |
-| Dual-source blend (`SRC1_*`)                | not supported        | `vp_vx_blend_factor` `default:` returns `ONE`                                        | **No** — silent collapse |
-| `CONSTANT_ALPHA` / `INV_CONSTANT_ALPHA`     | only `CONST_RGB`     | same `default:` → `ONE`                                                              | **No** — silent collapse |
-| `alpha_to_coverage` / `alpha_to_one`        | not supported        | ignored                                                                              | **No** — silent collapse |
-| sRGB write (`_SRGB` colour attachment)      | linear A8R8G8B8 only | OM writes linear bytes into the sRGB surface — curve double-applied by presentation  | **No** — silent collapse |
-| Depth-clamp / depth-clip-disable            | not captured         | `pipe_rasterizer_state.depth_clip_*` not read                                        | **No** — silent collapse |
-| Multisample (`samples > 1`)                 | 4x only              | other sample counts rejected; per-sample shading falls back to llvmpipe            | **Yes** — gated          |
-| Depth funcs (NEVER/LESS/EQ/LEQ/GR/NEQ/GEQ/ALWAYS) | all 8           | full 1:1 mapping in `vp_vx_depth_func`                                               | **Yes** — covered        |
-| Blend ADD/SUB/REV_SUB/MIN/MAX               | all 5                | full 1:1 mapping in `vp_vx_blend_mode`                                               | **Yes** — covered        |
-| Blend factors {ZERO,ONE,SRC_RGB,INV_SRC_RGB,DST_RGB,INV_DST_RGB,SRC_A,INV_SRC_A,DST_A,INV_DST_A,CONST_RGB,INV_CONST_RGB} | all 12 | full 1:1 mapping in `vp_vx_blend_factor`                                            | **Yes** — covered        |
-| Colour write-mask (RGBA bits)               | 4 bits               | captured as `rt->colormask`                                                          | **Yes** — covered        |
-
-#### Closing the OM silent-collapse holes
-
-Three additions, all local and structurally identical to the TEX
-fixes:
-
-1. **DSA-state gate** in `vp_create_dsa_state`
-   ([`vp_context.c:676-690`](../../src/gallium/drivers/vortexpipe/vp_context.c#L676-L690)).
-   Capture an `unsupported` flag on `vp_dsa_cso` when **any** of
-   `s->stencil[0].enabled`, `s->stencil[1].enabled`, `s->alpha_enabled`,
-   `s->depth_bounds_test` is true. `vp_draw_vbo` already groups all
-   the hardware-RASTER gates together — extend `gfx_hw` to also
-   require `!cur_dsa->unsupported`.
-2. **Blend-state gate** in `vp_create_blend_state`
-   ([`vp_context.c:720-750`](../../src/gallium/drivers/vortexpipe/vp_context.c#L720-L750)).
-   Same shape: mark `vp_blend_cso::unsupported` if **any** of
-   `s->logicop_enable`, `s->independent_blend_enable`,
-   `s->alpha_to_coverage`, `s->alpha_to_one`, `rt->rgb_func != alpha_func`,
-   the rt[0] factors include `SRC1_*` / `CONSTANT_ALPHA`, or
-   the host call binds more than one render target. Same `gfx_hw &&
-   !cur_blend->unsupported` gate.
-3. **Framebuffer-format gate** in `vp_set_framebuffer_state`
-   ([`vp_context.c:524-535`](../../src/gallium/drivers/vortexpipe/vp_context.c#L524-L535)).
-   Accept only `PIPE_FORMAT_R8G8B8A8_UNORM` / `B8G8R8A8_UNORM`
-   (with explicit sRGB→linear handling if `_SRGB` is allowed at all),
-   reject `samples > 1` and `nr_cbufs > 1`. Record a single
-   `fb_unsupported` bit consulted by `vp_draw_vbo` next to the
-   POT/TEX checks.
-
-The hardware encoding itself doesn't change — these gates only
-**refuse** the hardware path when the state isn't representable.
+| Spec input                                  | What the current code does                                                                 | Conformant?              |
+|---------------------------------------------|--------------------------------------------------------------------------------------------|--------------------------|
+| Device lacks `VX_ISA_EXT_OM`                | `gfx_hw` gate (or SW OM routing) selects the available path                                | **Yes** — gated/SW       |
+| Stencil test/write                          | two-sided stencil func/op/masks encoded in `vp_dsa_cso` and OM DCRs                        | **Yes** — covered        |
+| Alpha test                                  | `vp_dsa_cso.unsupported` routes the draw to llvmpipe (STRICT refuses)                      | **Yes** — gated          |
+| Depth-bounds test                           | `vp_dsa_cso.unsupported` routes the draw to llvmpipe (STRICT refuses)                      | **Yes** — gated          |
+| Logic op                                    | `vp_vx_logic_op` maps all Gallium logic ops; logic op uses the OM logic mode               | **Yes** — covered        |
+| MRT (`nr_cbufs > 1`)                        | up to `GFX_OM_MAX_RT` attachments merge through the SW OM MRT path                        | **Yes** — covered        |
+| Independent blend per RT                    | `rt_blend_mode/func/colormask[]` captured per attachment                                  | **Yes** — covered        |
+| Independent RGB/alpha blend equation        | `rgb_func` and `alpha_func` occupy separate halves of `blend_mode`                        | **Yes** — covered        |
+| Dual-source blend (`SRC1_*`)                | disabled as a device feature in `lvp_device.c`; factors also gate as unsupported          | **Yes** — disabled/gated |
+| `CONSTANT_ALPHA` / `INV_CONSTANT_ALPHA` / `SRC_ALPHA_SATURATE` | mapped to `VX_OM_BLEND_FUNC_CONST_A` / `_ONE_MINUS_CONST_A` / `_ALPHA_SAT` | **Yes** — covered        |
+| Other unencodable blend factors             | `vp_blend_cso.unsupported` routes the draw to llvmpipe (STRICT refuses)                   | **Yes** — gated          |
+| `alpha_to_coverage` / `alpha_to_one`        | `vp_blend_cso.unsupported` routes the draw to llvmpipe (STRICT refuses)                   | **Yes** — gated          |
+| sRGB write (`_SRGB` colour attachment)      | `vp_om_color_format` encodes `VX_OM_COLOR_FORMAT_SRGB8A8`                                 | **Yes** — covered        |
+| Depth-clamp / depth-clip-disable / depth-bias / clip-halfz=false | `vp_rast_cso.unsupported` routes the draw to llvmpipe (STRICT refuses) | **Yes** — gated          |
+| Multisample (`samples > 1`)                 | 1x and 4x are supported; other counts, per-sample shading, and non-default sample masks fall back | **Yes** — gated          |
+| Depth funcs (all 8), blend ops (5), colour write-mask | full 1:1 mappings in `vp_vx_depth_func`, `vp_vx_blend_mode`, `vp_vx_blend_factor` | **Yes** — covered        |
 
 ### 3.8 Rasterizer precision & geometric limits
 
-The host-side `Binning`
-([`sw/runtime/graphics.cpp`](../../../../sw/runtime/graphics.cpp))
-and the on-chip RASTER both work in fixed-point:
+The device front end and rasterizer use fixed-point geometry. The
+current draw path handles the geometric cases that the Vulkan 1.4
+surface needs, with explicit gates for unsupported state:
 
-- **Edge equations**: normalized by `1/maxVal` then stored as
-  **Q15.16** (`EdgeToFixed`,
-  [`graphics.cpp:137-151`](../../../../sw/runtime/graphics.cpp#L137-L151)).
-  Sub-pixel resolution = 1/65536.
-- **Scissor DCR**: `(width << 16) | y` and `(height << 16) | y`
-  ([`vp_raster.cpp:202-203`](../../src/gallium/drivers/vortexpipe/vp_raster.cpp#L202-L203))
-  — width/height live in 16 bits.
-- **Tile header**: `tile_x`/`tile_y` are `uint16_t`, `pids_count` is
-  `uint16_t`. With `RASTER_TILE_LOGSIZE = 5` (32-px tiles) the implied
-  hard framebuffer ceiling is `65535 × 32 ≈ 2.1 M px`.
-- **Barycentrics in the FS wrapper**: `VX_CSR_RASTER_BCOORD_{X,Y,Z}{0..3}`
-  read as `fixed16`
-  ([`emit_fs_wrapper`,
-  `vp_nir_to_llvm.c`](../../src/gallium/drivers/vortexpipe/vp_nir_to_llvm.c#L1393)).
-
-| Limit / input                                    | Gfx-v1 capability       | What the code does                                                                                                  | Conformant?              |
-|--------------------------------------------------|-------------------------|----------------------------------------------------------------------------------------------------------------------|--------------------------|
-| Degenerate triangle (`det == 0`)                 | n/a                     | `EdgeEquation` returns false, `continue` + warning                                                                   | **Yes** — gated          |
-| Off-screen after viewport clamp                  | n/a                     | `bbox.right <= bbox.left \|\| bbox.bottom <= bbox.top` → primitive skipped                                           | **Yes** — gated          |
-| Zero tiles overall                               | n/a                     | `vp_raster_draw` returns false → llvmpipe fallback                                                                   | **Yes** — gated          |
-| Framebuffer width/height > 65535                 | scissor packs 16 bits   | not checked — DCR wraps silently                                                                                     | **No** — silent overflow |
-| Framebuffer dims s.t. tile count > 65535         | tile header packs 16 b  | not checked — `tile_header->tile_x/y` wraps silently                                                                 | **No** — silent overflow |
-| Per-tile primitive count > 65535                 | `pids_count` is u16     | not checked — wraps silently                                                                                         | **No** — silent overflow |
-| Triangle far outside viewport (no guardband)     | n/a                     | clipped only by screen-space bbox clamp; degenerate w produces sheared edges                                         | **No** — silent collapse |
-| Near-plane intersection (w → 0)                  | n/a                     | no w-clip before binning — `ClipToScreen` divides by w, producing huge ps0/ps1/ps2                                   | **No** — silent collapse |
-| Very large triangle (sub-pixel < advertised)     | Q15.16 sub-pixel        | `EdgeToFixed`'s `1/maxVal` normalization shrinks small edges; nothing rejects below `subPixelPrecisionBits`          | **No** — silent collapse |
-| Attribute delta precision (`FloatA(a0 - a2)`)    | fixed-point             | not checked — large attribute magnitudes silently lose precision                                                     | **No** — silent collapse |
-| Primitive type ≠ triangle list                   | triangle list only      | `vp_raster.cpp:106-107` emits `{i, i+1, i+2}` triples regardless of `info->mode`                                     | **No** — silent collapse |
-
-#### Closing the rasterizer holes
-
-All checks are host-side, in `vp_raster_draw` or `vp_draw_vbo`:
-
-1. **Framebuffer-size gate** in `vp_set_framebuffer_state` (alongside
-   the format gate proposed in §3.7): refuse `width > 65535` or
-   `height > 65535`, and refuse anything that would produce
-   `(width >> TILE_LOGSIZE) > 65535` or
-   `(height >> TILE_LOGSIZE) > 65535`. These are the actual hardware
-   limits the DCR encoding implies; today nothing enforces them.
-2. **Primitive-mode gate** in `vp_draw_vbo`: refuse anything other
-   than `PIPE_PRIM_TRIANGLES` until strips/fans/lines/points are
-   wired through `vp_raster.cpp`'s primitive expansion. The
-   silent-pretend-it's-a-list behaviour today produces wrong
-   pixels, not refused draws.
-3. **Per-tile pid-count guard** in `Binning`: when a single tile
-   accumulates > 65535 primitives, return `0` from `Binning` so
-   `vp_raster_draw` falls back. `tilebuf.resize` + the header writes
-   already assume 16-bit counts; turning that assumption into an
-   explicit check is ~5 LOC.
-4. **Sub-pixel-precision guard**: after `EdgeToFixed`, the smallest
-   normalized edge component sets the effective sub-pixel resolution.
-   When `min(edge.x, edge.y)` < `1 / (1 << subPixelPrecisionBits)` of
-   the largest component, the triangle's barycentrics fall below the
-   advertised precision. Reject (skip the primitive) and fall back
-   the whole draw if any primitive trips this — or, if performance
-   matters, only the offending tile.
-5. **W-clipping before binning**: run a Sutherland–Hodgman clip in
-   homogeneous clip space against `w ≥ epsilon` before
-   `ClipToScreen`, so near-plane crossings become 1–2 sub-triangles
-   on the visible side instead of a single triangle with one vertex
-   at infinity. This is the right long-term fix; it eliminates the
-   silent-shear class entirely and is what the guardband would be
-   protecting against anyway.
-
-Items 1–3 are pure refusal gates (a few LOC each, no math change).
-Items 4–5 are the substantive precision fixes; either of them — and
-ideally both — is what a Vulkan-CTS-passing gfx-v1 actually needs.
+- **Near-plane clipping** is done in homogeneous clip space by
+  `clip_near` in `gfx_setup.h` before screen projection; the near-clip
+  test in `tests/vulkan/raster_features` runs with STRICT=1.
+- **Viewport/scissor clipping** is applied to the coverage walk, and
+  the viewport transform travels in the draw command.
+- **Primitive topologies**: triangles, triangle strips/fans, points,
+  lines, and line strips are supported. Triangle strips/fans are
+  translated to an index list; points and lines are expanded by
+  `vp_prim_expand_k`. Smooth/stippled lines, line-strip primitive
+  restart, and line-loop/non-list forms are gated.
+- **Unsupported rasterizer state** (depth clamp, depth bias, wireframe,
+  point/polygon stipple or smooth, sprite coords, conservative raster,
+  rasterizer discard, clip planes, non-first provoking vertex) sets
+  `vp_rast_cso.unsupported` and routes the draw to llvmpipe; STRICT
+  mode refuses it.
+- **Framebuffer limits**: Vulkan's advertised maximum framebuffer is
+  16384x16384, so the 16-bit scissor/tile fields and the 32-px tile
+  count stay within range for advertised limits. A single tile's
+  primitive count and extreme sub-pixel/attribute precision remain
+  subject to the fixed-point encoder; those cases have no separate
+  driver-side guard beyond the device front end's coverage tests.
 
 The graphic on the next page summarises the full draw timeline:
 

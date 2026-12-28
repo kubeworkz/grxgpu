@@ -1,5 +1,17 @@
+diff --git a/src/gallium/drivers/llvmpipe/lp_state_fs.c b/src/gallium/drivers/llvmpipe/lp_state_fs.c
+index d65694a..1aff7ca 100644
+--- a/src/gallium/drivers/llvmpipe/lp_state_fs.c
++++ b/src/gallium/drivers/llvmpipe/lp_state_fs.c
+@@ -3899,6 +3899,7 @@ generate_variant(struct llvmpipe_context *lp,
+          !key->depth.enabled &&
+          !nir->info.fs.uses_discard &&
+          !key->blend.logicop_enable &&
++         !util_blend_state_is_dual(&key->blend, 0) &&
+          (key->cbuf_format[0] == PIPE_FORMAT_B8G8R8A8_UNORM ||
+           key->cbuf_format[0] == PIPE_FORMAT_B8G8R8X8_UNORM ||
+           key->cbuf_format[0] == PIPE_FORMAT_R8G8B8A8_UNORM ||
 diff --git a/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/Makefile b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/Makefile
-index c8ba19d1496f7202aa8e493ec51a0c747b3fb50f..62421a1f720ed96e05b24a780b6166a8a66caa6a 100644
+index c8ba19d..62421a1 100644
 --- a/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/Makefile
 +++ b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/Makefile
 @@ -89,8 +89,9 @@ all: $(OUTDIR)/gfx_frontend$(XLEN).vxbin
@@ -14,7 +26,7 @@ index c8ba19d1496f7202aa8e493ec51a0c747b3fb50f..62421a1f720ed96e05b24a780b6166a8
  
  $(OUTDIR)/gfx_frontend$(XLEN).vxbin: $(OUTDIR)/gfx_frontend$(XLEN).elf
 diff --git a/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/gfx_frontend_kernel.cpp b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/gfx_frontend_kernel.cpp
-index a29813812f543eeaba783f27c19e9abbd76caa26..a5565dc633862c08011be048667e494da36e6e51 100644
+index a298138..a5565dc 100644
 --- a/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/gfx_frontend_kernel.cpp
 +++ b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/gfx_frontend_kernel.cpp
 @@ -14,3 +14,4 @@
@@ -24,7 +36,7 @@ index a29813812f543eeaba783f27c19e9abbd76caa26..a5565dc633862c08011be048667e494d
 +#include "vp_prim_expand_k.h"
 diff --git a/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/vp_prim_expand_k.h b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/vp_prim_expand_k.h
 new file mode 100755
-index 0000000000000000000000000000000000000000..f6c9bdb5d3db8e739fb9263f3880610b80883281
+index 0000000..f6c9bdb
 --- /dev/null
 +++ b/src/gallium/drivers/vortexpipe/kernels/gfx_frontend/vp_prim_expand_k.h
 @@ -0,0 +1,206 @@
@@ -235,7 +247,7 @@ index 0000000000000000000000000000000000000000..f6c9bdb5d3db8e739fb9263f3880610b
 +   }
 +}
 diff --git a/src/gallium/drivers/vortexpipe/meson.build b/src/gallium/drivers/vortexpipe/meson.build
-index a2b3ddba7d522b4cdb1d82e9bdb197daa3cc9238..50da4732d45620f8612c741ecfd6e411481c9d06 100644
+index a2b3ddb..50da473 100644
 --- a/src/gallium/drivers/vortexpipe/meson.build
 +++ b/src/gallium/drivers/vortexpipe/meson.build
 @@ -79,7 +79,9 @@ foreach vp_xlen : [['32', vp_vortex_build], ['64', vp_vortex_build64]]
@@ -249,7 +261,7 @@ index a2b3ddba7d522b4cdb1d82e9bdb197daa3cc9238..50da4732d45620f8612c741ecfd6e411
          vp_vortex_home / 'sw' / 'gfx' / 'gfx_frontend_k.h',
          vp_vortex_home / 'sw' / 'gfx' / 'gfx_resolve_k.h',
 diff --git a/src/gallium/drivers/vortexpipe/vp_context.c b/src/gallium/drivers/vortexpipe/vp_context.c
-index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeefaf8fbe8e 100644
+index 835cfb9..c47aa13 100644
 --- a/src/gallium/drivers/vortexpipe/vp_context.c
 +++ b/src/gallium/drivers/vortexpipe/vp_context.c
 @@ -25,6 +25,7 @@
@@ -260,7 +272,24 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
  
  #include "pipe/p_state.h"     /* full struct pipe_compute_state */
  #include "util/format/u_formats.h"  /* PIPE_FORMAT_* */
-@@ -126,11 +127,17 @@ vp_create_compute_state(struct pipe_context *pipe,
+@@ -108,6 +109,9 @@ static void vp_cso_evict_module(struct vp_cso *cso);
+ static void vp_fs_variant_make_resident(struct vp_cso *cso, int want);
+ static void vp_release_startup_fs(struct vp_context *vp);
+ static void vp_forget_startup_fs(struct vp_context *vp, const struct vp_cso *cso);
++static void vp_cso_track(struct vp_context *vp, struct vp_cso *cso);
++static void vp_cso_untrack(struct vp_context *vp, struct vp_cso *cso);
++static bool vp_cso_owned(const struct vp_context *vp, const void *p);
+ 
+ /* create_compute_state returns a struct vp_cso* (llvmpipe's cso +
+  * the compiled Vortex .vxbin); bind/delete unwrap it. */
+@@ -120,17 +124,24 @@ vp_create_compute_state(struct pipe_context *pipe,
+    struct vp_cso *cso = CALLOC_STRUCT(vp_cso);
+    if (!cso)
+       return NULL;   /* OOM -- vkCreateComputePipelines fails cleanly */
++   vp_cso_track(vp, cso);
+    /* The device's own copy of the shader, lowered for a warp rather than for
+     * llvmpipe's vector width (vp_finalize_nir). Taken before llvmpipe is handed
+     * the original, because Gallium transfers NIR ownership here and the passes
      * below rewrite what they are given. A miss falls back to the shader
      * llvmpipe finalized. */
     struct nir_shader *cs_nir = NULL;
@@ -282,7 +311,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
     }
  
     cso->lp_cso = vp->lp_create_compute_state(pipe, state);
-@@ -158,7 +165,7 @@ vp_create_compute_state(struct pipe_context *pipe,
+@@ -158,7 +169,7 @@ vp_create_compute_state(struct pipe_context *pipe,
         * SBT shader-record pointer relocation at launch. */
        cso->trace_cmd_slots = vp_scan_trace_cmd_slots(cs_nir);
        cso->bindless_tex = vp_nir_uses_tex(cs_nir);
@@ -291,7 +320,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
           if (vp_compile_vxbin(ir, VP_STARTUP_FS, cso->bindless_tex,
                                &cso->vxbin, &cso->vxbin_size))
              vp_dbg("vortexpipe: compiled shader -> %zu-byte .vxbin",
-@@ -177,6 +184,8 @@ vp_create_compute_state(struct pipe_context *pipe,
+@@ -177,6 +188,8 @@ vp_create_compute_state(struct pipe_context *pipe,
                     "shader runs on llvmpipe");
        }
        ralloc_free(cs_nir);
@@ -300,7 +329,60 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
     }
     return cso;
  }
-@@ -225,6 +234,16 @@ vp_strict_mode(void)
+@@ -184,24 +197,46 @@ vp_create_compute_state(struct pipe_context *pipe,
+ static void
+ vp_bind_compute_state(struct pipe_context *pipe, void *p)
+ {
+-   struct vp_context *vp  = vp_reg_get(pipe);
+-   struct vp_cso     *cso = p;
++   struct vp_context *vp = vp_reg_get(pipe);
++   if (!p || !vp_cso_owned(vp, p)) {
++      /* Unbinding frees the fixed compute address at once: cso_unbind_context
++       * unbinds after every command buffer, and the old CSO can outlive the
++       * unbind because pipeline destruction is deferred to the next submit.
++       * For a raw llvmpipe CSO, bind it unchanged. */
++      if (vp->cur_cso) {
++         vp_forget_startup_fs(vp, vp->cur_cso);
++         vp_cso_evict_module(vp->cur_cso);
++         vp->cur_cso = NULL;
++      }
++      vp->lp_bind_compute_state(pipe, p);
++      return;
++   }
++   struct vp_cso *cso = p;
+    /* The compute device address is fixed (VP_STARTUP_FS); evict the previously
+     * resident compute kernel so the newly-bound one can load there. */
+-   if (vp->cur_cso && vp->cur_cso != cso)
++   if (vp->cur_cso && vp->cur_cso != cso) {
++      vp_forget_startup_fs(vp, vp->cur_cso);
+       vp_cso_evict_module(vp->cur_cso);
++   }
+    vp->cur_cso = cso;
+-   vp->lp_bind_compute_state(pipe, cso ? cso->lp_cso : NULL);
++   vp->lp_bind_compute_state(pipe, cso->lp_cso);
+ }
+ 
+ static void
+ vp_delete_compute_state(struct pipe_context *pipe, void *p)
+ {
+-   struct vp_context *vp  = vp_reg_get(pipe);
+-   struct vp_cso     *cso = p;
++   struct vp_context *vp = vp_reg_get(pipe);
++   if (!p)
++      return;
++   if (!vp_cso_owned(vp, p)) {
++      vp->lp_delete_compute_state(pipe, p);
++      return;
++   }
++   struct vp_cso *cso = p;
+    if (vp->cur_cso == cso)
+       vp->cur_cso = NULL;
+    vp_forget_startup_fs(vp, cso);
++   vp_cso_untrack(vp, cso);
+    vp_cso_evict_module(cso);
+    vp->lp_delete_compute_state(pipe, cso->lp_cso);
+    vp_free_blob(cso->vxbin);
+@@ -225,6 +260,16 @@ vp_strict_mode(void)
     return strict;
  }
  
@@ -317,7 +399,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
  static bool vp_build_tex_heap(struct pipe_context *pipe, struct vp_context *vp,
                                const struct vp_cso *cso, const uint8_t *blob,
                                uint32_t bytes, struct vp_tex_heap *heap);
-@@ -410,7 +429,7 @@ fallback:
+@@ -410,7 +455,7 @@ fallback:
      * must be treated as out of date from here on -- a resident buffer that
      * skipped its upload afterwards would serve pre-dispatch bytes. */
     vp_screen_resident_dirty_all(pipe->screen);
@@ -326,7 +408,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
        /* Refuse the silent llvmpipe fallback: the test harness catches
         * mesa_loge and fails the test, instead of green-lighting CPU
         * execution of a Vortex test. The launch becomes a no-op so the
-@@ -418,8 +437,12 @@ fallback:
+@@ -418,8 +463,12 @@ fallback:
        mesa_loge("vortexpipe: launch_grid: Vortex path unavailable, "
                  "STRICT mode refuses llvmpipe fallback");
     } else {
@@ -341,7 +423,57 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
        vp->lp_launch_grid(pipe, info);
     }
  }
-@@ -502,11 +525,17 @@ vp_create_vs_state(struct pipe_context *pipe,
+@@ -482,6 +531,41 @@ vp_set_shader_buffers(struct pipe_context *pipe, enum pipe_shader_type shader,
+    vp->lp_set_shader_buffers(pipe, shader, start, count, bufs, writable_mask);
+ }
+ 
++/* ---- CSO ownership ---------------------------------------- */
++
++/* llvmpipe's util_blitter caches its vertex/fragment shader CSOs inside
++ * llvmpipe_create_context(), before vortexpipe installs its hooks. Those
++ * pointers are raw llvmpipe CSOs, not the struct vp_cso our create hooks
++ * return, so bind/delete must only unwrap pointers this context created. */
++static void
++vp_cso_track(struct vp_context *vp, struct vp_cso *cso)
++{
++   cso->next_owned = vp->owned_csos;
++   vp->owned_csos = cso;
++}
++
++static void
++vp_cso_untrack(struct vp_context *vp, struct vp_cso *cso)
++{
++   for (struct vp_cso **pp = &vp->owned_csos; *pp; pp = &(*pp)->next_owned) {
++      if (*pp == cso) {
++         *pp = cso->next_owned;
++         cso->next_owned = NULL;
++         return;
++      }
++   }
++}
++
++static bool
++vp_cso_owned(const struct vp_context *vp, const void *p)
++{
++   for (const struct vp_cso *c = vp->owned_csos; c; c = c->next_owned) {
++      if (c == p)
++         return true;
++   }
++   return false;
++}
++
+ /* ---- graphics: vertex-shader hooks ------------------------ */
+ 
+ /* create_vs_state returns a struct vp_cso* (llvmpipe's cso + the
+@@ -495,6 +579,7 @@ vp_create_vs_state(struct pipe_context *pipe,
+    struct vp_cso *cso = CALLOC_STRUCT(vp_cso);
+    if (!cso)
+       return NULL;   /* OOM -- vkCreateGraphicsPipelines fails cleanly */
++   vp_cso_track(vp, cso);
+ 
+    /* The device's own copy of the shader, lowered for a warp rather than for
+     * llvmpipe's vector width (vp_finalize_nir). Taken before llvmpipe is handed
+@@ -502,11 +587,17 @@ vp_create_vs_state(struct pipe_context *pipe,
      * below rewrite what they are given. A miss falls back to the shader
      * llvmpipe finalized. */
     struct nir_shader *vs_nir = NULL;
@@ -363,7 +495,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
     }
  
     /* The set-0 descriptors the VS reaches, recorded before Gallium takes the
-@@ -524,7 +553,7 @@ vp_create_vs_state(struct pipe_context *pipe,
+@@ -524,7 +615,7 @@ vp_create_vs_state(struct pipe_context *pipe,
     if (vs_nir) {
        char *ir = NULL;
        if (vp_nir_to_llvm(vs_nir, &ir,
@@ -372,7 +504,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
           /* VS links at a distinct base so it co-resides with the FS
            * (0x80000000) + front end (0x80200000) in one OP_DRAW. */
           if (vp_compile_vxbin(ir, VP_STARTUP_VS, false, &cso->vxbin, &cso->vxbin_size))
-@@ -541,6 +570,8 @@ vp_create_vs_state(struct pipe_context *pipe,
+@@ -541,6 +632,8 @@ vp_create_vs_state(struct pipe_context *pipe,
                     "vertex stage runs on llvmpipe");
        }
        ralloc_free(vs_nir);
@@ -381,7 +513,55 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
     }
     return cso;
  }
-@@ -708,13 +739,14 @@ vp_fs_uses_sw_texop(struct nir_shader *nir)
+@@ -589,23 +682,42 @@ vp_forget_startup_fs(struct vp_context *vp, const struct vp_cso *cso)
+ static void
+ vp_bind_vs_state(struct pipe_context *pipe, void *p)
+ {
+-   struct vp_context *vp  = vp_reg_get(pipe);
+-   struct vp_cso     *cso = p;
++   struct vp_context *vp = vp_reg_get(pipe);
++   if (!p || !vp_cso_owned(vp, p)) {
++      /* Unbinding frees the fixed VS address at once: cso_unbind_context
++       * unbinds after every command buffer, and the old CSO can outlive the
++       * unbind because pipeline destruction is deferred to the next submit.
++       * For a raw llvmpipe CSO from util_blitter's cache, bind it unchanged. */
++      if (vp->cur_vs) {
++         vp_cso_evict_module(vp->cur_vs);
++         vp->cur_vs = NULL;
++      }
++      vp->lp_bind_vs_state(pipe, p);
++      return;
++   }
++   struct vp_cso *cso = p;
+    /* The VS device address is fixed (VP_STARTUP_VS); evict the previously
+     * resident VS so the newly-bound one can load there on the next draw. */
+    if (vp->cur_vs && vp->cur_vs != cso)
+       vp_cso_evict_module(vp->cur_vs);
+    vp->cur_vs = cso;
+-   vp->lp_bind_vs_state(pipe, cso ? cso->lp_cso : NULL);
++   vp->lp_bind_vs_state(pipe, cso->lp_cso);
+ }
+ 
+ static void
+ vp_delete_vs_state(struct pipe_context *pipe, void *p)
+ {
+-   struct vp_context *vp  = vp_reg_get(pipe);
+-   struct vp_cso     *cso = p;
++   struct vp_context *vp = vp_reg_get(pipe);
++   if (!p)
++      return;
++   if (!vp_cso_owned(vp, p)) {
++      vp->lp_delete_vs_state(pipe, p);
++      return;
++   }
++   struct vp_cso *cso = p;
+    if (vp->cur_vs == cso)
+       vp->cur_vs = NULL;
++   vp_cso_untrack(vp, cso);
+    vp_cso_evict_module(cso);
+    vp->lp_delete_vs_state(pipe, cso->lp_cso);
+    vp_free_blob(cso->vxbin);
+@@ -708,13 +820,14 @@ vp_fs_uses_sw_texop(struct nir_shader *nir)
   * site. */
  static struct vp_fs_variant_key
  vp_fs_key_make(const struct vp_sw_routing *routing, unsigned samples,
@@ -397,7 +577,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
     if (k.samples > 1) {
        k.routing.sw_raster = true;
     }
-@@ -732,6 +764,7 @@ vp_fs_key_equal(const struct vp_fs_variant_key *a,
+@@ -732,6 +845,7 @@ vp_fs_key_equal(const struct vp_fs_variant_key *a,
  {
     return a->samples == b->samples
         && a->bgra_mask == b->bgra_mask
@@ -405,7 +585,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
         && a->routing.sw_tex == b->routing.sw_tex
         && a->routing.sw_om == b->routing.sw_om
         && a->routing.sw_raster == b->routing.sw_raster;
-@@ -751,7 +784,7 @@ vp_fs_variant_compile(struct vp_cso *cso, struct vp_fs_variant *v,
+@@ -751,7 +865,7 @@ vp_fs_variant_compile(struct vp_cso *cso, struct vp_fs_variant *v,
      * also report as a warning. Only the toolchain failing afterwards is an
      * error, and the caller needs the two apart to say which happened. */
     if (!vp_nir_to_llvm(cso->fs_nir, &ir, NULL, &v->key.routing, v->key.samples,
@@ -414,7 +594,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
        return false;
     /* Co-compile the gfx_sw ABI whenever this variant could call it -- a
      * routed-to-SW unit, or any shader that samples a texture (a mipmapped
-@@ -772,6 +805,8 @@ vp_fs_variant_compile(struct vp_cso *cso, struct vp_fs_variant *v,
+@@ -772,6 +886,8 @@ vp_fs_variant_compile(struct vp_cso *cso, struct vp_fs_variant *v,
  static struct vp_fs_variant *
  vp_fs_variant_get(struct vp_cso *cso, const struct vp_fs_variant_key *key)
  {
@@ -423,7 +603,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
     for (unsigned i = 0; i < cso->num_fs_variants; i++) {
        if (vp_fs_key_equal(&cso->fs_variants[i].key, key))
           return cso->fs_variants[i].vxbin ? &cso->fs_variants[i] : NULL;
-@@ -800,10 +835,11 @@ vp_fs_variant_get(struct vp_cso *cso, const struct vp_fs_variant_key *key)
+@@ -800,10 +916,11 @@ vp_fs_variant_get(struct vp_cso *cso, const struct vp_fs_variant_key *key)
        return NULL;
     }
     vp_dbg("vortexpipe: compiled FS variant %u -> %zu bytes "
@@ -437,7 +617,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
     return v;
  }
  
-@@ -824,6 +860,26 @@ vp_fs_variant_make_resident(struct vp_cso *cso, int want)
+@@ -824,6 +941,26 @@ vp_fs_variant_make_resident(struct vp_cso *cso, int want)
     cso->fs_resident = want;
  }
  
@@ -464,7 +644,15 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
  static void *
  vp_create_fs_state(struct pipe_context *pipe,
                     const struct pipe_shader_state *state)
-@@ -874,6 +930,9 @@ vp_create_fs_state(struct pipe_context *pipe,
+@@ -833,6 +970,7 @@ vp_create_fs_state(struct pipe_context *pipe,
+    struct vp_cso *cso = CALLOC_STRUCT(vp_cso);
+    if (!cso)
+       return NULL;
++   vp_cso_track(vp, cso);
+    cso->lp_cso = vp->lp_create_fs_state(pipe, state);
+    cso->fs_routing = vp_fs_routing(pipe);
+    cso->fs_num_color = 1;
+@@ -874,6 +1012,9 @@ vp_create_fs_state(struct pipe_context *pipe,
         * llvmpipe uses, so the clone matches what the first translation would
         * otherwise have seen. A miss falls back to cloning llvmpipe's shader,
         * which is correct in everything but the subgroup width. */
@@ -474,7 +662,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
        cso->fs_nir = vp_screen_take_dev_nir(pipe->screen,
                                             (struct nir_shader *)state->ir.nir);
        if (cso->fs_nir) {
-@@ -882,13 +941,14 @@ vp_create_fs_state(struct pipe_context *pipe,
+@@ -882,13 +1023,14 @@ vp_create_fs_state(struct pipe_context *pipe,
        } else {
           cso->fs_nir = nir_shader_clone(NULL, (struct nir_shader *)state->ir.nir);
        }
@@ -490,7 +678,135 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
        if (!vp_fs_variant_get(cso, &k0)) {
           mesa_logw("vortexpipe: FS NIR->LLVM unavailable; "
                     "fragment stage runs on llvmpipe");
-@@ -1445,6 +1505,7 @@ vp_set_framebuffer_state(struct pipe_context *pipe,
+@@ -900,28 +1042,52 @@ vp_create_fs_state(struct pipe_context *pipe,
+ static void
+ vp_bind_fs_state(struct pipe_context *pipe, void *p)
+ {
+-   struct vp_context *vp  = vp_reg_get(pipe);
+-   struct vp_cso     *cso = p;
++   struct vp_context *vp = vp_reg_get(pipe);
++   if (!p || !vp_cso_owned(vp, p)) {
++      /* Unbinding frees the fixed FS address at once: cso_unbind_context
++       * unbinds after every command buffer, and the old CSO can outlive the
++       * unbind because pipeline destruction is deferred to the next submit.
++       * For a raw llvmpipe CSO from util_blitter's cache, bind it unchanged. */
++      if (vp->cur_fs) {
++         vp_forget_startup_fs(vp, vp->cur_fs);
++         vp_fs_variant_make_resident(vp->cur_fs, -1);
++         vp->cur_fs = NULL;
++      }
++      vp->lp_bind_fs_state(pipe, p);
++      return;
++   }
++   struct vp_cso *cso = p;
+    /* FS device address is fixed (VP_STARTUP_FS); evict the previously resident
+     * FS -- whichever of its variants held the address -- so the newly-bound one
+     * can load there on the next draw. */
+-   if (vp->cur_fs && vp->cur_fs != cso)
++   if (vp->cur_fs && vp->cur_fs != cso) {
++      vp_forget_startup_fs(vp, vp->cur_fs);
+       vp_fs_variant_make_resident(vp->cur_fs, -1);
++   }
+    /* A resident compute kernel occupies the same address. */
+-   if (vp->cur_cso)
++   if (vp->cur_cso) {
++      vp_forget_startup_fs(vp, vp->cur_cso);
+       vp_cso_evict_module(vp->cur_cso);
++   }
+    vp->cur_fs = cso;
+-   vp->lp_bind_fs_state(pipe, cso ? cso->lp_cso : NULL);
++   vp->lp_bind_fs_state(pipe, cso->lp_cso);
+ }
+ 
+ static void
+ vp_delete_fs_state(struct pipe_context *pipe, void *p)
+ {
+-   struct vp_context *vp  = vp_reg_get(pipe);
+-   struct vp_cso     *cso = p;
++   struct vp_context *vp = vp_reg_get(pipe);
++   if (!p)
++      return;
++   if (!vp_cso_owned(vp, p)) {
++      vp->lp_delete_fs_state(pipe, p);
++      return;
++   }
++   struct vp_cso *cso = p;
+    if (vp->cur_fs == cso)
+       vp->cur_fs = NULL;
+    vp_forget_startup_fs(vp, cso);
++   vp_cso_untrack(vp, cso);
+    vp_fs_variant_make_resident(cso, -1);   /* release whatever is resident */
+    for (unsigned i = 0; i < cso->num_fs_variants; i++)
+       vp_free_blob(cso->fs_variants[i].vxbin);
+@@ -947,6 +1113,21 @@ vp_vx_filter(unsigned f)
+                                         : VX_TEX_FILTER_POINT;
+ }
+ 
++static bool
++vp_wrap_supported(unsigned w)
++{
++   switch (w) {
++   case PIPE_TEX_WRAP_REPEAT:
++   case PIPE_TEX_WRAP_CLAMP:
++   case PIPE_TEX_WRAP_CLAMP_TO_EDGE:
++   case PIPE_TEX_WRAP_CLAMP_TO_BORDER:
++   case PIPE_TEX_WRAP_MIRROR_REPEAT:
++      return true;
++   default:
++      return false;
++   }
++}
++
+ static uint32_t
+ vp_vx_wrap(unsigned w)
+ {
+@@ -1014,6 +1195,12 @@ vp_sampler_set_lod(struct vp_sampler_cso *s, float min_lod, float max_lod,
+ static void
+ vp_sampler_from_pipe(const struct pipe_sampler_state *state, struct vp_sampler_cso *s)
+ {
++   s->unsupported = state->max_anisotropy > 1 ||
++                    state->unnormalized_coords ||
++                    state->reduction_mode != PIPE_TEX_REDUCTION_WEIGHTED_AVERAGE ||
++                    !vp_wrap_supported(state->wrap_s) ||
++                    !vp_wrap_supported(state->wrap_t) ||
++                    !vp_wrap_supported(state->wrap_r);
+    s->filter     = vp_vx_filter(state->mag_img_filter);
+    s->min_filter = vp_vx_filter(state->min_img_filter);
+    s->wrap_u = vp_vx_wrap(state->wrap_s);
+@@ -1270,13 +1457,12 @@ static bool
+ vp_om_color_format(enum pipe_format format, uint32_t *out_fmt, uint32_t *out_bpp,
+                    bool *out_bgra)
+ {
++   /* X8 colour formats have no VkFormat mapping, so lavapipe never binds them. */
+    switch (format) {
+    case PIPE_FORMAT_R8G8B8A8_UNORM:
+-   case PIPE_FORMAT_R8G8B8X8_UNORM:
+       *out_fmt = VX_OM_COLOR_FORMAT_A8R8G8B8; *out_bpp = 4; *out_bgra = false;
+       return true;
+    case PIPE_FORMAT_B8G8R8A8_UNORM:
+-   case PIPE_FORMAT_B8G8R8X8_UNORM:
+       *out_fmt = VX_OM_COLOR_FORMAT_A8R8G8B8; *out_bpp = 4; *out_bgra = true;
+       return true;
+    case PIPE_FORMAT_R8G8B8A8_SRGB:
+@@ -1308,14 +1494,13 @@ vp_om_color_format(enum pipe_format format, uint32_t *out_fmt, uint32_t *out_bpp
+ static bool
+ vp_query_is_counting(unsigned query_type)
+ {
++   /* Lavapipe creates only occlusion counters, pipeline statistics, and
++    * primitives-generated queries; the predicate, single-counter, and
++    * primitives-emitted variants are not reachable through Vulkan. */
+    switch (query_type) {
+    case PIPE_QUERY_OCCLUSION_COUNTER:
+-   case PIPE_QUERY_OCCLUSION_PREDICATE:
+-   case PIPE_QUERY_OCCLUSION_PREDICATE_CONSERVATIVE:
+    case PIPE_QUERY_PIPELINE_STATISTICS:
+-   case PIPE_QUERY_PIPELINE_STATISTICS_SINGLE:
+    case PIPE_QUERY_PRIMITIVES_GENERATED:
+-   case PIPE_QUERY_PRIMITIVES_EMITTED:
+       return true;
+    default:
+       return false;
+@@ -1445,6 +1630,7 @@ vp_set_framebuffer_state(struct pipe_context *pipe,
      * far less often than it is drawn to, and a per-draw warning about a whole
      * render pass is unreadable. */
     vp->fb_color_ok        = true;
@@ -498,7 +814,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
     vp->fb_color_bgra_mask = 0;
     for (unsigned i = 0; i < GFX_OM_MAX_RT; i++) {
        vp->fb_color_format[i] = VX_OM_COLOR_FORMAT_A8R8G8B8;
-@@ -1492,6 +1553,15 @@ vp_set_framebuffer_state(struct pipe_context *pipe,
+@@ -1492,6 +1678,15 @@ vp_set_framebuffer_state(struct pipe_context *pipe,
        }
        vp->fb_color_bgra_mask = 0;
     }
@@ -514,34 +830,227 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
     vp->lp_set_framebuffer_state(pipe, fb);
  }
  
-@@ -2334,7 +2404,9 @@ vp_build_tex_heap(struct pipe_context *pipe, struct vp_context *vp,
+@@ -1571,9 +1766,9 @@ vp_fb_depth_read(struct pipe_context *pipe, struct vp_context *vp,
+       return false;
+ 
+    const enum pipe_format fmt = res->format;
++   /* S8-first depth/stencil has no VkFormat mapping; lavapipe never binds it. */
+    switch (fmt) {
+    case PIPE_FORMAT_Z24_UNORM_S8_UINT:
+-   case PIPE_FORMAT_S8_UINT_Z24_UNORM:
+    case PIPE_FORMAT_Z32_FLOAT:
+    case PIPE_FORMAT_Z16_UNORM:
+       break;
+@@ -1600,12 +1795,6 @@ vp_fb_depth_read(struct pipe_context *pipe, struct vp_context *vp,
+             s = v >> 24;
+             break;
+          }
+-         case PIPE_FORMAT_S8_UINT_Z24_UNORM: {
+-            const uint32_t v = ((const uint32_t *)m)[x];
+-            z = v >> 8;
+-            s = v & 0xff;
+-            break;
+-         }
+          case PIPE_FORMAT_Z32_FLOAT: {
+             float f = ((const float *)m)[x];
+             f = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f);
+@@ -1659,6 +1848,9 @@ vp_fb_depth_read(struct pipe_context *pipe, struct vp_context *vp,
+ #define VX_OM_BLEND_FUNC_ONE_MINUS_DST_A     9
+ #define VX_OM_BLEND_FUNC_CONST_RGB           10
+ #define VX_OM_BLEND_FUNC_ONE_MINUS_CONST_RGB 11
++#define VX_OM_BLEND_FUNC_CONST_A             12
++#define VX_OM_BLEND_FUNC_ONE_MINUS_CONST_A   13
++#define VX_OM_BLEND_FUNC_ALPHA_SAT           14
+ 
+ /* ---- framebuffer + texture residency ------------------------------ *
+  * The colour + depth attachments are kept device-resident across the draws of
+@@ -2011,8 +2203,9 @@ vp_vx_tex_format(enum pipe_format pf, uint32_t *bpp)
+     * Sampling these is not optional -- lavapipe derives a format's sampled bit
+     * from its depth-stencil bit, so advertising the driver's primary depth
+     * format advertises sampling it too. */
++   /* S8-first depth/stencil has no VkFormat mapping; lavapipe only supplies
++    * the Z24-first order. */
+    case PIPE_FORMAT_Z24_UNORM_S8_UINT:
+-   case PIPE_FORMAT_S8_UINT_Z24_UNORM:
+       if (bpp) *bpp = 4;
+       return VX_TEX_FORMAT_D32F;
+    default:
+@@ -2040,8 +2233,8 @@ vp_is_int8_rgba(enum pipe_format pf)
+ static bool
+ vp_is_packed_zs(enum pipe_format pf)
+ {
+-   return pf == PIPE_FORMAT_Z24_UNORM_S8_UINT ||
+-          pf == PIPE_FORMAT_S8_UINT_Z24_UNORM;
++   /* S8-first depth/stencil has no VkFormat mapping; lavapipe only uses Z24-first. */
++   return pf == PIPE_FORMAT_Z24_UNORM_S8_UINT;
+ }
+ 
+ /* Decode one mapped slice (wl x hl) into the tight device buffer at `dst`: a
+@@ -2057,13 +2250,11 @@ vp_decode_slice(uint8_t *dst, const uint8_t *map, unsigned src_stride,
+    for (uint32_t y = 0; y < hl; y++) {
+       const uint8_t *m = map + (size_t)y * src_stride;
+       if (vp_is_packed_zs(fmt)) {
+-         /* Z24_UNORM_S8 keeps depth in bits 23:0 and stencil in 31:24;
+-          * S8_UINT_Z24_UNORM the other way round. */
+-         const uint32_t shift = (fmt == PIPE_FORMAT_S8_UINT_Z24_UNORM) ? 8u : 0u;
++         /* Z24_UNORM_S8 keeps depth in bits 23:0 and stencil in 31:24. */
+          float *df = (float *)(dst + (size_t)y * wl * 4);
+          for (uint32_t x = 0; x < wl; x++) {
+             const uint32_t v = ((const uint32_t *)m)[x];
+-            df[x] = (float)((v >> shift) & 0xffffffu) * (1.0f / 16777215.0f);
++            df[x] = (float)(v & 0xffffffu) * (1.0f / 16777215.0f);
+          }
+       } else if (!raw && vp_is_int8_rgba(fmt)) {
+          uint32_t *d32 = (uint32_t *)(dst + (size_t)y * wl * 4);
+@@ -2334,7 +2525,9 @@ vp_build_tex_heap(struct pipe_context *pipe, struct vp_context *vp,
        if (!v || !v->res->width0 || !v->res->height0)
           continue;
        struct pipe_resource *res = v->res;
 -      if (util_format_is_pure_integer(res->format) && !vp_is_int8_rgba(res->format)) {
-+      if (!vp_format_sampled(res->format) ||
-+          (util_format_is_pure_integer(res->format) &&
-+           !vp_is_int8_rgba(res->format))) {
++      /* vp_format_sampled admits only the two int8 RGBA integer formats, which
++       * vp_decode_slice packs from their bytes. */
++      if (!vp_format_sampled(res->format)) {
           mesa_logw("vortexpipe: bindless texture format %s has no device path",
                     util_format_name(res->format));
           goto fail;
-@@ -2666,6 +2738,15 @@ vp_set_stencil_ref(struct pipe_context *pipe, const struct pipe_stencil_ref ref)
-    vp->lp_set_stencil_ref(pipe, ref);
+@@ -2345,6 +2538,11 @@ vp_build_tex_heap(struct pipe_context *pipe, struct vp_context *vp,
+                            vp->sampler_valid[d.texture.sampler_index];
+       if (has_smp) {
+          smp = vp->samplers[d.texture.sampler_index];
++         if (smp.unsupported) {
++            mesa_logw("vortexpipe: sampler uses anisotropy/mirror-clamp/"
++                      "unnormalized/min-max reduction; no device path");
++            goto fail;
++         }
+          /* llvmpipe dedups samplers on their static state only; the LOD clamp,
+           * bias and border live in the descriptor itself. */
+          vp_sampler_set_lod(&smp, d.sampler.min_lod, d.sampler.max_lod,
+@@ -2425,10 +2623,39 @@ vp_vx_blend_factor(unsigned bf)
+    case PIPE_BLENDFACTOR_INV_DST_ALPHA:   return VX_OM_BLEND_FUNC_ONE_MINUS_DST_A;
+    case PIPE_BLENDFACTOR_CONST_COLOR:     return VX_OM_BLEND_FUNC_CONST_RGB;
+    case PIPE_BLENDFACTOR_INV_CONST_COLOR: return VX_OM_BLEND_FUNC_ONE_MINUS_CONST_RGB;
++   case PIPE_BLENDFACTOR_CONST_ALPHA:     return VX_OM_BLEND_FUNC_CONST_A;
++   case PIPE_BLENDFACTOR_INV_CONST_ALPHA: return VX_OM_BLEND_FUNC_ONE_MINUS_CONST_A;
++   case PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE:
++      return VX_OM_BLEND_FUNC_ALPHA_SAT;
+    default:                               return VX_OM_BLEND_FUNC_ONE;
+    }
  }
  
++static bool
++vp_blend_factor_supported(unsigned bf)
++{
++   switch (bf) {
++   case PIPE_BLENDFACTOR_ZERO:
++   case PIPE_BLENDFACTOR_ONE:
++   case PIPE_BLENDFACTOR_SRC_COLOR:
++   case PIPE_BLENDFACTOR_INV_SRC_COLOR:
++   case PIPE_BLENDFACTOR_DST_COLOR:
++   case PIPE_BLENDFACTOR_INV_DST_COLOR:
++   case PIPE_BLENDFACTOR_SRC_ALPHA:
++   case PIPE_BLENDFACTOR_INV_SRC_ALPHA:
++   case PIPE_BLENDFACTOR_DST_ALPHA:
++   case PIPE_BLENDFACTOR_INV_DST_ALPHA:
++   case PIPE_BLENDFACTOR_CONST_COLOR:
++   case PIPE_BLENDFACTOR_INV_CONST_COLOR:
++   case PIPE_BLENDFACTOR_CONST_ALPHA:
++   case PIPE_BLENDFACTOR_INV_CONST_ALPHA:
++   case PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE:
++      return true;
++   default:
++      return false;
++   }
++}
++
+ static uint32_t
+ vp_vx_blend_mode(unsigned bm)
+ {
+@@ -2483,7 +2710,7 @@ vp_vx_logic_op(unsigned op)
+ 
+ /* depth-stencil-alpha state: capture the depth test / func / writemask and the
+  * per-face stencil state into a vp_dsa_cso registered under the llvmpipe cso.
+- * The alpha test is still deferred (left disabled). create returns llvmpipe's
++ * create returns llvmpipe's
+  * cso so blitter csos made before our hooks pass through. */
+ static void *
+ vp_create_dsa_state(struct pipe_context *pipe,
+@@ -2496,6 +2723,8 @@ vp_create_dsa_state(struct pipe_context *pipe,
+    if (cso) {
+       cso->depth_test  = s->depth_enabled;
+       cso->depth_write = s->depth_writemask;
++      /* Vulkan has no alpha test and lavapipe reports depthBounds as
++       * unsupported, so alpha_enabled and depth_bounds_test stay false. */
+       cso->depth_func  = vp_vx_depth_func(s->depth_func);
+       for (unsigned f = 0; f < 2; f++) {
+          /* A single-sided pipeline leaves stencil[1] disabled, in which case
+@@ -2562,6 +2791,10 @@ vp_create_blend_state(struct pipe_context *pipe,
+    if (cso) {
+       const struct pipe_rt_blend_state *rt = &s->rt[0];
+       cso->blend_enable = rt->blend_enable;
++      /* Lavapipe does not advertise a Vulkan advanced-blend extension. */
++      cso->unsupported  = s->alpha_to_coverage ||
++                          s->alpha_to_coverage_dither ||
++                          s->alpha_to_one;
+       cso->colormask    = rt->colormask;
+       cso->logic_op       = s->logicop_enable ? vp_vx_logic_op(s->logicop_func)
+                                               : VX_OM_LOGIC_OP_COPY;
+@@ -2598,6 +2831,12 @@ vp_create_blend_state(struct pipe_context *pipe,
+       for (unsigned i = 0; i < GFX_OM_MAX_RT; i++) {
+          const struct pipe_rt_blend_state *r =
+             s->independent_blend_enable ? &s->rt[i] : &s->rt[0];
++         if (!s->logicop_enable && r->blend_enable &&
++             (!vp_blend_factor_supported(r->rgb_src_factor) ||
++              !vp_blend_factor_supported(r->rgb_dst_factor) ||
++              !vp_blend_factor_supported(r->alpha_src_factor) ||
++              !vp_blend_factor_supported(r->alpha_dst_factor)))
++            cso->unsupported = true;
+          cso->rt_colormask[i] = r->colormask;
+          if (s->logicop_enable) {
+             /* Vulkan applies a logic op to every attachment, and it supersedes
+@@ -2675,6 +2914,27 @@ vp_set_min_samples(struct pipe_context *pipe, unsigned min_samples)
+       vp->lp_set_min_samples(pipe, min_samples);
+ }
+ 
++/* True when `mask` leaves every active sample bit enabled. Lavapipe passes
++ * a 16-bit default mask (0xffff), so comparing against 0xffffffff alone
++ * would reject default MSAA draws. */
++static bool
++vp_sample_mask_all(unsigned mask, unsigned samples)
++{
++   if (samples == 0 || samples > 16)
++      return mask == 0xffffffffu;
++   const unsigned active = (1u << samples) - 1u;
++   return (mask & active) == active;
++}
++
 +static void
-+vp_set_min_samples(struct pipe_context *pipe, unsigned min_samples)
++vp_set_sample_mask(struct pipe_context *pipe, unsigned sample_mask)
 +{
 +   struct vp_context *vp = vp_reg_get(pipe);
-+   vp->min_samples = min_samples;
-+   if (vp->lp_set_min_samples)
-+      vp->lp_set_min_samples(pipe, min_samples);
++   vp->sample_mask = sample_mask;
++   if (vp->lp_set_sample_mask)
++      vp->lp_set_sample_mask(pipe, sample_mask);
 +}
 +
  static void
  vp_set_blend_color(struct pipe_context *pipe,
                     const struct pipe_blend_color *color)
-@@ -2729,6 +2810,12 @@ vp_create_rasterizer_state(struct pipe_context *pipe,
+@@ -2735,9 +2995,27 @@ vp_create_rasterizer_state(struct pipe_context *pipe,
+ 
+    struct vp_rast_cso *cso = CALLOC_STRUCT(vp_rast_cso);
+    if (cso) {
++      /* Lavapipe never sets Vulkan-unreachable raster state: user clip
++       * planes, GL-only polygon/point smooth and stipple, sprite coords, or
++       * conservative raster (no advertised extension). */
++      cso->unsupported =
++         s->depth_clamp || !s->depth_clip_near || !s->depth_clip_far ||
++         !s->clip_halfz || s->offset_tri || s->offset_units != 0.0f ||
++         s->offset_scale != 0.0f || s->offset_clamp != 0.0f ||
++         s->unclamped_fragment_depth_values ||
++         !s->flatshade_first || s->rasterizer_discard ||
++         s->offset_point || s->offset_line ||
++         s->fill_front != PIPE_POLYGON_MODE_FILL ||
++         s->fill_back != PIPE_POLYGON_MODE_FILL;
        cso->cull_face = s->cull_face;
        cso->front_ccw = s->front_ccw;
        cso->scissor   = s->scissor;
@@ -554,7 +1063,23 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
        vp_reg_put(lp_cso, cso);
     }
     return lp_cso;
-@@ -3275,14 +3362,30 @@ vp_draw_vbo(struct pipe_context *pipe,
+@@ -3191,7 +3469,6 @@ vp_render_condition(struct pipe_context *pipe, struct pipe_query *query,
+                     bool condition, enum pipe_render_cond_flag mode)
+ {
+    struct vp_context *vp = vp_reg_get(pipe);
+-   vp->render_cond_query = (query != NULL);
+    vp->render_cond_buf   = NULL;
+    vp->lp_render_condition(pipe, query, condition, mode);
+ }
+@@ -3204,7 +3481,6 @@ vp_render_condition_mem(struct pipe_context *pipe, struct pipe_resource *buffer,
+    vp->render_cond_buf    = buffer;
+    vp->render_cond_offset = offset;
+    vp->render_cond_cond   = condition;
+-   vp->render_cond_query  = false;
+    vp->lp_render_condition_mem(pipe, buffer, offset, condition);
+ }
+ 
+@@ -3284,34 +3560,61 @@ vp_draw_vbo(struct pipe_context *pipe,
     bool indexed = info->index_size == 2 || info->index_size == 4;
     /* Triangle strips/fans are translated on the host into a triangle-LIST
      * index array (vp_gather_topology_u32) and run through the list-native front
@@ -591,19 +1116,28 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
     /* Instancing: a multi-instance draw runs on the device (the VS resolves
      * gl_InstanceIndex and the whole pipeline runs over instance_count ×
      * verts-per-instance vertices). Instance-RATE attributes ride the same path:
-@@ -3292,14 +3395,25 @@ vp_draw_vbo(struct pipe_context *pipe,
-       /* a query-based render condition has no host-visible predicate word, and
-        * only llvmpipe's own draw loop can test it */
-       !vp->render_cond_query &&
-+      /* The device raster shades once per pixel; per-sample shading needs the
-+       * llvmpipe path */
-+      vp->min_samples <= 1 &&
+     * the divisor travels in the attribute table and the VS indexes by
+     * instance/divisor. */
+    bool simple =
+-      /* a query-based render condition has no host-visible predicate word, and
+-       * only llvmpipe's own draw loop can test it */
+-      !vp->render_cond_query &&
++      /* Lavapipe conditional rendering uses only the memory predicate tested
++       * above. */
++      (!vp->cur_rast || !vp->cur_rast->unsupported) &&
++      (!vp->cur_blend || !vp->cur_blend->unsupported) &&
+       /* The device raster shades once per pixel; per-sample shading needs the
+        * llvmpipe path */
+       vp->min_samples <= 1 &&
++      vp_sample_mask_all(vp->sample_mask, vp->fb_samples) &&
        vp->dev && vs && vs->vxbin && vs->vs_layout.stride &&
        !indirect && num_draws == 1 &&
-       (info->index_size == 0 || indexed) &&
+-      (info->index_size == 0 || indexed) &&
++      /* Lavapipe exposes no geometry or tessellation features, so only core
++       * point/line/triangle list, strip, and fan topologies reach this code.
++       * Vulkan index sizes are 0, 1, 2, or 4 bytes, all handled here. */
        restart_ok && info->instance_count >= 1 &&
 -      (info->mode == MESA_PRIM_TRIANGLES || tristrip) &&
-+      (info->mode == MESA_PRIM_TRIANGLES || tristrip || prim_expand) &&
 +      line_mode_ok &&
        draws[0].count > 0;
  
@@ -618,7 +1152,25 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
        uint32_t count  = draws[0].count;
        uint32_t stride = vs->vs_layout.stride;
        /* the device draw is indexed whenever it consumes an index buffer: a
-@@ -3356,20 +3470,16 @@ vp_draw_vbo(struct pipe_context *pipe,
+@@ -3323,15 +3626,8 @@ vp_draw_vbo(struct pipe_context *pipe,
+        * and a variant that has to compile forks the toolchain. A shader with no
+        * device path for this key resolves to NULL and falls through to
+        * llvmpipe. */
+-      /* The device rasterizer's sample pattern is the fixed 4x table in
+-       * gfx_frag_rast.h, and the coverage mask it produces is always a 4-sample
+-       * mask. Merging that at any other count would silently use the wrong
+-       * sample positions -- a 2x draw would take samples 0 and 1 of the 4x
+-       * pattern -- so every other multisample count goes to llvmpipe. The test
+-       * precedes variant resolution so an unsupported count never compiles a
+-       * kernel that cannot be launched. */
+-      if (vp->fb_samples != 1 && vp->fb_samples != 4)
+-         goto llvmpipe;
++      /* Lavapipe exposes only 1x and 4x attachments, matching the fixed 4x
++       * sample pattern in gfx_frag_rast.h; no other count can reach a draw. */
+ 
+       /* An open occlusion or statistics query is counted by llvmpipe's
+        * rasterizer as it draws, and a draw that runs on the device never
+@@ -3368,20 +3664,16 @@ vp_draw_vbo(struct pipe_context *pipe,
                 break;
              }
           }
@@ -647,7 +1199,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
           fsv = vp_fs_variant_get(fs, &key);
        }
  
-@@ -3463,7 +3573,28 @@ vp_draw_vbo(struct pipe_context *pipe,
+@@ -3475,7 +3767,28 @@ vp_draw_vbo(struct pipe_context *pipe,
        bool sc_used = vp->sc_valid && vp->cur_rast && vp->cur_rast->scissor;
  
        bool hw_path = vin_ok && !sw_raster && gfx_hw && fsv && vp->fb_color_ok &&
@@ -677,7 +1229,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
  
        /* Vortex hardware raster + OM path: the VS is folded into the draw —
         * vp_raster_draw runs it as stage 0, so the whole VS→setup→bin→FF→FS
-@@ -3477,7 +3608,10 @@ vp_draw_vbo(struct pipe_context *pipe,
+@@ -3489,7 +3802,10 @@ vp_draw_vbo(struct pipe_context *pipe,
            * buffer stays at the render-pass clear) rather than emit a device
            * "cull all" mode the front end lacks. */
           uint32_t cull_mode = vp_cull_mode(vp->cur_rast);
@@ -689,7 +1241,7 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
              vp_dbg("vortexpipe: draw_vbo -> cull FRONT_AND_BACK, nothing drawn");
              vp_unmap_vertex_input(pipe, vxfers, vin.num_bufs);
              if (ibuf) vx_buffer_release(ibuf);
-@@ -3550,12 +3684,15 @@ vp_draw_vbo(struct pipe_context *pipe,
+@@ -3562,12 +3878,15 @@ vp_draw_vbo(struct pipe_context *pipe,
           /* Select the per-draw sampled texture from the FS descriptor (multi-
            * texture); no-op when the FS has no bindless handle. */
           vp_resolve_tex_from_desc(pipe, vp, fs);
@@ -701,17 +1253,17 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
 -             !vp_is_int8_rgba(vp->cur_tex->format)) {
 +         /* A texture the Vortex sampler cannot carry must leave the device path
 +          * before the upload: formats outside the native set would be decoded
-+          * through the default A8R8G8B8 path, and a pure-integer format has no
-+          * 8-unorm unpack at all. The test sits after the per-draw resolve so
-+          * it sees the texture this draw samples. */
++          * through the default A8R8G8B8 path. vp_format_sampled admits only the
++          * two int8 RGBA integer formats, which vp_decode_slice packs directly.
++          * The test sits after the per-draw resolve so it sees the texture this
++          * draw samples. */
 +         if (vp->cur_tex &&
 +             (!vp_format_sampled(vp->cur_tex->format) ||
-+              (util_format_is_pure_integer(vp->cur_tex->format) &&
-+               !vp_is_int8_rgba(vp->cur_tex->format)))) {
++              (vp->cur_sampler && vp->cur_sampler->unsupported))) {
              vp_unmap_vertex_input(pipe, vxfers, vin.num_bufs);
              if (ibuf)  vx_buffer_release(ibuf);
              goto llvmpipe;
-@@ -3738,7 +3875,8 @@ vp_draw_vbo(struct pipe_context *pipe,
+@@ -3750,7 +4069,8 @@ vp_draw_vbo(struct pipe_context *pipe,
                                       vp_min_z, vp_max_z,
                                       sc_used ? &sc_rect : NULL,
                                       &fs_consts, &vs_consts,
@@ -721,25 +1273,26 @@ index ab862389032fafa3ed911c15bcfe8c7bbc4075df..79ae97d0c73224eb7302080b3cadeeef
                 if (!drew || !vmask) {
                    break;
                 }
-@@ -4133,6 +4271,7 @@ vp_context_create(struct pipe_screen *screen, void *priv, unsigned flags)
-    vp->lp_delete_blend_state   = pipe->delete_blend_state;
+@@ -4146,6 +4466,7 @@ vp_context_create(struct pipe_screen *screen, void *priv, unsigned flags)
     vp->lp_set_blend_color      = pipe->set_blend_color;
     vp->lp_set_stencil_ref      = pipe->set_stencil_ref;
-+   vp->lp_set_min_samples      = pipe->set_min_samples;
+    vp->lp_set_min_samples      = pipe->set_min_samples;
++   vp->lp_set_sample_mask      = pipe->set_sample_mask;
     vp->lp_create_rasterizer_state = pipe->create_rasterizer_state;
     vp->lp_bind_rasterizer_state   = pipe->bind_rasterizer_state;
     vp->lp_delete_rasterizer_state = pipe->delete_rasterizer_state;
-@@ -4199,6 +4338,8 @@ vp_context_create(struct pipe_screen *screen, void *priv, unsigned flags)
-    pipe->delete_blend_state   = vp_delete_blend_state;
-    pipe->set_blend_color      = vp_set_blend_color;
+@@ -4214,6 +4535,9 @@ vp_context_create(struct pipe_screen *screen, void *priv, unsigned flags)
     pipe->set_stencil_ref      = vp_set_stencil_ref;
-+   if (vp->lp_set_min_samples)
-+      pipe->set_min_samples   = vp_set_min_samples;
+    if (vp->lp_set_min_samples)
+       pipe->set_min_samples   = vp_set_min_samples;
++   if (vp->lp_set_sample_mask)
++      pipe->set_sample_mask   = vp_set_sample_mask;
++   vp->sample_mask = 0xffffffffu;
     pipe->create_rasterizer_state = vp_create_rasterizer_state;
     pipe->bind_rasterizer_state   = vp_bind_rasterizer_state;
     pipe->delete_rasterizer_state = vp_delete_rasterizer_state;
 diff --git a/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.c b/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.c
-index 477cb92b7b75f5dc8ebd990e6e95d5e4b3464e7b..394bef154cb8141f833935e97794118df46d3bc1 100644
+index 477cb92..394bef1 100644
 --- a/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.c
 +++ b/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.c
 @@ -55,6 +55,7 @@
@@ -1168,7 +1721,7 @@ index 477cb92b7b75f5dc8ebd990e6e95d5e4b3464e7b..394bef154cb8141f833935e97794118d
     t.mod   = LLVMModuleCreateWithNameInContext("vortex_shader", t.ctx);
     LLVMSetTarget(t.mod, vp_target_triple());
 diff --git a/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.h b/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.h
-index e4ad0f48cd5e9526a59fc59ad5c8f9bd8e1e6805..e59d502c7310cc597ae912c0e8d7af343bb2611a 100644
+index e4ad0f4..e59d502 100644
 --- a/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.h
 +++ b/src/gallium/drivers/vortexpipe/vp_nir_to_llvm.h
 @@ -29,6 +29,7 @@ struct vp_vs_layout {
@@ -1211,7 +1764,7 @@ index e4ad0f48cd5e9526a59fc59ad5c8f9bd8e1e6805..e59d502c7310cc597ae912c0e8d7af34
   *  - VP_DESC_BUFFER: an SSBO -- lp_jit_buffer{ptr,size} at `offset`.
 diff --git a/src/gallium/drivers/vortexpipe/vp_prim_expand_abi.h b/src/gallium/drivers/vortexpipe/vp_prim_expand_abi.h
 new file mode 100755
-index 0000000000000000000000000000000000000000..dd1534724a09e4414bcf14dd2505e532ecc9dcba
+index 0000000..dd15347
 --- /dev/null
 +++ b/src/gallium/drivers/vortexpipe/vp_prim_expand_abi.h
 @@ -0,0 +1,49 @@
@@ -1265,7 +1818,7 @@ index 0000000000000000000000000000000000000000..dd1534724a09e4414bcf14dd2505e532
 +
 +#endif /* VP_PRIM_EXPAND_ABI_H */
 diff --git a/src/gallium/drivers/vortexpipe/vp_private.h b/src/gallium/drivers/vortexpipe/vp_private.h
-index 4a5a90729a5336c1fb11fcc8c00311ab300b0612..7d74a4a5b1a6722576989235e82d5905fce52228 100644
+index fb956e1..176a1c3 100644
 --- a/src/gallium/drivers/vortexpipe/vp_private.h
 +++ b/src/gallium/drivers/vortexpipe/vp_private.h
 @@ -59,6 +59,10 @@ struct vp_screen {
@@ -1312,7 +1865,7 @@ index 4a5a90729a5336c1fb11fcc8c00311ab300b0612..7d74a4a5b1a6722576989235e82d5905
  
  struct vp_cso {
     void  *lp_cso;          /* llvmpipe's shader-state object */
-@@ -287,6 +299,11 @@ struct vp_cso {
+@@ -287,6 +299,15 @@ struct vp_cso {
     unsigned fs_num_color;
     /* The shader supplies gl_FragDepth, which rules out early-Z. */
     bool     fs_writes_depth;
@@ -1321,10 +1874,26 @@ index 4a5a90729a5336c1fb11fcc8c00311ab300b0612..7d74a4a5b1a6722576989235e82d5905
 +   /* Lavapipe-internal shader (meta pipeline, e.g. acceleration-structure builder). */
 +   bool     internal_shader;
 +   uint32_t fs_flat_lanes;   /* bit N: FS input varying lane N is flat */
++   /* Owned-CSO list: llvmpipe's blitter caches raw llvmpipe CSOs before the
++    * vortexpipe hooks are armed, so bind/delete must tell our wrapper apart
++    * from a raw llvmpipe pointer before unwrapping it. */
++   struct vp_cso *next_owned;
  };
  
  /* Captured + VX-encoded output-merger state. create_*_state
-@@ -333,6 +350,12 @@ struct vp_rast_cso {
+@@ -311,6 +332,7 @@ struct vp_dsa_cso {
+ 
+ struct vp_blend_cso {
+    bool     blend_enable;
++   bool     unsupported;       /* alpha-to-coverage/one or unencodable factor */
+    uint32_t blend_mode;        /* VX_DCR_OM_BLEND_MODE packed word (RT0) */
+    uint32_t blend_func;        /* VX_DCR_OM_BLEND_FUNC packed word (RT0) */
+    uint32_t colormask;         /* VX_DCR_OM_CBUF_WRITEMASK (RGBA bits, RT0) */
+@@ -330,15 +352,23 @@ struct vp_blend_cso {
+  * applies at all — everything else in pipe_rasterizer_state stays with
+  * llvmpipe. */
+ struct vp_rast_cso {
++   bool     unsupported;       /* depth clamp/bias, wireframe, ... */
     unsigned cull_face;         /* PIPE_FACE_{NONE,FRONT,BACK,FRONT_AND_BACK} */
     bool     front_ccw;         /* front face is counter-clockwise */
     bool     scissor;           /* clip to the bound scissor rect */
@@ -1337,7 +1906,22 @@ index 4a5a90729a5336c1fb11fcc8c00311ab300b0612..7d74a4a5b1a6722576989235e82d5905
  };
  
  /* Captured texture-sampler state, VX TEX-encoded. lavapipe
-@@ -440,6 +463,9 @@ struct vp_context {
+  * routes both image views and samplers through create_texture_handle,
+  * so vortexpipe captures the sampler's filter/wrap there. */
+ struct vp_sampler_cso {
++   bool     unsupported;       /* anisotropy, mirror-clamp, unnormalized, min/max */
+    uint32_t filter;            /* VX_TEX_FILTER_* -- the mag tap */
+    uint32_t min_filter;        /* VX_TEX_FILTER_* -- the min (minification) tap */
+    uint32_t wrap_u;            /* VX_TEX_WRAP_* */
+@@ -422,6 +452,7 @@ struct vp_context {
+    struct vp_cso *cur_cso;                /* bound compute state */
+    struct vp_cso *cur_vs;                 /* bound vertex shader */
+    struct vp_cso *cur_fs;                 /* bound fragment shader */
++   struct vp_cso *owned_csos;             /* every vp_cso created by this context */
+    /* Holder of the VP_STARTUP_FS device address. Compute kernels and fragment
+     * shaders link at that one base, so exactly one image occupies it and the
+     * loader refuses an overlapping claim. Naming the holder here keeps eviction
+@@ -440,6 +471,9 @@ struct vp_context {
      * RG8 set it because the merger reads their channels from the high lanes,
      * not because those attachments are blue-first. */
     bool           fb_color_ok;
@@ -1347,26 +1931,42 @@ index 4a5a90729a5336c1fb11fcc8c00311ab300b0612..7d74a4a5b1a6722576989235e82d5905
     uint8_t        fb_color_bgra_mask;
     /* Each attachment's storage format, as the merger encodes it, and its texel
      * width. Anything but A8R8G8B8 forces the software merger -- the
-@@ -536,6 +562,10 @@ struct vp_context {
-    unsigned              fb_width, fb_height;
-    uint8_t               fb_viewmask;         /* multiview: one bit per view */
-    unsigned              fb_samples;     /* samples per pixel; 1 = single-sample */
-+   /* Per-sample shading count from set_min_samples. Above 1 the device
-+    * raster's single per-pixel shade cannot represent it; the draw falls back
-+    * to llvmpipe. */
-+   unsigned              min_samples;
+@@ -540,6 +574,10 @@ struct vp_context {
+     * raster's single per-pixel shade cannot represent it; the draw falls back
+     * to llvmpipe. */
+    unsigned              min_samples;
++   /* Custom sample mask from set_sample_mask. Anything other than the
++    * default all-ones mask needs per-sample masking the device path does
++    * not implement, so draw_vbo gates it to llvmpipe. */
++   unsigned              sample_mask;
     /* All bound colour attachments (fb_color == fb_cbufs[0]). A draw to
      * >1 attachment renders each into its own resident device buffer and writes
      * each back at sync. */
-@@ -612,6 +642,7 @@ struct vp_context {
-                                const struct pipe_blend_color *);
+@@ -617,6 +655,7 @@ struct vp_context {
     void  (*lp_set_stencil_ref)(struct pipe_context *,
                                 const struct pipe_stencil_ref);
-+   void  (*lp_set_min_samples)(struct pipe_context *, unsigned);
+    void  (*lp_set_min_samples)(struct pipe_context *, unsigned);
++   void  (*lp_set_sample_mask)(struct pipe_context *, unsigned);
     /* Rasterizer state: face cull + front-face winding for the device
      * front end (see vp_rast_cso). Captured at create time (the winding /
      * cull mask are only in pipe_rasterizer_state there); everything else
-@@ -704,6 +735,10 @@ void  vp_reg_del(const void *key);
+@@ -686,13 +725,11 @@ struct vp_context {
+ 
+    /* Conditional rendering, mirrored from the render_condition hooks: llvmpipe
+     * tests its predicate at the top of its own draw loop, which the device draw
+-    * path never reaches. A memory predicate is re-tested in vp_draw_vbo; a
+-    * query-based condition has no host-visible word to test, so it forces the
+-    * llvmpipe fallback instead. */
++    * path never reaches. Lavapipe's Vulkan conditional rendering uses only a
++    * memory predicate, which vp_draw_vbo re-tests. */
+    struct pipe_resource *render_cond_buf;
+    uint32_t              render_cond_offset;
+    bool                  render_cond_cond;
+-   bool                  render_cond_query;
+    void (*lp_render_condition)(struct pipe_context *, struct pipe_query *,
+                                bool, enum pipe_render_cond_flag);
+    void (*lp_render_condition_mem)(struct pipe_context *, struct pipe_resource *,
+@@ -709,6 +746,10 @@ void  vp_reg_del(const void *key);
  struct nir_shader *vp_screen_take_dev_nir(struct pipe_screen *screen,
                                            struct nir_shader *finalized);
  
@@ -1378,7 +1978,7 @@ index 4a5a90729a5336c1fb11fcc8c00311ab300b0612..7d74a4a5b1a6722576989235e82d5905
  struct pipe_context *vp_context_create(struct pipe_screen *screen,
                                         void *priv, unsigned flags);
 diff --git a/src/gallium/drivers/vortexpipe/vp_raster.cpp b/src/gallium/drivers/vortexpipe/vp_raster.cpp
-index e8a47a05c7a3e03ce1a4c629e4587eccbe94635d..b27ef9531b7c11723383ec40dab734672e782e45 100644
+index e8a47a0..b27ef95 100644
 --- a/src/gallium/drivers/vortexpipe/vp_raster.cpp
 +++ b/src/gallium/drivers/vortexpipe/vp_raster.cpp
 @@ -31,6 +31,7 @@
@@ -1597,7 +2197,7 @@ index e8a47a05c7a3e03ce1a4c629e4587eccbe94635d..b27ef9531b7c11723383ec40dab73467
     if (vsbuf) vx_buffer_release(vsbuf);
     if (fabuf) vx_buffer_release(fabuf);
 diff --git a/src/gallium/drivers/vortexpipe/vp_raster.h b/src/gallium/drivers/vortexpipe/vp_raster.h
-index 03ef01a588fc216416f4a83184ce43d216ff7921..26b32a694f5d2d4defb2f7b554bdeb461d65243c 100644
+index 03ef01a..26b32a6 100644
 --- a/src/gallium/drivers/vortexpipe/vp_raster.h
 +++ b/src/gallium/drivers/vortexpipe/vp_raster.h
 @@ -25,6 +25,7 @@ struct pipe_screen;
@@ -1619,23 +2219,21 @@ index 03ef01a588fc216416f4a83184ce43d216ff7921..26b32a694f5d2d4defb2f7b554bdeb46
  /* Fold a multisample pass's sample-interleaved colour plane into a dense
   * single-sample one, on the device. Runs at pass end, after the last draw. */
 diff --git a/src/gallium/drivers/vortexpipe/vp_screen.c b/src/gallium/drivers/vortexpipe/vp_screen.c
-index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324e53d7df8 100644
+index bdb9654..9dd50d7 100644
 --- a/src/gallium/drivers/vortexpipe/vp_screen.c
 +++ b/src/gallium/drivers/vortexpipe/vp_screen.c
-@@ -25,6 +25,12 @@
+@@ -25,6 +25,10 @@
  #include "gallivm/lp_bld_nir.h"
  #include "util/u_memory.h"
  #include "util/log.h"
 +#include "util/format/u_format.h"
 +
-+/* lavapipe frontend software BVH walk (linked into the Vulkan DSO; weak so
-+ * the non-Vulkan DRI libgallium link, which also carries vortexpipe, can
-+ * leave it unresolved). */
-+bool lvp_nir_lower_ray_queries(struct nir_shader *shader) __attribute__((weak));
++/* lavapipe frontend software BVH walk (linked into the same DSO). */
++bool lvp_nir_lower_ray_queries(struct nir_shader *shader);
  
  /* ---- resource residency -------------------------------------------------- *
   * A device buffer per host allocation, living as long as the resource does
-@@ -338,8 +344,11 @@ vp_screen_destroy(struct pipe_screen *screen)
+@@ -338,8 +342,11 @@ vp_screen_destroy(struct pipe_screen *screen)
        hash_table_foreach(vps->dev_nir, e)
           ralloc_free((struct nir_shader *)e->data);
        _mesa_hash_table_destroy(vps->dev_nir, NULL);
@@ -1648,7 +2246,7 @@ index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324
     vp_reg_del(screen);
     FREE(vps);
     lp_destroy(screen);
-@@ -366,16 +375,53 @@ vp_screen_get_name(struct pipe_screen *screen)
+@@ -366,16 +373,53 @@ vp_screen_get_name(struct pipe_screen *screen)
     return vps->name_str;
  }
  
@@ -1698,7 +2296,7 @@ index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324
 +   bool sw_ray = false;
 +   if (vps && vps->has_rtu) {
 +      if (vp_nir_uses_candidate_ray_query(nir)) {
-+         if (lvp_nir_lower_ray_queries) lvp_nir_lower_ray_queries(nir);
++         lvp_nir_lower_ray_queries(nir);
 +         sw_ray = true;
 +      } else {
 +         vp_nir_lower_ray_tracing_to_rtu(nir);
@@ -1707,7 +2305,7 @@ index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324
  
     /* Vortex emits one flat kernel. The ray-tracing megashader (RTU or software
      * traversal) keeps each pipeline stage (raygen, closest-hit, miss, ...) as a
-@@ -415,7 +461,7 @@ vp_finalize_nir(struct pipe_screen *screen, struct nir_shader *nir)
+@@ -415,7 +459,7 @@ vp_finalize_nir(struct pipe_screen *screen, struct nir_shader *nir)
      * using it. Taking the clone later instead would be too late for the
      * subgroup width, which is constant-folded in and cannot be re-lowered. */
     struct nir_shader *dev = NULL;
@@ -1716,7 +2314,7 @@ index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324
         (nir->info.stage == MESA_SHADER_COMPUTE ||
          nir->info.stage == MESA_SHADER_VERTEX ||
          nir->info.stage == MESA_SHADER_FRAGMENT)) {
-@@ -430,9 +476,29 @@ vp_finalize_nir(struct pipe_screen *screen, struct nir_shader *nir)
+@@ -430,9 +474,29 @@ vp_finalize_nir(struct pipe_screen *screen, struct nir_shader *nir)
        _mesa_hash_table_insert(vps->dev_nir, nir, dev);
        simple_mtx_unlock(&vps->dev_nir_lock);
     }
@@ -1746,7 +2344,7 @@ index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324
  struct nir_shader *
  vp_screen_take_dev_nir(struct pipe_screen *screen, struct nir_shader *finalized)
  {
-@@ -448,22 +514,20 @@ vp_screen_take_dev_nir(struct pipe_screen *screen, struct nir_shader *finalized)
+@@ -448,30 +512,29 @@ vp_screen_take_dev_nir(struct pipe_screen *screen, struct nir_shader *finalized)
     return dev;
  }
  
@@ -1772,13 +2370,32 @@ index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324
   *
   * sRGB is absent on purpose: the host decode converts sRGB to linear at 8-bit
   * output precision, where Vulkan wants the conversion at higher precision ahead
-  * of filtering. It belongs on the device's native SRGB8A8 decode, not here. */
+- * of filtering. It belongs on the device's native SRGB8A8 decode, not here. */
 -static bool
++ * of filtering. It belongs on the device's native SRGB8A8 decode, not here.
++ *
++ * Only pipe formats with a VkFormat mapping are listed: lavapipe never creates
++ * the X8 colour or S8-first depth/stencil variants. */
 +bool
  vp_format_sampled(enum pipe_format format)
  {
     switch (format) {
-@@ -498,39 +562,8 @@ vp_format_sampled(enum pipe_format format)
+    /* 32-bit colour, decoded to the sampler's A8R8G8B8 source format */
+    case PIPE_FORMAT_B8G8R8A8_UNORM:
+-   case PIPE_FORMAT_B8G8R8X8_UNORM:
+    case PIPE_FORMAT_R8G8B8A8_UNORM:
+-   case PIPE_FORMAT_R8G8B8X8_UNORM:
+    /* packed and narrow colour, likewise host-decoded */
+    case PIPE_FORMAT_B5G6R5_UNORM:
+    case PIPE_FORMAT_B5G5R5A1_UNORM:
+@@ -491,51 +554,18 @@ vp_format_sampled(enum pipe_format format)
+    case PIPE_FORMAT_Z16_UNORM:
+    case PIPE_FORMAT_Z32_FLOAT:
+    case PIPE_FORMAT_Z24_UNORM_S8_UINT:
+-   case PIPE_FORMAT_S8_UINT_Z24_UNORM:
+       return true;
+    default:
+       return false;
     }
  }
  
@@ -1820,7 +2437,12 @@ index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324
  vp_format_depth_stencil(enum pipe_format format)
  {
     switch (format) {
-@@ -544,49 +577,6 @@ vp_format_depth_stencil(enum pipe_format format)
+    case PIPE_FORMAT_Z24_UNORM_S8_UINT:
+-   case PIPE_FORMAT_S8_UINT_Z24_UNORM:
+    case PIPE_FORMAT_Z16_UNORM:
+    case PIPE_FORMAT_Z32_FLOAT:
+       return true;
+@@ -544,49 +574,6 @@ vp_format_depth_stencil(enum pipe_format format)
     }
  }
  
@@ -1870,20 +2492,19 @@ index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324
  static bool
  vp_screen_is_format_supported(struct pipe_screen *screen,
                                enum pipe_format format,
-@@ -602,11 +592,17 @@ vp_screen_is_format_supported(struct pipe_screen *screen,
+@@ -602,13 +589,13 @@ vp_screen_is_format_supported(struct pipe_screen *screen,
     /* Without a Vortex device this screen is plain llvmpipe; keep its answer. */
     if (!vps->dev)
        return true;
--   /* The device path is single-sample (see the multisample features reported
--    * off in lvp_device.c). */
--   if (sample_count > 1 || storage_sample_count > 1)
-+   /* The rasterizer places the standard 4x pattern and nothing else, so 4 is
-+    * the only sample count beyond 1 the device serves -- for every format it
-+    * can store, which the merger and the resolve handle per sample. */
-+   if ((sample_count > 1 && sample_count != 4) ||
-+       (storage_sample_count > 1 && storage_sample_count != 4))
-       return false;
+-   /* The rasterizer places the standard 4x pattern and nothing else, so 4 is
+-    * the only sample count beyond 1 the device serves -- for every format it
+-    * can store, which the merger and the resolve handle per sample. */
+-   if ((sample_count > 1 && sample_count != 4) ||
+-       (storage_sample_count > 1 && storage_sample_count != 4))
+-      return false;
 -   return vp_device_format_supported(format, usage);
++   /* Lavapipe exposes only 1x and 4x, and llvmpipe already rejects every other
++    * sample count above 1. */
 +   /* Every format llvmpipe accepts is a real driver capability: paths outside
 +    * the Vortex native sets (including compressed formats) fall back to
 +    * llvmpipe. Reporting only the native sets here would hide mandatory Vulkan
@@ -1892,7 +2513,7 @@ index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324
  }
  
  struct pipe_screen *
-@@ -625,6 +621,7 @@ vortexpipe_create_screen(struct sw_winsys *winsys)
+@@ -627,6 +614,7 @@ vortexpipe_create_screen(struct sw_winsys *winsys)
     /* A miss here is not fatal: the device simply falls back to the shader
      * llvmpipe finalized, which is what it used before this table existed. */
     vps->dev_nir = _mesa_pointer_hash_table_create(NULL);
@@ -1900,35 +2521,8 @@ index 5a5301140d39d5ca883dd97b241e3f1f024abea2..2f49020a76c25c54ac6097ad06d6d324
     simple_mtx_init(&vps->dev_nir_lock, mtx_plain);
  
     simple_mtx_init(&vps->resident_lock, mtx_plain);
-@@ -679,22 +676,13 @@ vortexpipe_create_screen(struct sw_winsys *winsys)
-    screen->is_format_supported = vp_screen_is_format_supported;
-    screen->resource_destroy    = vp_resource_destroy;
- 
--   /* Clamp llvmpipe's compute caps to the Vortex hardware cap so well-
--    * behaved Vulkan apps that read maxComputeWorkGroupSize /
--    * maxComputeWorkGroupInvocations pick a workgroup size that fits one
--    * Vortex CTA. Without this clamp, the inherited llvmpipe value (1024)
--    * lets apps declare local_size_x=64 and beyond, which the launch_grid
--    * cap check then refuses — fine, but Vulkan-clean apps should never
--    * see the refusal in the first place. */
-+   /* Keep llvmpipe's compute caps: they meet the Vulkan 1.4 baseline, and a
-+    * workgroup larger than one Vortex CTA is served by the llvmpipe fallback
-+    * in vp_launch_grid. Clamping them to the hardware CTA cap would advertise
-+    * less than the API requires. */
-    if (vps->dev && vps->hw_max_block_size != 0) {
-       struct pipe_compute_caps *caps =
-          (struct pipe_compute_caps *)&screen->compute_caps;
--      const uint32_t hw_max = vps->hw_max_block_size;
--      if (caps->max_block_size[0] > hw_max) caps->max_block_size[0] = hw_max;
--      if (caps->max_block_size[1] > hw_max) caps->max_block_size[1] = hw_max;
--      if (caps->max_block_size[2] > hw_max) caps->max_block_size[2] = hw_max;
--      if (caps->max_threads_per_block > hw_max)
--         caps->max_threads_per_block = hw_max;
- 
-       /* A subgroup is a Vortex warp. The inherited llvmpipe number is its own SIMD
-        * width (lp_native_vector_width / 32) and has never described this hardware;
 diff --git a/src/gallium/frontends/lavapipe/lvp_device.c b/src/gallium/frontends/lavapipe/lvp_device.c
-index 290ff20f7d98582bd71d060ffd68ae8f357d1a49..5285fc278f20fccc668c8285d90f40402eb1bef5 100644
+index bd0663b..1871803 100644
 --- a/src/gallium/frontends/lavapipe/lvp_device.c
 +++ b/src/gallium/frontends/lavapipe/lvp_device.c
 @@ -33,6 +33,7 @@
@@ -1952,37 +2546,18 @@ index 290ff20f7d98582bd71d060ffd68ae8f357d1a49..5285fc278f20fccc668c8285d90f4040
        .occlusionQueryPrecise                    = true,
        .pipelineStatisticsQuery                  = true,
        .vertexPipelineStoresAndAtomics           = (MIN_VERTEX_PIPELINE_CAP(pdevice->pscreen, max_shader_buffers) != 0),
-@@ -797,11 +802,8 @@ lvp_get_features(const struct lvp_physical_device *pdevice,
-          features->meshShader                  = false;
-          features->meshShaderQueries           = false;
-          features->multiviewMeshShader         = false;
--         /* Fixed-function raster: single viewport, no wide-line or
--          * large-point rasterization. */
-+         /* Fixed-function raster: single viewport. */
-          features->multiViewport               = false;
--         features->wideLines                   = false;
--         features->largePoints                 = false;
-          /* No on-device transform feedback / geometry streams. */
-          features->transformFeedback           = false;
-          features->geometryStreams             = false;
-@@ -809,12 +811,9 @@ lvp_get_features(const struct lvp_physical_device *pdevice,
-           * transform feedback, neither of which the device has, so the query
-           * can never be asked about one. The stream-0 query still works. */
-          features->primitivesGeneratedQueryWithNonZeroStreams = false;
--         /* Multisampling is not plumbed on the device path: the fixed-function
--          * output merger is single-sample and the rasterizer tests coverage at
--          * pixel centers only, so a multisample framebuffer would render wrong
--          * pixels rather than fail. Report it unsupported until the device
--          * gains per-sample coverage and merge. */
--         features->sampleRateShading             = false;
-+         /* Multisampled storage images have no device path. Core sample-rate
-+          * shading stays inherited from llvmpipe; draws that need per-sample
-+          * shading fall back to it. */
+@@ -810,9 +815,6 @@ lvp_get_features(const struct lvp_physical_device *pdevice,
+           * shading stays inherited from llvmpipe; draws that need per-sample
+           * shading fall back to it. */
           features->shaderStorageImageMultisample = false;
-          /* The output merger programs one source blend factor per channel
-           * pair; dual-source blending has no encoding. */
+-         /* The output merger programs one source blend factor per channel
+-          * pair; dual-source blending has no encoding. */
+-         features->dualSrcBlend                  = false;
+          /* Atomics: the device A-extension has only 32-bit integer AMOs.
+           * 64-bit atomics have no RV32 encoding at all; float atomics would
+           * lower to an integer compare-exchange loop but the float-atomic
 diff --git a/src/vulkan/runtime/radix_sort/radix_sort_vk.c b/src/vulkan/runtime/radix_sort/radix_sort_vk.c
-index 31efd3d4a7531d15d850439f04ad8b7d3e4511da..107d0b0e7442364c191005f9f6ff30a869921276 100644
+index 31efd3d..107d0b0 100644
 --- a/src/vulkan/runtime/radix_sort/radix_sort_vk.c
 +++ b/src/vulkan/runtime/radix_sort/radix_sort_vk.c
 @@ -15,6 +15,7 @@
@@ -2016,7 +2591,7 @@ index 31efd3d4a7531d15d850439f04ad8b7d3e4511da..107d0b0e7442364c191005f9f6ff30a8
    // Create the compute pipelines
    //
 diff --git a/src/vulkan/runtime/vk_meta.c b/src/vulkan/runtime/vk_meta.c
-index 18086947e6a07e263ae4507f8499796570e88614..ac20aead10bba8fe28ac35dfdc082cad0b5423e5 100644
+index 1808694..ac20aea 100644
 --- a/src/vulkan/runtime/vk_meta.c
 +++ b/src/vulkan/runtime/vk_meta.c
 @@ -490,8 +490,15 @@ vk_meta_create_compute_pipeline(struct vk_device *device,
@@ -2037,7 +2612,7 @@ index 18086947e6a07e263ae4507f8499796570e88614..ac20aead10bba8fe28ac35dfdc082cad
        return result;
  
 diff --git a/src/vulkan/runtime/vk_pipeline.c b/src/vulkan/runtime/vk_pipeline.c
-index f280f06815906b7b7934d5907847d4c41ace2668..a462846026d80f0920e459552ce2c86baec6fc26 100644
+index f280f06..a462846 100644
 --- a/src/vulkan/runtime/vk_pipeline.c
 +++ b/src/vulkan/runtime/vk_pipeline.c
 @@ -139,6 +139,10 @@ vk_pipeline_shader_stage_to_nir(struct vk_device *device,
@@ -2070,7 +2645,7 @@ index f280f06815906b7b7934d5907847d4c41ace2668..a462846026d80f0920e459552ce2c86b
     if (nir == NULL)
        return vk_errorf(device, VK_ERROR_UNKNOWN, "spirv_to_nir failed");
 diff --git a/src/vulkan/runtime/vk_pipeline.h b/src/vulkan/runtime/vk_pipeline.h
-index de382462857b1b1d5c1e661756052a71d7bb548e..dfc4eb13b98f5857ab98b6bbe7f2eff48bcfd65f 100644
+index de38246..dfc4eb1 100644
 --- a/src/vulkan/runtime/vk_pipeline.h
 +++ b/src/vulkan/runtime/vk_pipeline.h
 @@ -51,6 +51,18 @@ typedef struct VkPipelineShaderStageNirCreateInfoMESA {
